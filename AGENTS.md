@@ -141,11 +141,14 @@ It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1
 ## GitHub scout and parts catalog
 
 `jarvis_books/scout/` + `assistant/scout_tools.py`. `ScoutClock` searches GitHub once a day (setting `scout`) for
-the author's watched topics and the limits `SelfFixer` counted, ranks projects (`score_repo`: stars, recent work,
+the author's watched topics only (the limits `SelfFixer` counted come from his own requests, so they are searched
+only when he starts a scan himself), ranks projects (`score_repo`: stars, recent work,
 licence, fit) and sends new copyable finds on Telegram. `take_part` (CHANGE, a background job) checks the licence
 is in `PERMISSIVE`, sparse-clones the exact commit (ZIP fallback), copies only the asked files plus the LICENSE/NOTICE
 into `JarvisBooks\parts\store\<id>` (`parts.db` records repo, commit, licence, files, SHA-256), and always deletes
-the download. `use_part` (SYSTEM) turns a stored part into a normal self-upgrade request. Tests: tests/test_scout.py.
+the download. Symlinked files are never kept. `use_part` (SYSTEM) turns a stored part
+into a normal self-upgrade request with whole files (a big part is built a few `files` at a time) and asks for the
+licence as a header comment in the new .py files, since the builder only edits .py. Tests: tests/test_scout.py.
 
 ## Unfinished
 
