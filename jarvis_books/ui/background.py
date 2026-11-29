@@ -46,6 +46,10 @@ class SingleInstance(QObject):
                 sock.write((message + "\n").encode())
                 sock.flush()
                 sock.waitForBytesWritten(wait_ms)
+                # Windows pipes drop what the first Jarvis hasn't read yet once this end closes: wait for its "ok".
+                deadline_ack = time.monotonic() + wait_ms / 1000
+                while b"ok" not in bytes(sock.peek(64)) and time.monotonic() < deadline_ack:
+                    sock.waitForReadyRead(100)
                 sock.disconnectFromServer()
                 return False
             sock.abort()
@@ -63,13 +67,16 @@ class SingleInstance(QObject):
         while self.server is not None and self.server.hasPendingConnections():
             sock = self.server.nextPendingConnection()
             sock.readyRead.connect(lambda s=sock: self._read(s))
-            sock.disconnected.connect(sock.deleteLater)
+            sock.disconnected.connect(lambda s=sock: (self._read(s), s.deleteLater()))
             if sock.bytesAvailable():
                 self._read(sock)
 
     def _read(self, sock: QLocalSocket) -> None:
         for line in bytes(sock.readAll()).decode(errors="replace").splitlines():
             if line.strip() in MESSAGES:
+                if sock.state() == QLocalSocket.LocalSocketState.ConnectedState:
+                    sock.write(b"ok\n")
+                    sock.flush()
                 self.message.emit(line.strip())
 
     def close(self) -> None:

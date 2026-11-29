@@ -1,6 +1,8 @@
 """Jarvis Voice: the same Jarvis keeps listening with the window closed, hands the voice to the window when it
 opens, starts when Windows starts, and only one Jarvis ever runs."""
 import os
+import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -105,6 +107,14 @@ def test_sync_does_nothing_off_windows_or_when_the_registry_refuses():
 
 # ---- one Jarvis at a time ---------------------------------------------------------------------
 
+def _second_jarvis(name: str, message: str) -> subprocess.Popen:
+    """A real second Jarvis process, the way the desktop icon starts one."""
+    code = ("import sys;from PyQt6.QtCore import QCoreApplication;app=QCoreApplication([]);"
+            "from jarvis_books.ui.background import SingleInstance;"
+            f"sys.exit(0 if SingleInstance({name!r}).claim({message!r}) is False else 3)")
+    return subprocess.Popen([sys.executable, "-c", code], cwd=str(Path(__file__).resolve().parents[1]))
+
+
 def test_a_second_jarvis_hands_its_message_to_the_first_and_stops(qapp):
     name = f"jbw-test-{uuid.uuid4().hex}"
     first = SingleInstance(name)
@@ -112,10 +122,10 @@ def test_a_second_jarvis_hands_its_message_to_the_first_and_stops(qapp):
     first.message.connect(heard.append)
     assert first.claim() is True
     try:
-        assert SingleInstance(name).claim("show") is False
-        assert pump(qapp, lambda: heard == ["show"])
-        assert SingleInstance(name).claim("background") is False
-        assert pump(qapp, lambda: heard == ["show", "background"])
+        for message, expected in (("show", ["show"]), ("background", ["show", "background"])):
+            proc = _second_jarvis(name, message)
+            assert pump(qapp, lambda: heard == expected and proc.poll() is not None, timeout=30), heard
+            assert proc.returncode == 0  # it saw the first Jarvis and stopped
     finally:
         first.close()
     again = SingleInstance(name)
