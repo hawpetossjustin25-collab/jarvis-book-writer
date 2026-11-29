@@ -17,6 +17,7 @@ from jarvis_books.assistant.game_tools import GAME_DECLARATIONS, GAME_WORDS, Gam
 from jarvis_books.assistant.imagination_tools import IMAGINATION_DECLARATIONS, IMAGINATION_WORDS, ImaginationTools
 from jarvis_books.assistant.agent_s_tools import AGENT_S_DECLARATIONS, AGENT_S_WORDS, AgentSTools
 from jarvis_books.assistant.self_fix import LIMIT
+from jarvis_books.studio_apps.api import CODE_CALLS as STUDIO_CODE_CALLS
 from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
 from jarvis_books.assistant.desktop_tools import DESKTOP_DECLARATIONS, DESKTOP_WORDS, DesktopTools
 from jarvis_books.assistant.planner_tools import PLANNER_DECLARATIONS, PLANNER_WORDS, PlannerTools
@@ -72,7 +73,7 @@ BOOK = {"type": "STRING", "description": "Book title (partial titles are fine). 
 TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "game")
 SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "narration_speed", "auto_mute",
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
-                "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective")
+                "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local"), "research_brain": ("local", "groq", "gemini"),
                    "researcher": ("0", "1")}
@@ -553,6 +554,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             self.library.get_memory(args["memory_id"])
         if decl["name"] in COMPUTER_PINS:
             args.update(self._pin_computer(decl["name"], args))
+        if decl["name"] in STUDIO_CODE_CALLS:
+            self.pin_studio(decl["name"], args)
         if decl["name"] == "send_api":  # a bad address or missing key is said now, not after the yes
             from jarvis_books.computer.web import api_headers
             api_headers(args.get("headers", ""))
@@ -1001,7 +1004,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             if len(near) != 1:
                 raise ValueError(f"{key} must be one of: {', '.join(choices)}")
             return near[0]
-        if key in ("wake_word", "auto_mute", "memory", "brain_auto", "full_control", "researcher", "tool_brain", "rsi", "telegram", "phone",
+        if key in ("wake_word", "auto_mute", "memory", "brain_auto", "full_control", "researcher", "tool_brain", "rsi", "self_fix", "telegram", "phone",
                    "nexus_api", "collective"):
             if v.lower() in _ON:
                 return "1"

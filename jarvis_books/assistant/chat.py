@@ -167,7 +167,10 @@ class Assistant:
             reply = "I ran out of steps working on that. Could you say it a different way?"
         fixer = getattr(self.tools, "self_fix", None)
         started = fixer.on_reply(text, reply) if fixer is not None and reply else None
-        if started:
+        if started and started.get("needs_approval"):
+            reply += ("\n\nI can upgrade myself so I can do that. Say yes to start building it; it keeps fixing "
+                      "until every test passes, then asks you again before installing.")
+        elif started:
             reply += (f"\n\nI've started upgrade #{started.get('upgrade_id')} so I can do that. It keeps fixing "
                       "until every test passes, then asks you before installing.")
             if on_text:

@@ -40,7 +40,10 @@ def test_cant_answers_are_recognised(reply):
 
 
 @pytest.mark.parametrize("reply", ["Done! I opened Godot.", "You can't miss it, the file is on the desktop.",
-                                   "Here are your books.", ""])
+                                   "Here are your books.", "",
+                                   'Here is the scene: Mara said, "I cannot leave him here."',
+                                   "Chapter 3 is drafted. " + "The tide rose over the docks. " * 20 + "I can't stop.",
+                                   "Nell whispered: “I can’t do this alone.”"])
 def test_normal_answers_are_not(reply):
     assert not says_cant(reply)
 
@@ -139,3 +142,18 @@ def test_agent_s_hitting_the_drive_wipe_block_never_starts_one(box, fixer, tmp_p
     for _ in range(3):
         assert box._run_agent_s("clean my pc", lambda p, m: None, None)["status"] == "failed"
     assert fixer.started == [] and fixer.report()[0]["permanent"]
+
+
+def test_from_the_studio_the_build_waits_for_a_yes(library):
+    """Without Full control, a self-fix build is a System action like any other: it asks first."""
+    gate = PermissionGate(library)
+    tools = ToolBox(library, writer=None, index=None, jobs=JobManager(library, workers=1), gate=gate)
+    built = []
+    tools._t_build_upgrade = lambda request: built.append(request) or {"started": True, "upgrade_id": 1}
+    f = SelfFixer(library, lambda req: tools.call("build_upgrade", {"request": req}))
+    asked = f.on_reply("make a comic", "I can't make comics.")
+    assert asked["needs_approval"] and built == [] and gate.pending is not None
+    gate.answer(True, asked["request_id"])
+    assert len(built) == 1 and "make a comic" in built[0]
+    gate.full_control = lambda: True
+    assert f.on_reply("make a cartoon", "I can't make cartoons.")["upgrade_id"] == 1 and len(built) == 2

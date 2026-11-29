@@ -240,8 +240,8 @@ class Studio:
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
         self.tools.studio_apps = self.war_tools.studio_apps = StudioApps()
         self.tools.self_fix = self.war_tools.self_fix = SelfFixer(
-            self.library, lambda request: self.tools._t_build_upgrade(request),
-            lambda: self.settings().get(SELF_FIX_SETTING, True) is not False)
+            self.library, lambda request: self.tools.call("build_upgrade", {"request": request}),
+            lambda: str(self.settings().get(SELF_FIX_SETTING, "1")) != "0")
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None
@@ -251,7 +251,7 @@ class Studio:
     DEFAULTS = {"voice": "Charon", "edge_voice": "en-US-AndrewNeural", "jarvis_voice": "Charon", "author": "",
                 "wake_word": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
-                "full_control": "0", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
+                "full_control": "0", "self_fix": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
                 "rsi": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:

@@ -1,7 +1,8 @@
 """Jarvis and Agent S fix their own limits. When either answers "I can't do that", an upgrade starts that finds
 the code behind it and adds or removes code until the full test suite passes. When the same limit stops the
 author more than once, an upgrade starts that removes or loosens it. Catastrophic blocks (wiping drives, deleting
-Windows) are counted but never loosened, and installing any upgrade still waits for the author's yes."""
+Windows) are counted but never loosened. Building runs through the yes/no gate like any System action (straight
+away in Full control), and installing waits for the author's yes."""
 from __future__ import annotations
 
 import json
@@ -29,8 +30,16 @@ LIMIT = re.compile(r"\b(can'?t|cannot|not supported|isn'?t supported|not allowed
                    r"limit|only (one|\d+)|still working on|stopped after \d+ steps|without finishing)\b", re.I)
 
 
+QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']*'(?!\w)")
+CANT_HEAD = 300  # a refusal comes first in a short answer; deeper in, "I can't" is drafted text or a character
+
+
 def says_cant(reply: str) -> bool:
-    return bool(CANT.search(reply or ""))
+    """Jarvis's own refusal, not a character's words or quoted text in something he wrote."""
+    text = reply or ""
+    if len(text) > 1500:
+        return False
+    return bool(CANT.search(QUOTED.sub(" ", text)[:CANT_HEAD]))
 
 
 def limit_key(kind: str, text: str) -> str:
@@ -66,7 +75,7 @@ class SelfFixer:
         except Exception as exc:
             log.warning("self-fix upgrade for %s didn't start: %s", key, exc)
             return None
-        if not started or "error" in started:
+        if not started or "error" in started:  # a no-tool refusal or busy upgrader: try again next time
             return None
         entry["upgrade_at"] = self.clock()
         entry["upgrade_id"] = started.get("upgrade_id")
