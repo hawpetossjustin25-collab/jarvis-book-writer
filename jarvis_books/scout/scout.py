@@ -106,7 +106,7 @@ def _clean_paths(paths: Iterable[str]) -> list[str]:
     for p in paths:
         p = str(p).strip().replace("\\", "/").strip("/")
         pp = PurePosixPath(p)
-        if not p or pp.is_absolute() or ".." in pp.parts or ":" in p or p.startswith(".git"):
+        if not p or pp.is_absolute() or ".." in pp.parts or ":" in p or ".git" in pp.parts:
             raise ScoutError(f"'{p}' isn't a path inside the project")
         out.append(str(pp))
     if not out:
@@ -320,7 +320,7 @@ class GitHubScout:
         every file it needs goes in whole; a part too big for that has to be used a few files at a time."""
         p = self.catalog.need(part)
         notices = [f for f in p["files"] if "/" not in f and f.upper().split(".")[0] in NOTICE_FILES]
-        chosen = [f.strip().lstrip("./") for f in (files or []) if f.strip()] or p["files"]
+        chosen = [_rel(f) for f in (files or []) if f.strip()] or p["files"]
         unknown = [f for f in chosen if f not in p["files"]]
         if unknown:
             raise ScoutError(f"the part '{p['name']}' has no {', '.join(unknown)}; it has {', '.join(p['files'])}")
@@ -328,6 +328,9 @@ class GitHubScout:
         texts = {rel: (root / rel).read_text(encoding="utf-8", errors="replace")
                  for rel in list(dict.fromkeys(notices + chosen))}
         size = sum(len(t) for t in texts.values())
+        if size > max_chars and len(chosen) == 1:
+            raise ScoutError(f"{chosen[0]} with its licence is {size:,} characters, more than the upgrade model can "
+                             f"read at once ({max_chars:,}); take a smaller file or function from the project instead")
         if size > max_chars:
             raise ScoutError(f"the part '{p['name']}' is {size:,} characters, more than one upgrade can read "
                              f"({max_chars:,}); name the files to build in this time: {', '.join(p['files'])}")
@@ -337,6 +340,26 @@ class GitHubScout:
                 "Jarvis's structure instead of pasting it whole, add tests that prove it works, and keep the "
                 "licence: start each new .py file with a comment naming the project, the commit and the licence, "
                 f"followed by the licence notice below. Files:\n\n{code}")
+
+
+def _rel(path: str) -> str:
+    """A catalog path as the author may say it: './a/b.py' is 'a/b.py', but '.github/x.yml' keeps its dot."""
+    p = path.strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
+def part_budget(engine, share: float = 0.4, fallback: int = 14000) -> int:
+    """How many characters of a part one upgrade can read: a share of the upgrade model's real context window
+    (the rest is the app's own files and the answer), in that model's measured characters per token."""
+    try:
+        model = engine.get_runtime_configuration().routes["planner"][0]
+        window = engine.profile(model).context_window
+        cpt = engine._chars_per_token(model)
+    except Exception:
+        return fallback
+    return int(window * share * cpt) if window else fallback
 
 
 class ScoutClock:

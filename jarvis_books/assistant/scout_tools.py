@@ -7,6 +7,7 @@ import json
 from typing import Optional
 
 from jarvis_books.scout import GitHubScout
+from jarvis_books.scout.scout import part_budget
 
 S = {"type": "STRING"}
 I = {"type": "INTEGER"}
@@ -89,7 +90,8 @@ class ScoutTools:
 
     def _t_use_part(self, part: str, goal: str, files: Optional[list[str]] = None) -> dict:
         s = self._scout()
-        request = s.upgrade_request(part, goal, files)
+        engine = getattr(self.upgrader, "engine", None) if self.upgrader is not None else None
+        request = s.upgrade_request(part, goal, files, part_budget(engine))
         started = self._t_build_upgrade(request=request)
         s.catalog.mark_used(part)
         return {**started, "part": s.catalog.need(part)["name"]}

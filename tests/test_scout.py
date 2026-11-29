@@ -230,6 +230,35 @@ def test_a_big_part_is_built_a_few_whole_files_at_a_time(catalog, project):
     assert "def toc(chapters)" in req and "import zipfile" not in req and "--- LICENSE ---" in req
     with pytest.raises(ScoutError, match="has no nope.py"):
         s.upgrade_request("epub", "x", ["nope.py"])
+    with pytest.raises(ScoutError, match="take a smaller file"):
+        s.upgrade_request("epub", "x", ["./epubtools/toc.py"], max_chars=100)
+
+
+def test_dot_folders_in_a_part_keep_their_dot(catalog, project):
+    (project / ".github").mkdir()
+    (project / ".github" / "ci.yml").write_text("on: push\n")
+    s = scout_for(catalog, FakeWeb(source=project))
+    s.take("x/y", [".github/ci.yml"], "ci")
+    assert "on: push" in s.upgrade_request("ci", "x", [".github/ci.yml"])
+    assert "on: push" in s.upgrade_request("ci", "x", ["./.github/ci.yml"])
+
+
+def test_the_part_budget_follows_the_upgrade_models_real_window():
+    from types import SimpleNamespace
+    from jarvis_books.scout.scout import part_budget
+
+    class Engine:
+        def get_runtime_configuration(self):
+            return SimpleNamespace(routes={"planner": ["big-model"]})
+
+        def profile(self, model):
+            return SimpleNamespace(context_window=1_000_000)
+
+        def _chars_per_token(self, model):
+            return 4.0
+
+    assert part_budget(Engine()) == 1_600_000
+    assert part_budget(None) == 14000
 
 
 # ---- the daily scan
