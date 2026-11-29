@@ -216,9 +216,23 @@ class StudioApps:
         if unknown:
             return {"ok": False, "error": f"unknown argument(s) {', '.join(unknown)} for {name}"}
         try:
+            refuse_catastrophic(name, args)
             return fn(self, **args)
         except (StudioError, *ERRORS) as exc:
             return {"ok": False, "error": str(exc)}
+
+
+CODE_CALLS = ("godot_run_code", "godot_write_script", "blender_run_code")
+
+
+def refuse_catastrophic(name: str, args: dict) -> None:
+    """Code run inside Godot or Blender has the author's own rights on the computer, so it gets the same refusal
+    list as the terminal: wiping drives, deleting Windows and the like stay blocked even after a yes."""
+    if name in CODE_CALLS:
+        from jarvis_books.computer.terminal import assess
+        blocked, _ = assess(str(args.get("code", "")))
+        if blocked:
+            raise StudioError(f"Jarvis won't run that code: it {blocked}")
 
 
 def _vec(v, n: int, default) -> list[float]:
@@ -257,9 +271,9 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
     "godot_run_code": (lambda s, code: s.godot().run_gdscript(code), ("code",)),
     "godot_write_script": (lambda s, path, code: s.godot().write_script(path, code), ("path", "code")),
     "godot_check_script": (lambda s, path: s.godot().check_script(path), ("path",)),
-    "godot_new_scene": (lambda s, path, root_type, root_name, nodes="", script="":
-                        s.godot().new_scene(path, root_type, root_name, _nodes(nodes), script),
-                        ("path", "root_type", "root_name", "nodes", "script")),
+    "godot_new_scene": (lambda s, root_type, root_name, path="", nodes="", script="", overwrite=False:
+                        s.godot().new_scene(path, root_type, root_name, _nodes(nodes), script, bool(overwrite)),
+                        ("path", "root_type", "root_name", "nodes", "script", "overwrite")),
     "godot_get_setting": (lambda s, key: s.godot().get_setting(key), ("key",)),
     "godot_set_setting": (lambda s, key, value: s.godot().set_setting(key, _value(value)), ("key", "value")),
     "godot_import": (lambda s: s.godot().import_assets(), ()),

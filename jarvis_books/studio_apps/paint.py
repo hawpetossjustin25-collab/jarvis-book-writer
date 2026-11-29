@@ -2,6 +2,7 @@
 Material Maker renders .ptex materials to Godot texture maps (albedo, ORM, normal, emission, height)."""
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,17 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
         raise PaintError(f"{Path(cmd[0]).name} didn't finish within {timeout} seconds")
 
 
+def _stamp(p: Path) -> Optional[tuple[int, int]]:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,63}$")
+
+
 class KritaControl:
     def __init__(self, exe: Optional[str]):
         self.exe = exe
@@ -39,8 +51,9 @@ class KritaControl:
         if not out.lower().endswith(KRITA_OUT):
             raise PaintError(f"Krita can export to {', '.join(KRITA_OUT)}")
         Path(out).parent.mkdir(parents=True, exist_ok=True)
+        before = _stamp(Path(out))
         proc = _run([self.exe, str(source), "--export", "--export-filename", str(out)], 300)
-        ok = Path(out).is_file()
+        ok = Path(out).is_file() and _stamp(Path(out)) != before  # an old picture left in place is not an export
         return {"ok": ok, "file": out, "exit": proc.returncode, "error": "" if ok else (proc.stderr or proc.stdout)[-800:]}
 
     def open(self, source: str = "") -> dict:
@@ -64,6 +77,8 @@ class MaterialMakerControl:
         if size not in (256, 512, 1024, 2048, 4096):
             raise PaintError("size is 256, 512, 1024, 2048 or 4096")
         name = name or src.stem
+        if not NAME.match(name):
+            raise PaintError("the texture name is letters, digits, - and _ (no folders)")
         dest = Path(out_dir)
         with tempfile.TemporaryDirectory(prefix="jarvis-mm-") as tmp:
             proc = _run([self.exe, "--export", "-t", MM_TARGET, "-o", tmp, "--size", str(size), str(src)], 900)

@@ -4,6 +4,7 @@ tools behind the yes/no gate, and the Studio API that Agent S is given."""
 from __future__ import annotations
 
 import json
+import time
 import os
 import shutil
 import stat
@@ -103,6 +104,18 @@ def test_godot_paths_stay_inside_the_project():
             _res(bad, ".gd")
 
 
+def test_a_check_that_times_out_puts_the_old_script_back(project, monkeypatch):
+    g = GodotControl("/bin/true", project)
+    (project / "door.gd").write_text("extends Node\n")
+    monkeypatch.setattr(g, "check_script", lambda p: (_ for _ in ()).throw(GodotError("Godot didn't finish")))
+    with pytest.raises(GodotError):
+        g.write_script("res://door.gd", "extends Node3D\n")
+    assert (project / "door.gd").read_text() == "extends Node\n"
+    with pytest.raises(GodotError):
+        g.write_script("res://new.gd", "extends Node3D\n")
+    assert not (project / "new.gd").exists()
+
+
 def test_godot_without_the_app_or_project_says_so(tmp_path):
     with pytest.raises(GodotError, match="Godot 4.8 wasn't found"):
         GodotControl(None, tmp_path).list_files()
@@ -127,10 +140,15 @@ def test_real_godot_scripts_scenes_and_settings(project):
     tscn = (project / "levels/level1.tscn").read_text()
     assert 'name="Crate"' in tscn and 'parent="Crate"' in tscn and "door.gd" in tscn and "BoxMesh" in tscn
     assert not g.new_scene("res://levels/x.tscn", "Resource", "X")["ok"]  # not a node type
+    with pytest.raises(GodotError, match="already exists"):
+        g.new_scene("res://levels/level1.tscn", "Node3D", "Other")
+    assert 'name="Crate"' in (project / "levels/level1.tscn").read_text()  # the existing scene is untouched
+    assert g.new_scene("res://levels/level1.tscn", "Node2D", "Flat", overwrite=True)["ok"]
+    assert g.new_scene("", "Node3D", "BossArena")["path"] == "res://scenes/boss_arena.tscn"
     assert g.set_setting("application/config/name", "Imagination Test")["ok"]
     assert "Imagination Test" in g.get_setting("application/config/name")["value"]
     assert "Imagination Test" in (project / "project.godot").read_text()
-    assert g.list_files("scenes")["files"] == ["res://levels/level1.tscn"]
+    assert g.list_files("scenes")["files"] == ["res://levels/level1.tscn", "res://scenes/boss_arena.tscn"]
 
 
 @needs_godot
@@ -187,6 +205,9 @@ def test_krita_export_uses_its_command_line(tmp_path):
     assert (tmp_path / "args").read_text().split() == [str(src), "--export", "--export-filename", str(out)]
     with pytest.raises(PaintError):
         KritaControl(exe).export(str(src), str(tmp_path / "badge.exe"))
+    broken = fake_app(tmp_path, "krita2", "exit 1")  # fails, leaving the earlier picture
+    r = KritaControl(broken).export(str(src), str(out))
+    assert not r["ok"] and out.read_text() == "PNG"
     with pytest.raises(PaintError, match="wasn't found"):
         KritaControl(None).export(str(src), str(out))
 
@@ -202,6 +223,9 @@ def test_material_maker_export_collects_the_godot_maps(tmp_path):
     assert not empty["ok"] and "albedo" in empty["error"]
     with pytest.raises(PaintError):
         MaterialMakerControl(exe).export(str(src), str(tmp_path / "t3"), size=999)
+    for bad in ("../../outside", "a/b", "C:\\x"):
+        with pytest.raises(PaintError, match="texture name"):
+            MaterialMakerControl(exe).export(str(src), str(tmp_path / "t4"), bad)
 
 
 # ---- the game's pipelines (art sync, book to game)
@@ -371,8 +395,51 @@ def test_changing_the_game_waits_for_a_yes_then_runs(box, monkeypatch):
     monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: ran.append((n, a)) or {"ok": True})
     r = box.call("godot_new_scene", {"path": "res://a.tscn", "root_type": "Node3D", "root_name": "A"})
     assert r["needs_approval"] and "make the Godot scene res://a.tscn" in r["asking"] and not ran
-    box.gate.answer(True, r["request_id"])
+    started = box.gate.answer(True, r["request_id"])["result"]
+    assert started["started"]  # the yes returns at once: the app runs in a job, never on the window's thread
+    job = wait_job(box, started["job_id"])
+    assert job.status == "done", job.error
     assert ran == [("godot_new_scene", {"path": "res://a.tscn", "root_type": "Node3D", "root_name": "A"})]
+
+
+def wait_job(box, job_id):
+    for _ in range(200):
+        job = box.jobs.get(job_id)
+        if job.status in ("done", "failed", "cancelled"):
+            return job
+        time.sleep(0.02)
+    raise AssertionError("job didn't finish")
+
+
+def test_a_failed_app_call_fails_its_job(box, monkeypatch):
+    monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": False, "error": "Godot crashed"})
+    box.gate.full_control = lambda: True
+    job = wait_job(box, box._t_godot_import()["job_id"])
+    assert job.status == "failed" and "Godot crashed" in job.error
+
+
+def test_quick_reads_answer_at_once(box):
+    assert box._t_studio_guide(app="godot")["topic"] == "overview"
+
+
+def test_books_go_by_title_not_the_open_jarvis_book(box, monkeypatch):
+    ran = []
+    monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: ran.append((n, a)) or {"ok": True})
+    r = box.call("book_to_game", {"title": "The Salt Engine"})  # only in the books folder, not the library
+    assert r["needs_approval"] and "The Salt Engine" in r["asking"]
+    wait_job(box, box.gate.answer(True, r["request_id"])["result"]["job_id"])
+    assert ran == [("book_to_game", {"book": "The Salt Engine"})]
+
+
+@pytest.mark.parametrize("name, code", [
+    ("godot_run_code", 'OS.execute("cmd", ["/c", "format c: /q"])'),
+    ("blender_run_code", "import os; os.system('diskpart')"),
+    ("godot_write_script", 'extends Node\nfunc _ready():\n\tOS.execute("bcdedit", ["/delete"])\n')])
+def test_catastrophic_code_is_refused_before_the_question_and_after_it(box, name, code):
+    args = {"code": code, **({"path": "res://a.gd"} if name == "godot_write_script" else {})}
+    r = box.call(name, args)
+    assert "won't run that code" in r["error"] and box.gate.pending is None
+    assert "won't run that code" in StudioApps().call(name, args)["error"]  # Agent S's direct route too
 
 
 def test_a_no_leaves_the_game_alone(box, monkeypatch):

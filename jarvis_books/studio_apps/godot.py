@@ -22,6 +22,11 @@ class GodotError(Exception):
     pass
 
 
+def _snake(name: str) -> str:
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name or "")
+    return re.sub(r"[^a-z0-9_]+", "_", s.lower()).strip("_") or "scene"
+
+
 def _res(path: str, *exts: str) -> str:
     p = (path or "").strip().replace("\\", "/")
     if not p.startswith("res://"):
@@ -101,20 +106,29 @@ class GodotControl:
         old = f.read_text(encoding="utf-8") if f.is_file() else None
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(code if code.endswith("\n") else code + "\n", encoding="utf-8")
-        check = self.check_script(p)
-        if not check["ok"]:
+        def put_back() -> None:
             if old is None:
-                f.unlink()
+                f.unlink(missing_ok=True)
             else:
                 f.write_text(old, encoding="utf-8")
+        try:
+            check = self.check_script(p)
+        except BaseException:
+            put_back()
+            raise
+        if not check["ok"]:
+            put_back()
             return {"ok": False, "path": p, "errors": check["errors"], "kept_old": old is not None}
         return {"ok": True, "path": p}
 
     def new_scene(self, path: str, root_type: str, root_name: str, nodes: Optional[list] = None,
-                  script: str = "") -> dict:
+                  script: str = "", overwrite: bool = False) -> dict:
         """A .tscn with a root node and child nodes: [{"type": "MeshInstance3D", "name": "Box", "parent": "",
         "props": {"position": [0, 1, 0]}, "mesh": "BoxMesh"}]. Vectors are lists; colours are [r, g, b, a]."""
-        p = _res(path, ".tscn")
+        p = _res(path or f"res://scenes/{_snake(root_name)}.tscn", ".tscn")
+        self._need()
+        if (self.project / p[len("res://"):]).exists() and not overwrite:
+            raise GodotError(f"{p} already exists; say to overwrite it, or pick another path")
         specs = [{"type": root_type, "name": root_name, "parent": None, "props": {}}] + list(nodes or [])
         for s in specs:
             if not CLASS_NAME.match(str(s.get("type", ""))) or not NODE_NAME.match(str(s.get("name", ""))):

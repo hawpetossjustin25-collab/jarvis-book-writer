@@ -524,7 +524,7 @@ studio_open | open material maker | {"app": "material_maker"}
 godot_run_code | run this in godot: {code:instructions}
 godot_write_script | write the godot script {path:text} [with|:] {code:instructions}
 godot_check_script | check the [godot|game] script {path:text}
-godot_new_scene | make a [new|] godot scene [called|named] {root_name:text} | {"root_type": "Node3D", "path": "res://scenes/new_scene.tscn"}
+godot_new_scene | make a [new|] godot scene [called|named] {root_name:text} | {"root_type": "Node3D"}
 godot_get_setting | what is the godot setting {key:text}
 godot_set_setting | set the godot setting {key:text} to {value:text}
 godot_import | import the new [art|files|models|textures] into godot
@@ -543,6 +543,6 @@ send_art_to_game | send [the|my|all the] art to [imagination|the game]
 send_art_to_game | sync the art [into the game|]
 finished_books | which [of my|] books can [become|be made into|be turned into] [a game|games]
 finished_books | [list|show] [my|the] finished books
-book_to_game | [turn|make] {book:book} into a game
-book_to_game | make a [real|] game [out of|from] {book:book}
-book_rights | mark {book:book} as {status:text}
+book_to_game | [turn|make] [my book|the book|] {title:text} into a game
+book_to_game | make a [real|] game [out of|from] [my book|the book|] {title:text}
+book_rights | mark [my book|the book|] {title:text} as {status:text}

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from jarvis_books.studio_apps.api import CALLS, StudioApps
+import json
+
+from jarvis_books.assistant.permissions import READ, SAFE, level_of
+from jarvis_books.studio_apps.api import CALLS, StudioApps, StudioError, refuse_catastrophic
 
 S = {"type": "STRING"}
 I = {"type": "INTEGER"}
@@ -36,8 +39,10 @@ STUDIO_DECLARATIONS = [
     _decl("godot_check_script", "Check a GDScript file in the game for errors.", {"path": S}, ["path"]),
     _decl("godot_new_scene", "Make a Godot scene (.tscn): a root node and child nodes. nodes is a JSON list like "
           '[{"type": "MeshInstance3D", "name": "Box", "parent": "", "mesh": "BoxMesh", "props": {"position": '
-          '[0, 1, 0]}}]; parent names an earlier node ("" = root). script attaches a .gd to the root.',
-          {"path": S, "root_type": S, "root_name": S, "nodes": S, "script": S}, ["path", "root_type", "root_name"]),
+          '[0, 1, 0]}}]; parent names an earlier node ("" = root). script attaches a .gd to the root. path '
+          'defaults to res://scenes/<root_name>.tscn; an existing scene is only replaced with overwrite=true.',
+          {"path": S, "root_type": S, "root_name": S, "nodes": S, "script": S, "overwrite": B},
+          ["root_type", "root_name"]),
     _decl("godot_get_setting", "Read a Godot project setting, like application/config/name or "
           "rendering/renderer/rendering_method.", {"key": S}, ["key"]),
     _decl("godot_set_setting", "Change a Godot project setting and save project.godot. value is JSON (a number, "
@@ -68,12 +73,16 @@ STUDIO_DECLARATIONS = [
     _decl("finished_books", "List the author's books that can be turned into games (from the Jarvis Books folder)."),
     _decl("book_to_game", "Turn a book into a real game: read it chapter by chapter, find its characters, places, "
           "items and events, design the game, and build the playable world. step: read, design, build or all.",
-          {"book": S, "step": S, "max_chapters": I, "seed": I}, ["book"]),
+          {"title": S, "step": S, "max_chapters": I, "seed": I}, ["title"]),
     _decl("book_rights", "Record who owns a book's story: original, licensed, restricted or needs_review. Only "
-          "original or licensed books may be released as games.", {"book": S, "status": S, "note": S},
-          ["book", "status"]),
+          "original or licensed books may be released as games.", {"title": S, "status": S, "note": S},
+          ["title", "status"]),
 ]
 assert {d["name"] for d in STUDIO_DECLARATIONS} == set(CALLS)
+# quick reads answer at once; everything else (anything that starts Godot or Blender for long, or waits for a yes,
+# whose yes may come from the window's button) runs as a background job so the window never waits for an app
+QUICK = {n for n in CALLS if level_of(n) in (READ, SAFE)} - {"godot_run_tests"}
+BOOK_TITLE = ("book_to_game", "book_rights")  # Worldcraft reads the book folder, not the open Jarvis book
 STUDIO_WORDS = ("godot", "blender", "krita", "material maker", "game studio", "scene", "gdscript", "model", "mesh",
                 "texture", "material", "3d", "art", "export", "game", "level", "book into a game", "book to a game")
 
@@ -88,8 +97,33 @@ class StudioAppTools:
 
     def __getattr__(self, name: str):
         if name.startswith("_t_") and name[3:] in CALLS:
-            return lambda **args: self._studio().call(name[3:], args)
+            return lambda **args: self._studio_tool(name[3:], args)
         raise AttributeError(name)
+
+    def _studio_tool(self, name: str, args: dict) -> dict:
+        if name in BOOK_TITLE:
+            args = {("book" if k == "title" else k): v for k, v in args.items()}
+        jobs = getattr(self, "jobs", None)
+        if name in QUICK or jobs is None:
+            return self._studio().call(name, args)
+        refuse_catastrophic(name, args)  # said now, not as a failed job
+        job = jobs.submit("studio", self.describe_studio(name, args)[:100].capitalize(),
+                          lambda progress, cancel: self._studio_job(name, args, progress))
+        return {"started": True, "job_id": job.id, "next": "check job_status for the result"}
+
+    def _studio_job(self, name: str, args: dict, progress) -> str:
+        progress(0.05, self.describe_studio(name, args)[:100])
+        result = self._studio().call(name, args)
+        if result.get("ok") is False:
+            raise RuntimeError(result.get("error") or json.dumps(result)[:1500])
+        return json.dumps(result)[:4000]
+
+    def pin_studio(self, name: str, args: dict) -> None:
+        """Code with a catastrophic command is refused before the question, as in the terminal."""
+        try:
+            refuse_catastrophic(name, args)
+        except StudioError as exc:
+            raise ValueError(str(exc)) from None
 
     def describe_studio(self, name: str, args: dict) -> str:
         if name not in CALLS:
@@ -99,7 +133,8 @@ class StudioAppTools:
             "studio_open": f"open {f('app')}",
             "godot_run_code": "run this GDScript in the game project: " + f("code"),
             "godot_write_script": f"write the game script {f('path')}",
-            "godot_new_scene": f"make the Godot scene {f('path')} ({f('root_type')} '{f('root_name')}')",
+            "godot_new_scene": ("replace" if args.get("overwrite") else "make") + " the Godot scene "
+                               f"{f('path') or 'for ' + repr(f('root_name'))} ({f('root_type')} '{f('root_name')}')",
             "godot_set_setting": f"change the game setting {f('key')} to {f('value')}",
             "godot_import": "import new and changed files into the game",
             "godot_export": f"export the game with '{f('preset')}' to {f('out')}",
@@ -110,6 +145,6 @@ class StudioAppTools:
             "krita_export": f"export the Krita picture {f('source')} to {f('out')}",
             "material_maker_export": f"render the material {f('source')} into textures in {f('out_dir')}",
             "send_art_to_game": "send all changed art into the game and check it",
-            "book_to_game": f"turn the book '{f('book')}' into a game ({f('step') or 'all'})",
-            "book_rights": f"mark the rights of '{f('book')}' as {f('status')}",
+            "book_to_game": f"turn the book '{f('title')}' into a game ({f('step') or 'all'})",
+            "book_rights": f"mark the rights of '{f('title')}' as {f('status')}",
         }.get(name, f"{name.replace('_', ' ')}")
