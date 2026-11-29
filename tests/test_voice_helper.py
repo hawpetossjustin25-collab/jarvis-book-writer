@@ -370,3 +370,19 @@ def test_the_tray_menu_opens_listens_and_quits(qapp):
         assert calls == ["open", ("listen", True), "quit"]
     finally:
         tray.hide()
+
+
+def test_a_war_room_turn_cut_off_by_hiding_stays_with_its_book(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    book = studio.library.create_book("Cut Off", "fantasy")
+    win._war_book_id = lambda: book.id
+    monkeypatch.setattr(type(win.war_voice), "active", property(lambda self: getattr(self, "_fake_active", False)))
+    win.war_voice._fake_active = True
+    win.war_voice.stop = lambda: setattr(win.war_voice, "_fake_active", False)
+    win._on_war_transcript("user", "what if the bridge")
+    win.to_background()
+    saved = [m.text for m in studio.library.messages_after("warroom", 0, book.id)]
+    assert saved == ["what if the bridge"]
+    win._on_war_transcript("user", "next question")
+    win._on_war_transcript("turn", "")
+    assert [m.text for m in studio.library.messages_after("warroom", 0, book.id)][-1] == "next question"

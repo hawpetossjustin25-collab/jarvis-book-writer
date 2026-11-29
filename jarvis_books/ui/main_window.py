@@ -940,6 +940,7 @@ class MainWindow(QMainWindow):
     def _war_toggle_talk(self) -> None:
         if self.war_voice.active:
             self.war_voice.stop()
+            self._war_save_lines()  # a turn cut off by stopping still belongs to this book, not the next turn
             if self._war_book_id():
                 self.studio.memory.schedule("warroom", self._war_book_id(), force=True)
             self.war_talk.setText("Talk to Jarvis")
@@ -971,9 +972,12 @@ class MainWindow(QMainWindow):
         if role != "turn":
             self._war_line[role] = self._war_line.get(role, "") + text
             return
+        self._war_save_lines()
+
+    def _war_save_lines(self) -> None:
         bid = self._war_book_id()
         for who, label, stored in (("user", "You", "user"), ("jarvis", "Jarvis", "assistant")):
-            line = self._war_line[who].strip()
+            line = self._war_line.get(who, "").strip()
             if line:
                 self._war_append(label, line)
                 if bid:  # voice turns join the same War Room conversation the text chat reads
