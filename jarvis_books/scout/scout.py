@@ -147,10 +147,11 @@ class GitHubScout:
         self.library.set_meta(TOPICS, "\n".join(topics[-30:]))
         return {"watching": topics[-30:]}
 
-    def wanted(self) -> list[str]:
-        """The author's topics, then what Jarvis has said he can't do or kept being stopped by."""
+    def wanted(self, own_requests: bool = True) -> list[str]:
+        """The author's topics, then (only when he starts the scan himself) what Jarvis has said he can't do or
+        kept being stopped by; those come from his own requests, so they never leave on a timer."""
         seen, out = set(), []
-        for need in self.topics() + list(self.needs() or []):
+        for need in self.topics() + (list(self.needs() or []) if own_requests else []):
             q = query_for(need)
             if q and q not in seen:
                 seen.add(q)
@@ -158,8 +159,8 @@ class GitHubScout:
         return out[:12]
 
     # ---- finding
-    def scan(self, need: str = "", per: int = 8) -> dict:
-        needs = [need] if need.strip() else self.wanted()
+    def scan(self, need: str = "", per: int = 8, scheduled: bool = False) -> dict:
+        needs = [need] if need.strip() else self.wanted(own_requests=not scheduled)
         if not needs:
             raise ScoutError("nothing to look for yet: give the scout a topic, or ask for something Jarvis can't do")
         found, errors = 0, []
@@ -350,10 +351,10 @@ class ScoutClock:
             self._stop.wait(self.check_every)
 
     def tick(self) -> Optional[dict]:
-        if not self.enabled() or not self.scout.due() or not self.scout.wanted():
+        if not self.enabled() or not self.scout.due() or not self.scout.wanted(own_requests=False):
             return None
         before = {c["repo"] for c in self.scout.catalog.candidates(1000, ("new", "shown", "taken", "skipped"))}
-        result = self.scout.scan()
+        result = self.scout.scan(scheduled=True)
         new = [c for c in result["best"] if c["repo"] not in before and c["copyable"]]
         if new:
             self.notify("GitHub scout found projects that could make me better:\n" + "\n".join(

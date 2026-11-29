@@ -191,6 +191,18 @@ def test_the_clock_scans_once_a_day_and_tells_about_new_copyable_finds(catalog, 
     assert len(told) == 1  # nothing new to tell
 
 
+def test_scheduled_scans_never_send_the_authors_requests_to_github(catalog, library):
+    web = FakeWeb({"epub": [{"repo": "a/epub", "stars": 50, "updated": "2026-11-01", "license": "MIT"}]})
+    s = scout_for(catalog, web, library, needs=lambda: ["email my lawyer about the divorce"])
+    clock = ScoutClock(s, lambda: True)
+    assert clock.tick() is None and web.searches == []
+    s.watch("epub")
+    clock.tick()
+    assert web.searches == ["epub"]
+    s.scan()  # the author asked for this scan, so Jarvis's own gaps are searched too
+    assert len(web.searches) == 3
+
+
 def test_the_clock_thread_stops(catalog):
     clock = ScoutClock(scout_for(catalog, FakeWeb()), lambda: True, start_delay=60)
     clock.start()
