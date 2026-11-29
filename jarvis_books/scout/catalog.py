@@ -122,10 +122,11 @@ class PartsCatalog:
 
     def get(self, part) -> Optional[dict]:
         with self._lock:
-            if isinstance(part, int) or str(part).isdigit():
-                r = self._db.execute("SELECT * FROM parts WHERE id = ?", (int(part),)).fetchone()
-            else:
+            r = None
+            if not isinstance(part, int):  # a name always wins, so a part called "02" is never mistaken for id 2
                 r = self._db.execute("SELECT * FROM parts WHERE lower(name) = lower(?)", (str(part).strip(),)).fetchone()
+            if r is None and (isinstance(part, int) or str(part).strip().isdigit()):
+                r = self._db.execute("SELECT * FROM parts WHERE id = ?", (int(part),)).fetchone()
         return self._part(r) if r else None
 
     def need(self, part) -> dict:

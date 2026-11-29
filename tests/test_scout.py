@@ -164,6 +164,15 @@ def test_catalog_names_and_removal(catalog, project):
     assert catalog.parts() == [] and not (catalog.store / "1").exists()
 
 
+def test_a_number_like_name_is_never_mistaken_for_another_parts_id(catalog, project):
+    s = scout_for(catalog, FakeWeb(source=project))
+    s.take("x/y", ["docs"], "guide")
+    s.take("x/y", ["epubtools/toc.py"], "02")
+    catalog.remove("02")
+    assert [p["name"] for p in catalog.parts()] == ["guide"]
+    assert catalog.get(1)["name"] == "guide" and catalog.get("1")["name"] == "guide"
+
+
 def test_use_part_builds_an_upgrade_request_with_the_code_and_licence(catalog, project):
     s = scout_for(catalog, FakeWeb(source=project))
     s.take("ada/epub-tools", ["docs/guide.md"], "guide", "a guide")
