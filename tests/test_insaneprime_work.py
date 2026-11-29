@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -525,6 +526,36 @@ def test_the_tab_shows_needs_resume_after_a_restart(qapp, hub, game, monkeypatch
         __import__("time").sleep(0.02)
     assert "needs resume" in tab.queue_list.item(0).text() and tab.resume_btn.isEnabled()
     tab.shutdown()
+
+
+def test_a_save_waits_out_a_file_windows_has_open(game, monkeypatch):
+    import jarvis_books.insaneprime.workspace as ws
+    real, refused = os.replace, []
+
+    def busy(src, dst):
+        if len(refused) < 3:
+            refused.append(dst)
+            raise PermissionError(5, "Access is denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(ws.os, "replace", busy)
+    work.enqueue(game, "task", "Write the story outline")
+    assert len(refused) == 3 and work.queue(game)["waiting"][0]["title"]
+    assert not list((game.root / "jarvis").glob("*.tmp"))
+
+
+def test_a_save_gives_up_cleanly_when_the_file_stays_locked(tmp_path, monkeypatch):
+    import jarvis_books.insaneprime.workspace as ws
+
+    def locked(src, dst):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(ws.os, "replace", locked)
+    tmp = tmp_path / "x.tmp"
+    tmp.write_text("new")
+    with pytest.raises(PermissionError):
+        ws.replace_file(tmp, tmp_path / "x.json", tries=3, wait=0)
+    assert not tmp.exists()
 
 
 def test_a_self_upgrade_copy_has_the_files_the_release_tests_read(tmp_path):

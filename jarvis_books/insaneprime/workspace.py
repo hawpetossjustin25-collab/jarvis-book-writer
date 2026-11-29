@@ -44,6 +44,22 @@ class InsanePrimeError(ValueError):
     pass
 
 
+def replace_file(tmp: Path, path: Path, tries: int = 20, wait: float = 0.05) -> None:
+    """os.replace, retried briefly: Windows refuses it while another thread or the antivirus has the file open."""
+    for attempt in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(wait * (attempt + 1))
+
+
+_settings_lock = threading.Lock()
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -233,9 +249,10 @@ class StudioHub:
 
     def _save(self, data: dict) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
-        tmp = self._settings_path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self._settings_path())
+        with _settings_lock:
+            tmp = self._settings_path().with_name(f"{SETTINGS_FILE}.{uuid.uuid4().hex[:6]}.tmp")
+            tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            replace_file(tmp, self._settings_path())
 
     def projects_folder(self) -> Path:
         chosen = self.settings()["projectsFolder"]
