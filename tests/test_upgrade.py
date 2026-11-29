@@ -682,3 +682,10 @@ def test_an_upgrade_that_passes_tests_but_fails_the_tool_check_keeps_fixing(libr
     assert rec["status"] == "ready"
     assert "passed on try 2" in rec["test_output"] and "71 of 71 covered" in rec["test_output"]
     assert "misses the right tool for game-06" in up.engine.requests[1].instruction
+
+
+def test_the_build_copy_has_every_shipped_file_the_tests_read(library, app, tmp_path):
+    (app / "jarvis_books_voice.pyw").write_text("# launcher\n")
+    up = make(library, app, tmp_path, ScriptedEngine())
+    up._fresh_copy(tmp_path / "copy")
+    assert (tmp_path / "copy" / "jarvis_books_voice.pyw").read_text() == "# launcher\n"
