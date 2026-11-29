@@ -242,6 +242,7 @@ class Studio:
         self.tools.self_fix = self.war_tools.self_fix = SelfFixer(
             self.library, lambda request: self.tools.call("build_upgrade", {"request": request}),
             lambda: str(self.settings().get(SELF_FIX_SETTING, "1")) != "0")
+        self.gate.subscribe(self.tools.self_fix.on_gate)
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None

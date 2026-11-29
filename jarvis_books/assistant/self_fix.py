@@ -78,11 +78,27 @@ class SelfFixer:
         if not started or "error" in started:  # a no-tool refusal or busy upgrader: try again next time
             return None
         if started.get("needs_approval"):  # only a question so far: a no mustn't block the next offer
-            entry["asked_at"] = self.clock()
+            entry["asked_at"], entry["asked_id"] = self.clock(), started.get("request_id")
             return started
         entry["upgrade_at"] = self.clock()
         entry["upgrade_id"] = started.get("upgrade_id")
         return started
+
+    def on_gate(self, event: str, info: dict) -> None:
+        """A yes to one of the self-fix questions starts the build, and with it the cooldown."""
+        req = info.get("request")
+        if event != "closed" or not info.get("approved") or getattr(req, "tool", "") != "build_upgrade":
+            return
+        result = info.get("result") or {}
+        if not result.get("started"):
+            return
+        blocks = self.blocks()
+        for entry in blocks.values():
+            if entry.get("asked_id") == req.id:
+                entry.pop("asked_id")
+                entry["upgrade_at"], entry["upgrade_id"] = self.clock(), result.get("upgrade_id")
+                self._save(blocks)
+                return
 
     def on_reply(self, request: str, reply: str, who: str = "Jarvis") -> Optional[dict]:
         """An 'I can't' answer starts an upgrade that builds what was missing."""

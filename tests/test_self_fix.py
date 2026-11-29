@@ -151,6 +151,7 @@ def test_from_the_studio_the_build_waits_for_a_yes(library):
     built = []
     tools._t_build_upgrade = lambda request: built.append(request) or {"started": True, "upgrade_id": 1}
     f = SelfFixer(library, lambda req: tools.call("build_upgrade", {"request": req}))
+    gate.subscribe(f.on_gate)
     asked = f.on_reply("make a comic", "I can't make comics.")
     assert asked["needs_approval"] and built == [] and gate.pending is not None
     gate.answer(False, asked["request_id"])
@@ -158,5 +159,6 @@ def test_from_the_studio_the_build_waits_for_a_yes(library):
     assert again["needs_approval"] and built == []
     gate.answer(True, again["request_id"])
     assert len(built) == 1 and "make a comic" in built[0]
+    assert f.on_reply("make a comic", "I can't make comics.") is None  # the yes started the cooldown
     gate.full_control = lambda: True
     assert f.on_reply("make a cartoon", "I can't make cartoons.")["upgrade_id"] == 1 and len(built) == 2
