@@ -77,6 +77,9 @@ class SelfFixer:
             return None
         if not started or "error" in started:  # a no-tool refusal or busy upgrader: try again next time
             return None
+        if started.get("needs_approval"):  # only a question so far: a no mustn't block the next offer
+            entry["asked_at"] = self.clock()
+            return started
         entry["upgrade_at"] = self.clock()
         entry["upgrade_id"] = started.get("upgrade_id")
         return started

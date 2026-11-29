@@ -153,7 +153,10 @@ def test_from_the_studio_the_build_waits_for_a_yes(library):
     f = SelfFixer(library, lambda req: tools.call("build_upgrade", {"request": req}))
     asked = f.on_reply("make a comic", "I can't make comics.")
     assert asked["needs_approval"] and built == [] and gate.pending is not None
-    gate.answer(True, asked["request_id"])
+    gate.answer(False, asked["request_id"])
+    again = f.on_reply("make a comic", "I can't make comics.")  # a no isn't a build, so no cooldown
+    assert again["needs_approval"] and built == []
+    gate.answer(True, again["request_id"])
     assert len(built) == 1 and "make a comic" in built[0]
     gate.full_control = lambda: True
     assert f.on_reply("make a cartoon", "I can't make cartoons.")["upgrade_id"] == 1 and len(built) == 2
