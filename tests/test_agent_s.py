@@ -36,7 +36,8 @@ def make_session(tmp_path, actions, key="sk-or-test", executed=None, platform=sy
     executed = executed if executed is not None else []
     s = AgentSSession(tmp_path / "agent_s", lambda: AgentSConfig(api_key=key),
                       factory=lambda cfg, ctl, plat: agent, screenshot=lambda: b"png",
-                      execute=executed.append, platform=platform, sleep=lambda s: None)
+                      execute=executed.append, platform=platform, sleep=lambda s: None,
+                      screen_size=lambda: (1366, 768))
     return s, agent, executed
 
 
@@ -265,3 +266,39 @@ def test_real_gui_agents_package_builds_with_the_windows_fix(tmp_path):
     linux = AgentSSession._gui_agents(AgentSConfig(api_key="k"), ctl, "linux").grounding_agent
     fix_for_windows(linux)
     assert "switch_applications" not in vars(linux)
+
+
+def test_agent_s_gets_the_real_screen_size(tmp_path):
+    seen = {}
+    s, _, _ = make_session(tmp_path, ["DONE"])
+    inner = s.factory
+    s.factory = lambda cfg, ctl, plat: (seen.update(w=cfg.screen_width, h=cfg.screen_height), inner(cfg, ctl, plat))[1]
+    s.run("x")
+    assert seen == {"w": 1366, "h": 768}
+
+
+def test_a_stopped_task_runs_no_more_scripts(tmp_path):
+    cancel = threading.Event()
+
+    class CodeAgent(ScriptedAgent):
+        def __init__(self, ctl):
+            super().__init__(["DONE"])
+            self.ctl = ctl
+
+        def predict(self, instruction, observation):
+            cancel.set()  # Stop pressed while the code agent is mid-way
+            self.result = self.ctl.run_python_script("print(1)")
+            return super().predict(instruction, observation)
+    s, _, _ = make_session(tmp_path, [])
+    agent = CodeAgent(s.controller)
+    s.factory = lambda cfg, ctl, plat: agent
+    assert s.run("x", cancel=cancel)["status"] == "stopped"
+    assert agent.result["error"] == "the task was stopped"
+
+
+def test_real_gui_agents_aci_uses_the_screen_size_not_the_grounding_size(tmp_path):
+    pytest.importorskip("gui_agents.s3.agents.agent_s")
+    cfg = AgentSConfig(api_key="k", screen_width=1366, screen_height=768)
+    aci = AgentSSession._gui_agents(cfg, WindowsController(tmp_path, bash=None), "windows").grounding_agent
+    assert (aci.width, aci.height) == (1366, 768)
+    assert cfg.ground_params()["grounding_width"] == 1920

@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -52,6 +53,7 @@ class WindowsController:
         self.bash = find_bash(platform) if bash == "auto" else bash
         self.python = python
         self.log: list[dict] = []
+        self.cancel = threading.Event()
 
     def shell_argv(self, code: str) -> list[str]:
         if self.bash:
@@ -59,6 +61,10 @@ class WindowsController:
         return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", code]
 
     def _refused(self, code: str) -> Optional[dict]:
+        if self.cancel.is_set():
+            r = {"status": "error", "returncode": -1, "output": "", "error": "the task was stopped"}
+            self.log.append({"kind": "stopped", "code": code, **r})
+            return r
         why, _ = assess(code)
         if why:
             r = {"status": "error", "returncode": -1, "output": "", "error": f"Jarvis won't run that: it {why}"}

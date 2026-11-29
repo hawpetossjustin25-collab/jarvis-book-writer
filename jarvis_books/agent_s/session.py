@@ -43,6 +43,8 @@ class AgentSConfig:
     ground_model: str = DEFAULT_GROUND_MODEL
     ground_width: int = 1920
     ground_height: int = 1080
+    screen_width: int = 1920
+    screen_height: int = 1080
     max_steps: int = MAX_STEPS
 
     @classmethod
@@ -78,13 +80,21 @@ class TaskState:
     started: float = 0.0
 
 
+def _scaled(w: int, h: int) -> tuple[int, int]:
+    scale = min(MAX_SCREEN / w, MAX_SCREEN / h, 1)
+    return int(w * scale), int(h * scale)
+
+
+def _default_screen_size() -> tuple[int, int]:
+    import pyautogui
+    return _scaled(*pyautogui.size())
+
+
 def _default_screenshot() -> bytes:
     import pyautogui
     from PIL import Image
     shot = pyautogui.screenshot()
-    w, h = shot.size
-    scale = min(MAX_SCREEN / w, MAX_SCREEN / h, 1)
-    shot = shot.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+    shot = shot.resize(_scaled(*shot.size), Image.LANCZOS)
     buf = io.BytesIO()
     shot.save(buf, format="PNG")
     return buf.getvalue()
@@ -100,7 +110,8 @@ class AgentSSession:
     def __init__(self, work_dir: Path, config: Callable[[], AgentSConfig], factory: Optional[Callable] = None,
                  screenshot: Callable[[], bytes] = _default_screenshot,
                  execute: Callable[[str], None] = _default_execute, platform: str = sys.platform,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 screen_size: Callable[[], tuple[int, int]] = _default_screen_size):
         from jarvis_books.agent_s.windows import WindowsController
         self.config = config
         self.factory = factory or self._gui_agents
@@ -108,6 +119,7 @@ class AgentSSession:
         self.execute = execute
         self.platform = agent_platform(platform)
         self.sleep = sleep
+        self.screen_size = screen_size
         self.controller = WindowsController(Path(work_dir), platform=platform)
         self.state = TaskState()
         self._lock = threading.Lock()
@@ -118,8 +130,8 @@ class AgentSSession:
         from gui_agents.s3.agents.grounding import OSWorldACI
         from jarvis_books.agent_s.windows import LocalEnv, fix_for_windows
         aci = OSWorldACI(env=LocalEnv(controller), platform=platform, engine_params_for_generation=config.engine_params(),
-                         engine_params_for_grounding=config.ground_params(), width=config.ground_width,
-                         height=config.ground_height)
+                         engine_params_for_grounding=config.ground_params(), width=config.screen_width,
+                         height=config.screen_height)
         fix_for_windows(aci)
         return AgentS3(config.engine_params(), aci, platform=platform)
 
@@ -145,6 +157,8 @@ class AgentSSession:
                 self.state = TaskState(task, "failed", [], ok["why"], time.time())
                 return self.status()
             cfg = self.config()
+            cfg.screen_width, cfg.screen_height = self.screen_size()  # Agent S scales clicks to the real screen
+            self.controller.cancel = cancel  # a stopped task's code agent can't start more scripts
             self.state = TaskState(task, "working", [], "", time.time())
             agent = self.factory(cfg, self.controller, self.platform)
             for n in range(1, cfg.max_steps + 1):
@@ -152,6 +166,8 @@ class AgentSSession:
                     return self._end("stopped", "Stopped before finishing.")
                 progress(n / cfg.max_steps, f"Agent S step {n}")
                 info, actions = agent.predict(instruction=task, observation={"screenshot": self.screenshot()})
+                if cancel.is_set():
+                    return self._end("stopped", "Stopped before finishing.")
                 code = (actions or [""])[0] or ""
                 plan = str((info or {}).get("executor_plan", ""))[:400]
                 low = code.strip().lower()
@@ -170,8 +186,6 @@ class AgentSSession:
                 if why:
                     step["refused"] = why
                     return self._end("failed", f"Jarvis stopped Agent S: that action {why}.")
-                if cancel.is_set():
-                    return self._end("stopped", "Stopped before finishing.")
                 try:
                     self.execute(code)
                 except Exception as exc:
