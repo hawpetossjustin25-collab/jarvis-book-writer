@@ -120,7 +120,7 @@ def create_workspace(name: str, parent: Path, idea: str = "") -> GameProject:
         step = "fill in the game's name"
         for f in temp.rglob("*"):
             if f.suffix in (".godot", ".md"):
-                f.write_text(_fill(f.read_text(encoding="utf-8"), name, idea.strip()), encoding="utf-8")
+                f.write_text(_fill(f.read_text(encoding="utf-8"), name, idea.strip()), encoding="utf-8", newline="\n")
         step = "make the folders"
         for folder in FOLDERS:
             (temp / folder).mkdir(parents=True, exist_ok=True)

@@ -26,6 +26,11 @@ def _drafts(project: GameProject) -> Path:
     return notes_path(project.root, "drafts")
 
 
+def _lines(text: str) -> str:
+    """Text with Windows line ends made plain, so a file saved in Notepad compares equal to the same words."""
+    return text.replace("\r\n", "\n")
+
+
 def _check(project: GameProject, rel: str) -> tuple[str, Path]:
     target = safe_path(project.root, rel)
     # Decide on where the path really leads (after .. and links), never on how it was spelled.
@@ -43,7 +48,7 @@ def propose(project: GameProject, rel: str, content: str, summary: str = "") -> 
         raise InsanePrimeError(f"that's too long for one change ({len(content)} characters)")
     old = target.read_bytes() if target.is_file() else None
     old_text = old.decode("utf-8", errors="replace") if old is not None else ""
-    if old is not None and old_text == content:
+    if old is not None and _lines(old_text) == _lines(content or ""):
         raise InsanePrimeError(f"{rel} already says exactly that")
     diff = list(difflib.unified_diff(old_text.splitlines(), (content or "").splitlines(), f"a/{rel}", f"b/{rel}",
                                      lineterm=""))
@@ -100,7 +105,7 @@ def apply(project: GameProject, draft_id: str) -> dict:
         shutil.copy2(target, backup)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".jarvis-tmp")
-    tmp.write_text(draft["content"], encoding="utf-8")
+    tmp.write_text(draft["content"], encoding="utf-8", newline="")  # exactly what the author saw in the diff
     tmp.replace(target)
     _mark(project, draft, "applied")
     log_activity(project.root, "apply_change", True, f"saved {rel}", draft=draft_id)

@@ -685,3 +685,14 @@ def test_the_tab_keeps_the_draft_on_screen_shows_chat_games_and_launch_errors(qa
         assert "main scene didn't load" in tab.view.toPlainText()
     finally:
         tab.shutdown()
+
+
+def test_line_ends_are_the_same_on_windows_and_never_count_as_a_change(game):
+    brief = (game.root / "design/brief.md").read_bytes()
+    assert b"\r\n" not in brief  # starter files are written the same way on every computer
+    (game.root / "design/brief.md").write_bytes(brief.replace(b"\n", b"\r\n"))  # saved in Notepad
+    with pytest.raises(InsanePrimeError, match="already says exactly"):
+        drafts.propose(game, "design/brief.md", brief.decode("utf-8"))
+    d = drafts.propose(game, "design/story.md", "# Story\nLine one.\nLine two.\n")
+    drafts.apply(game, d["draft"])
+    assert (game.root / "design/story.md").read_bytes() == b"# Story\nLine one.\nLine two.\n"
