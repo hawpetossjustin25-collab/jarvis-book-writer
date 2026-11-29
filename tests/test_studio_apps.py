@@ -226,7 +226,12 @@ def test_material_maker_export_collects_the_godot_maps(tmp_path):
     spaced = tmp_path / "Cave Rock.ptex"
     spaced.write_text("{}")
     r = MaterialMakerControl(exe).export(str(spaced), str(tmp_path / "t5"))
-    assert r["ok"] and Path(r["files"][0]).name == "Cave_Rock_albedo.png"
+    assert r["ok"] and Path(r["files"][0]).name.startswith("Cave_Rock_") and len(r["files"]) == 3
+    under = tmp_path / "Cave_Rock.ptex"
+    under.write_text("{}")
+    r2 = MaterialMakerControl(exe).export(str(under), str(tmp_path / "t5"))
+    assert Path(r2["files"][0]).name == "Cave_Rock_albedo.png" and len(list((tmp_path / "t5").iterdir())) == 6
+    assert MaterialMakerControl(exe).export(str(spaced), str(tmp_path / "t5"))["files"] == r["files"]
     for bad in ("../../outside", "a/b", "C:\\x"):
         with pytest.raises(PaintError, match="texture name"):
             MaterialMakerControl(exe).export(str(src), str(tmp_path / "t4"), bad)
@@ -455,6 +460,9 @@ def test_a_no_leaves_the_game_alone(box, monkeypatch):
     assert ran == []
 
 
+SLEEP = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+
 def test_a_cancelled_app_command_is_killed():
     from jarvis_books.studio_apps.proc import cancelling, run
     from jarvis_books.writer.pipeline import Cancelled
@@ -463,16 +471,16 @@ def test_a_cancelled_app_command_is_killed():
     threading.Timer(0.3, cancel.set).start()
     t = time.monotonic()
     with cancelling(cancel), pytest.raises(Cancelled):
-        run(["sleep", "30"], capture_output=True, text=True, timeout=60)
+        run(SLEEP, capture_output=True, text=True, timeout=60)
     assert time.monotonic() - t < 5
     assert run([sys.executable, "-c", "print('hi')"], capture_output=True, text=True).stdout == "hi\n"
     with cancelling(threading.Event()), pytest.raises(subprocess.TimeoutExpired):
-        run(["sleep", "30"], timeout=0.5)
+        run(SLEEP, timeout=0.5)
 
 
 def test_stopping_a_studio_job_stops_the_app(box, monkeypatch):
     from jarvis_books.studio_apps.proc import run
-    monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": run(["sleep", "30"]).returncode == 0})
+    monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": run(SLEEP).returncode == 0})
     box.gate.full_control = lambda: True
     job_id = box._t_godot_import()["job_id"]
     for _ in range(200):
@@ -482,6 +490,31 @@ def test_stopping_a_studio_job_stops_the_app(box, monkeypatch):
     t = time.monotonic()
     assert box._t_cancel_job(job_id)["cancelled"]
     assert wait_job(box, job_id).status == "cancelled" and time.monotonic() - t < 5
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="process groups are POSIX; Windows uses taskkill /T")
+def test_stopping_also_stops_the_helpers_an_app_started(tmp_path):
+    from jarvis_books.studio_apps.proc import cancelling, run
+    from jarvis_books.writer.pipeline import Cancelled
+    import threading
+    pid_file = tmp_path / "child"
+    parent = ("import subprocess, sys, time; c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+              f"open({str(pid_file)!r}, 'w').write(str(c.pid)); time.sleep(60)")
+    cancel = threading.Event()
+    threading.Timer(1.0, cancel.set).start()
+    t = time.monotonic()
+    with cancelling(cancel), pytest.raises(Cancelled):
+        run([sys.executable, "-c", parent], capture_output=True, text=True)
+    assert time.monotonic() - t < 15
+    child = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the helper process was left running")
 
 
 def test_app_jobs_take_turns_and_their_results_reach_chat(box, library, monkeypatch):
