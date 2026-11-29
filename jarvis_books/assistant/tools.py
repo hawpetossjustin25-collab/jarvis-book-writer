@@ -897,7 +897,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
 
     def _t_job_status(self) -> dict:
         return {"jobs": [{"id": j.id, "title": j.title, "status": j.status, "progress": round(j.progress * 100),
-                          "message": j.message} for j in self.jobs.recent(8)]}
+                          "message": j.message,
+                          **({"result": str(j.result)[:2000]} if j.status == "done" and j.result is not None else {}),
+                          **({"error": j.error} if j.error else {})} for j in self.jobs.recent(8)]}
 
     def _t_cancel_job(self, job_id: str) -> dict:
         return {"cancelled": self.jobs.cancel(job_id)}
