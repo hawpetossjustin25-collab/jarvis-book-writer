@@ -56,6 +56,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from PyQt6.QtCore import QTimer
 
+    smoke = "--smoke-test" in argv
+    background = "--background" in argv and not smoke
+    instance = None
+    if not smoke:
+        from jarvis_books.ui.background import SingleInstance
+        instance = SingleInstance()
+        if not instance.claim("background" if background else "show", replace_s=20 if "--replace" in argv else 0):
+            return 0  # Jarvis is already running; he opens his window (or stays as Jarvis Voice) instead
     studio = Studio()
     threading.Thread(target=studio.start, name="studio-start", daemon=True).start()
     watchdog = FreezeWatchdog(restart_stuck_app, history=data_dir() / "freeze_restarts.json")
@@ -64,9 +72,22 @@ def main(argv: list[str] | None = None) -> int:
     heartbeat.setInterval(1000)
     heartbeat.timeout.connect(watchdog.beat)
     heartbeat.start()
-    window.show()
+    tray = None
+    if not smoke:
+        from jarvis_books import autostart
+        from jarvis_books.ui.background import VoiceTray
+        if VoiceTray.available():
+            tray = VoiceTray(window.show_from_background, window.quit_app, window.set_listening, window)
+            window.attach_tray(tray)
+            window.autostart_sync = autostart.sync
+            app.setQuitOnLastWindowClosed(False)
+        autostart.sync(tray is not None and studio.settings()["voice_helper"] == "1")
+        instance.message.connect(lambda m: window.show_from_background() if m == "show" else None)
+        app.aboutToQuit.connect(instance.close)
+    if tray is None or not background:
+        window.show()
     watchdog.start()
-    if "--smoke-test" in argv:
+    if smoke:
         def check():
             if studio.ready.is_set():
                 print("SMOKE", "error=" + str(studio.start_error), flush=True)

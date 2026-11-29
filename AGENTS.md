@@ -76,6 +76,32 @@ reminders and alarm, self-upgrades that keep fixing until the tests pass, tax sa
 Phoenix/Maricopa, Minneapolis/Hennepin, any state, online auctions), the nationwide best-deals scan, clickable
 links, the researcher's interest detection, and Groq chat with Gemini taking over.
 
+## Jarvis Voice (window closed)
+
+Closing the window doesn't quit Jarvis when the "Jarvis Voice when closed" switch (setting `voice_helper`, on by
+default) is on: the same process hides the window, keeps listening for "Hey Jarvis" and shows an icon by the clock
+(`ui/background.py` `VoiceTray`; Open, Listen, Quit Jarvis). It's the same Studio, voice bridge, tools, memory and
+yes/no gate, so the window opening is the hand-off: the voice chat carries on and the wake word goes back to the
+window's own switch. Yes/no questions also pop up by the clock while hidden. Voice can open the window
+(`app_action show_window`, or any `open_tab`) and hide it (`hide_window`). Only one Jarvis runs per Windows user
+(`SingleInstance`, a QLocalServer): the desktop icon tells the running one to show its window; restarts pass
+`--replace` so the fresh copy takes over. `autostart.py` writes the per-user Run key (`JarvisVoice`): pythonw runs `jarvis_books_voice.pyw` in the app
+folder, which starts `--background` (no admin; a file keeps the entry under Windows' 260-character limit). Only the
+real app changes it, never tests. Install scripts stop Jarvis by matching `*jarvis_books*`. Tests: tests/test_voice_helper.py.
+
+## InsanePrime (game studio tab)
+
+`jarvis_books/insaneprime/` (spec: Justin's `INSANEPRIME_IDE_SPEC.md`, built inside Jarvis, not as a separate app).
+`workspace.py` makes and opens game workspaces (design/, assets/source and assets/export, a Godot 4.8 project from
+`template/`, notes/tasks.json and notes/activity.jsonl, `insaneprime.project.json` with relative paths, schema 1),
+keeps recent games and chosen app paths in `JarvisBooks\insaneprime.json`, and starts Godot, Blender, Krita and
+Material Maker with argument lists only. Games go in `OneDrive\Documents\InsanePrime Games` by default.
+`drafts.py` is reviewed changes: a diff first, saved only after a yes, refused when the file changed since (sha256),
+old file kept in notes/backups. `guides/game_making.md` holds the lessons. Tools: `assistant/insaneprime_tools.py`
+(`insaneprime_*`), tab: `ui/insaneprime_tab.py`. `plan.py` reads the next steps (design, art, godot, test) from what is still a placeholder in
+the workspace. Draft paths are judged after resolving `..` and links, and everything under notes/ must stay inside
+the game. `insaneprime_check` is Outside world because Godot's import runs project code. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
+
 ## Phone app
 
 `jarvis_books/phone.py` + `jarvis_books/phone_app/` (PWA). `PhoneServer` listens on 127.0.0.1:8765 and runs phone
@@ -104,6 +130,52 @@ contacts, notifications, Termux terminal, open apps/links, read the screen, tap,
 uses adb over Android's wireless debugging to the same phone. `phone_setup` gives the one-line Termux command.
 After a laptop reboot the link changes; Jarvis sends `jarvis-link <host>` on Telegram for Termux.
 
+## Agent S
+
+`jarvis_books/agent_s/` runs Agent S3 (simular-ai/Agent-S, the `gui-agents` package, installed with
+`requirements-agent-s.txt`) inside Jarvis. "Switch to Agent S" / "back to Jarvis" (typed or spoken; tool
+`switch_assistant`, meta `assistant.active`) hands the chat to it; voice keeps Jarvis's voice because Agent S has
+none. Each task (`agent_s_task`, System level) waits for one yes unless Full control is on; Jarvis's refusal list
+(`computer/terminal.assess`) still stops drive wipes. `windows.py` replaces what Agent S lacks on Windows: its
+/bin/bash code runner (Git Bash, else PowerShell), its Mac/Linux-only yes/no dialog, and the Win+D app switch.
+It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1-mini`, grounding
+`bytedance/ui-tars-1.5-7b`; settings `agent_s_model`, `agent_s_ground_model`). Tests: tests/test_agent_s.py.
+
+## Agent S, the Game Studio apps and self-fixing
+
+- **Agent S** (`jarvis_books/agent_s/`, tools in `assistant/agent_s_tools.py`): Simular's computer-use agent,
+  pinned in `requirements-agent-s.txt`. "switch to Agent S" / "back to Jarvis" (typed or spoken) changes who
+  answers; Agent S speaks with Jarvis's voice. Its code runs through `WindowsController` (Git Bash, else
+  PowerShell on Windows) and Jarvis's terminal block list; each task is one System yes/no. Tests: tests/test_agent_s.py.
+- **Game Studio apps** (`jarvis_books/studio_apps/`, tools in `assistant/studio_app_tools.py`): one API for
+  Godot 4.8 (headless GDScript, scripts with rollback, scenes, project settings, import, tests, export), Blender
+  (background bpy, primitives with materials, .glb export), Krita (.kra export), Material Maker (.ptex to Godot
+  maps), the game's art sync, and finished books to games (Worldcraft `book read/design/build/rights`). Guides
+  per app and topic are in `studio_apps/guides/*.md`; `agent_s_context(task)` puts the API and guide in front of
+  Agent S tasks that name an app. Command line: `python -m jarvis_books.studio_apps <call> '<json args>'`.
+  Apps are found via `JARVIS_GODOT`/`JARVIS_BLENDER`/`JARVIS_KRITA`/`JARVIS_MATERIAL_MAKER`, PATH, then
+  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Reads are free,
+  changes need a yes, running code inside Godot or Blender is System. Material Maker needs a GPU (Vulkan or
+  OpenGL 3); on a headless machine its export fails and says so. Tests: tests/test_studio_apps.py (real Godot
+  and Blender runs where installed).
+- **Self-fixing** (`assistant/self_fix.py`): an "I can't" answer from Jarvis or a failed Agent S task starts an
+  upgrade (upgrade.py) that finds the missing code and builds it until the full suite passes; a limit that stops
+  Justin twice starts an upgrade that removes or loosens it. Counts are in meta `self_fix.blocks`; one upgrade
+  per limit per 6 hours; setting `self_fix` false turns it off. Catastrophic-command refusals are counted but
+  never loosened, and installing still waits for a yes. Tests: tests/test_self_fix.py.
+
+## GitHub scout and parts catalog
+
+`jarvis_books/scout/` + `assistant/scout_tools.py`. `ScoutClock` searches GitHub once a day (setting `scout`) for
+the author's watched topics only (the limits `SelfFixer` counted come from his own requests, so they are searched
+only when he starts a scan himself), ranks projects (`score_repo`: stars, recent work,
+licence, fit) and sends new copyable finds on Telegram. `take_part` (CHANGE, a background job) checks the licence
+is in `PERMISSIVE`, sparse-clones the exact commit (ZIP fallback), copies only the asked files plus the LICENSE/NOTICE
+into `JarvisBooks\parts\store\<id>` (`parts.db` records repo, commit, licence, files, SHA-256), and always deletes
+the download. Symlinked files are never kept. `use_part` (SYSTEM) turns a stored part
+into a normal self-upgrade request with whole files (a big part is built a few `files` at a time) and asks for the
+licence as a header comment in the new .py files, since the builder only edits .py. Tests: tests/test_scout.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,
@@ -123,3 +195,15 @@ After a laptop reboot the link changes; Jarvis sends `jarvis-link <host>` on Tel
 - Web limits: DuckDuckGo blocks quick searches, Bid4Assets answers 403, and Zeus and RealAuction don't publish
   parcel prices.
 - The Groq key was pasted in a chat, so it should be rotated.
+
+## InsanePrime work queue, plan gate and preview updates
+
+- `insaneprime/work.py`: the Tell Jarvis queue in each game's `jarvis/` folder (`state.json` written atomically,
+  `events.jsonl`, `plans/<item>/request.md, plan.md, review.md, status.json`). The author's requests outrank
+  Jarvis's own (`jarvis_plan`) items, a new request pauses the current work at its checkpoint, and work that was
+  active when Jarvis closed becomes `needs_resume`. A task can't propose file changes (`drafts.propose` calls
+  `work.require_build`) until its plan and second-pass review (headings Missed, Additions, Deferred, Final plan,
+  every planned document reread) are saved.
+- `insaneprime/updates.py` + `scripts/package_release.py` + `.github/workflows/insaneprime-updates.yml`: four-hourly
+  immutable prereleases tagged `insaneprime-<12-char commit>` and a check that never installs. Self-upgrades can't
+  edit `.github/` (it isn't in `upgrade.COPY_ITEMS`).

@@ -641,8 +641,22 @@ class Web:
                          headers={"Accept": "application/vnd.github+json"})
         return {"query": query, "results": [
             {"repo": r["full_name"], "description": r.get("description"), "stars": r.get("stargazers_count"),
-             "language": r.get("language"), "updated": (r.get("pushed_at") or "")[:10], "url": r["html_url"]}
+             "language": r.get("language"), "updated": (r.get("pushed_at") or "")[:10], "url": r["html_url"],
+             "license": (r.get("license") or {}).get("spdx_id") or "", "topics": r.get("topics") or [],
+             "archived": bool(r.get("archived"))}
             for r in resp.json().get("items", [])]}
+
+    def github_repo(self, repo: str) -> dict:
+        """A project's licence (SPDX id), default branch and the exact commit at its tip."""
+        repo = _repo(repo, "github.com")
+        headers = {"Accept": "application/vnd.github+json"}
+        d = self._get(f"https://api.github.com/repos/{repo}", headers=headers).json()
+        branch = d.get("default_branch") or "HEAD"
+        sha = self._get(f"https://api.github.com/repos/{repo}/commits/{quote(branch)}", headers=headers).json()
+        return {"repo": d.get("full_name") or repo, "description": d.get("description") or "",
+                "license": (d.get("license") or {}).get("spdx_id") or "", "default_branch": branch,
+                "sha": sha.get("sha") or "", "stars": d.get("stargazers_count") or 0,
+                "archived": bool(d.get("archived")), "topics": d.get("topics") or []}
 
     def github_read(self, repo: str, path: str = "", ref: str = "") -> dict:
         repo = _repo(repo, "github.com")

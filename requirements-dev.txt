@@ -1,2 +1,3 @@
 -r requirements.txt
 pytest>=8
+PyYAML>=5.4  # tests/test_insaneprime_work.py reads the GitHub workflow

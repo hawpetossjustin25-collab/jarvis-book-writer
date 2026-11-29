@@ -15,6 +15,12 @@ from typing import Any, Callable, Optional
 from jarvis_books.assistant.permissions import ASKING_NOTE, PermissionGate
 from jarvis_books.assistant.game_tools import GAME_DECLARATIONS, GAME_WORDS, GameTools
 from jarvis_books.assistant.imagination_tools import IMAGINATION_DECLARATIONS, IMAGINATION_WORDS, ImaginationTools
+from jarvis_books.assistant.agent_s_tools import AGENT_S_DECLARATIONS, AGENT_S_WORDS, AgentSTools
+from jarvis_books.assistant.self_fix import LIMIT
+from jarvis_books.studio_apps.api import CODE_CALLS as STUDIO_CODE_CALLS
+from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
+from jarvis_books.assistant.scout_tools import SCOUT_DECLARATIONS, SCOUT_WORDS, ScoutTools
+from jarvis_books.assistant.insaneprime_tools import INSANEPRIME_DECLARATIONS, INSANEPRIME_WORDS, InsanePrimeTools
 from jarvis_books.assistant.desktop_tools import DESKTOP_DECLARATIONS, DESKTOP_WORDS, DesktopTools
 from jarvis_books.assistant.planner_tools import PLANNER_DECLARATIONS, PLANNER_WORDS, PlannerTools
 from jarvis_books.assistant.nexus_tools import NEXUS_DECLARATIONS, NEXUS_WORDS, NexusTools
@@ -66,14 +72,15 @@ def _decl(name: str, description: str, props: Optional[dict] = None, required: O
 
 
 BOOK = {"type": "STRING", "description": "Book title (partial titles are fine). Omit for the open book."}
-TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "game")
+TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "game", "insaneprime")
 SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "narration_speed", "auto_mute",
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
-                "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective")
+                "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
+                "voice_helper")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local"), "research_brain": ("local", "groq", "gemini"),
                    "researcher": ("0", "1")}
-APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder")
+APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder", "show_window", "hide_window")
 SPEEDS = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
 
 
@@ -287,7 +294,8 @@ DECLARATIONS = [
           "author: the author's name; tool_brain: on/off (the quick tool brain that does short commands at once).",
           {"key": {"type": "STRING", "enum": list(SETTING_KEYS)}, "value": S}, ["key", "value"]),
     _decl("app_action", "Press a button in the app: mute_mic, unmute_mic, end_voice (hang up this voice chat), "
-          "open_book_folder (show the book's files on the computer).",
+          "open_book_folder (show the book's files on the computer), show_window (open the Jarvis Book Writer "
+          "window), hide_window (close the window and keep talking as Jarvis Voice by the clock).",
           {"action": {"type": "STRING", "enum": list(APP_ACTIONS)}, "book": BOOK}, ["action"]),
     _decl("build_upgrade", "Upgrade the app itself (new feature, fix, change in how it works). Gemini changes a "
           "separate test copy, never the running app, and every test runs on it in the background. Nothing is "
@@ -333,7 +341,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + INSANEPRIME_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -345,7 +353,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, InsanePrimeTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -368,6 +376,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         self.memory = None  # set by the Studio (Jarvis's long-term memory)
         self.computer = None  # set by the Studio (files on the author's computer)
         self.terminal = None  # set by the Studio
+        self.self_fix = None  # SelfFixer, set by the Studio
         self.web = None  # set by the Studio
         self.api_keys = None
         self.undo = undo if undo is not None else []  # shared by every Jarvis, newest last
@@ -410,8 +419,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             "open_tab": ("open", "go to", "show", "tab", "switch", "take me", "workshop", "editor", "planner", "research", "game"),
             "get_settings": ("setting", "voice", "speed", "wake", "mute", "author name"),
             "change_setting": ("setting", "voice", "speed", "faster", "slower", "wake", "auto-mute", "auto mute",
-                               "author name", "my name", "turn on", "turn off"),
-            "app_action": ("mute", "unmute", "hang up", "end the call", "goodbye", "bye", "folder", "files"),
+                               "author name", "my name", "turn on", "turn off", "jarvis voice", "keep listening"),
+            "app_action": ("mute", "unmute", "hang up", "end the call", "goodbye", "bye", "folder", "files",
+                           "window", "hide", "background", "keep listening", "jarvis voice"),
             "undo_last_change": ("undo", "take that back", "revert", "put it back", "change it back"),
             "build_upgrade": ("upgrade", "feature", "improve the app", "change the app", "update the app",
                               "add a button", "add an option", "code", "fix the app", "bug"),
@@ -466,6 +476,10 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             **{d["name"]: PHONE_DEVICE_WORDS for d in PHONE_DEVICE_DECLARATIONS},
             **{d["name"]: GAME_WORDS for d in GAME_DECLARATIONS},
             **{d["name"]: IMAGINATION_WORDS for d in IMAGINATION_DECLARATIONS},
+            **{d["name"]: AGENT_S_WORDS for d in AGENT_S_DECLARATIONS},
+            **{d["name"]: STUDIO_WORDS for d in STUDIO_DECLARATIONS},
+            **{d["name"]: SCOUT_WORDS for d in SCOUT_DECLARATIONS},
+            **{d["name"]: INSANEPRIME_WORDS for d in INSANEPRIME_DECLARATIONS},
         }
         if self.war_session_id is not None:  # in the War Room every War Room tool is always available
             core = core + ["war_briefing", "find_gaps", "propose_idea", "list_proposals", "decide_proposal",
@@ -509,12 +523,22 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
 
     def _dispatch(self, name: str, args: dict) -> dict:
         try:
-            return getattr(self, f"_t_{name}")(**args)
+            return self._note_limit(name, args, getattr(self, f"_t_{name}")(**args))
         except NotFound as exc:
             return {"error": str(exc)}
         except Exception as exc:
             log.exception("tool %s failed", name)
             return {"error": f"{type(exc).__name__}: {exc}"}
+
+    def _note_limit(self, name: str, args: dict, result):
+        """A limit in the app that stopped a tool is counted; the same one twice starts an upgrade that removes it.
+        Catastrophic-command refusals are counted but never removed."""
+        err = result.get("error") if isinstance(result, dict) else None
+        if self.self_fix is not None and isinstance(err, str) and LIMIT.search(err):
+            from jarvis_books.computer.terminal import assess
+            asked = " ".join(str(args.get(k, "")) for k in ("command", "code", "task", "request"))
+            self.self_fix.on_block(f"tool {name}", err, asked[:300], permanent=bool(assess(asked)[0]))
+        return result
 
     def _pin(self, decl: dict, args: dict) -> dict:
         """Fix 'the open book' to a named book now, so a later yes runs exactly what was asked about."""
@@ -537,6 +561,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             self.library.get_memory(args["memory_id"])
         if decl["name"] in COMPUTER_PINS:
             args.update(self._pin_computer(decl["name"], args))
+        if decl["name"] in STUDIO_CODE_CALLS:
+            self.pin_studio(decl["name"], args)
         if decl["name"] == "send_api":  # a bad address or missing key is said now, not after the yes
             from jarvis_books.computer.web import api_headers
             api_headers(args.get("headers", ""))
@@ -553,7 +579,10 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         extra = f" ({truncate_words(extra, 25)})" if extra else ""
         if name in COMPUTER_PINS:
             return self._describe_computer(name, args)
-        desk = self._describe_desktop(name, args)
+        if name == "agent_s_task":
+            return f"let Agent S do this on your computer (screen, keyboard, mouse and terminal): {truncate_words(args.get('task', ''), 40)}"
+        desk = (self._describe_desktop(name, args) or self.describe_studio(name, args) or self.describe_scout(name, args)
+                or self.describe_insaneprime(name, args))
         if desk:
             return desk
         game = self.describe_game(name, args) or self.describe_imagination(name, args)
@@ -876,7 +905,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
 
     def _t_job_status(self) -> dict:
         return {"jobs": [{"id": j.id, "title": j.title, "status": j.status, "progress": round(j.progress * 100),
-                          "message": j.message} for j in self.jobs.recent(8)]}
+                          "message": j.message,
+                          **({"result": str(j.result)[:2000]} if j.status == "done" and j.result is not None else {}),
+                          **({"error": j.error} if j.error else {})} for j in self.jobs.recent(8)]}
 
     def _t_cancel_job(self, job_id: str) -> dict:
         return {"cancelled": self.jobs.cancel(job_id)}
@@ -983,8 +1014,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             if len(near) != 1:
                 raise ValueError(f"{key} must be one of: {', '.join(choices)}")
             return near[0]
-        if key in ("wake_word", "auto_mute", "memory", "brain_auto", "full_control", "researcher", "tool_brain", "rsi", "telegram", "phone",
-                   "nexus_api", "collective"):
+        if key in ("wake_word", "auto_mute", "memory", "brain_auto", "full_control", "researcher", "tool_brain", "rsi", "self_fix", "telegram", "phone",
+                   "nexus_api", "collective", "scout", "voice_helper"):
             if v.lower() in _ON:
                 return "1"
             if v.lower() in _OFF:

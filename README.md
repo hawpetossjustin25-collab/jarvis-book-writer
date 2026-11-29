@@ -129,3 +129,27 @@ copy with a throwaway data folder and no secrets in its environment, and failure
 Only a copy whose tests pass can be installed, and only after a second yes (`install_upgrade`). Installing backs up
 every file it replaces, and `undo_upgrade` restores them. Settings > App upgrades shows each change's diff and test
 results. Updates installed from GitHub replace local upgrades.
+
+## Automatic checks and preview updates
+
+`.github/workflows/insaneprime-updates.yml` follows the InsanePrime CI/CD guide:
+
+- **Every push and pull request to `main`:** runs the whole test suite on Windows and checks that the package
+  builds. It never publishes anything.
+- **Every four hours (17 minutes past, UTC), or Run workflow by hand:** if the newest commit on `main` has no
+  release yet, it tests it, packages it with `scripts/package_release.py` (the files tracked at that commit,
+  `SHA256SUMS.txt`, `update-manifest.json`, release notes), and publishes one prerelease tagged
+  `insaneprime-<12-character commit>`. It then downloads the release again and checks the checksum. A commit that
+  already has a release is skipped, a failed run publishes nothing, and no release is ever edited or replaced.
+- **In Jarvis:** InsanePrime tab > Updates > Check for updates (or "check for InsanePrime updates") compares the
+  newest preview's manifest and checksum file with the installed commit and opens the release page. It never
+  downloads or installs anything. The last check is kept in Jarvis's data folder, so it still shows when offline.
+
+Setup: the workflow file must be on `main` (GitHub runs schedules only from the default branch), and
+Settings > Actions > General > Workflow permissions must allow `GITHUB_TOKEN` to write contents. No secret is needed.
+
+Recovery: if a scheduled run is late or missing, check the Actions tab (GitHub can delay or drop schedules under load,
+and turns schedules off after 60 days without repository activity), make sure the workflow is enabled, and use
+**Run workflow** on `main`; it is a no-op for a commit that already has a release. If a build fails, the previous
+release stays the current preview: fix the cause on a branch, merge after CI passes, and run the workflow again. A
+bad release is never edited; publish a corrected commit, which gets its own tag.

@@ -14,8 +14,9 @@ from PyQt6.QtGui import QDesktopServices, QFont, QTextCursor
 from PyQt6.QtWidgets import (QTableWidgetItem, QTableWidget, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                              QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                              QPlainTextEdit, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget,
-                             QTextBrowser, QVBoxLayout, QWidget)
+                             QTextBrowser, QVBoxLayout, QWidget, QApplication)
 
+from jarvis_books.assistant.agent_s_tools import RELAY_NOTE
 from jarvis_books.assistant.chat import now_line
 from jarvis_books.assistant.permissions import LEVEL_LABELS, outcome_note
 from jarvis_books.assistant.tools import SPEEDS, step_speed
@@ -36,6 +37,7 @@ from jarvis_books.ui.planner import AlarmCenter, PlannerTab
 from jarvis_books.ui.player import AudiobookPlayer
 from jarvis_books.ui.game import GameTab
 from jarvis_books.ui.nexus_tab import NexusTab
+from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
 from jarvis_books.ui.workers import Bridge, run_async, wait_for_tasks
@@ -105,6 +107,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.watchdog = watchdog  # FreezeWatchdog: restarts the app if this window stops responding
         self.studio = studio
+        self.tray = None  # Jarvis Voice by the clock (background.VoiceTray); None means closing quits
+        self.autostart_sync = None  # autostart.sync, set by the real app only: tests never touch Windows sign-in
+        self._quitting = False
+        self._told_background = False
         self.chat_partial.connect(self._chat_streamed)
         self.approval_bars: list[ApprovalBar] = []
         self.setWindowTitle("Jarvis Book Writer")
@@ -144,6 +150,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.nexus_tab, "NEXUS")
         self.game_tab = GameTab(self.studio, announce=self._game_news)
         self.tabs.addTab(self.game_tab, "Game")
+        self.insaneprime_tab = InsanePrimeTab(self.studio.insaneprime)
+        self.insaneprime_tab.told.connect(self._insaneprime_to_jarvis)
+        self.tabs.addTab(self.insaneprime_tab, "InsanePrime")
         self.alarms = AlarmCenter(studio.planner, self, studio.home / "alarm.wav", tell_jarvis=self._alarm_to_jarvis)
         self.job_bar = QProgressBar()
         self.job_bar.setMaximumWidth(380)
@@ -191,6 +200,8 @@ class MainWindow(QMainWindow):
                                          f"planning with {cfg.routes['planner'][0]}", 8000)
             if self.studio.settings()["wake_word"] == "1":
                 self.wake_box.setChecked(True)
+        if self.tray is not None and not self.isVisible():
+            self._background_voice(True)
         self._refresh_settings()
 
     # ---- Jarvis -----------------------------------------------------------------------
@@ -226,10 +237,16 @@ class MainWindow(QMainWindow):
         self.auto_mute_box.toggled.connect(self._toggle_auto_mute)
         self.wake_box = QCheckBox("Listen for \"Hey Jarvis\"")
         self.wake_box.toggled.connect(self._toggle_wake)
+        self.helper_box = QCheckBox("Jarvis Voice when closed")
+        self.helper_box.setToolTip("Closing this window leaves Jarvis listening for \"Hey Jarvis\" by the clock, "
+                                   "and he starts that way when Windows starts. Quit from his icon by the clock.")
+        self.helper_box.setChecked(self.studio.settings()["voice_helper"] == "1")
+        self.helper_box.toggled.connect(self._toggle_helper)
         row.addWidget(self.talk_btn, 2)
         row.addWidget(self.mute_box)
         row.addWidget(self.auto_mute_box)
         row.addWidget(self.wake_box)
+        row.addWidget(self.helper_box)
         lay.addLayout(row)
         self.voice_log = QTextBrowser()
         self.voice_log.setOpenExternalLinks(True)
@@ -261,6 +278,8 @@ class MainWindow(QMainWindow):
             "written.\nBooks: " + \
             ", ".join(f"'{b.title}'" for b in books[:30]) + "\n" + now_line()
         system += self._voice_memory(("chat", "voice"), self.studio.tools.current_book_id)
+        if self.studio.tools.active_assistant() == "agent_s":
+            system += "\n\n" + RELAY_NOTE
         return LiveSession(self.studio.client.live_url, self.studio.client.live_headers(), model, system,
                            self.studio.tools.declarations(),
                            lambda name, args: self.studio.tools.call(name, args, source="voice"),
@@ -308,6 +327,74 @@ class MainWindow(QMainWindow):
             self.wake_box.blockSignals(False)
         elif not on:
             self.voice.enable_wake_word(False)
+
+    def _toggle_helper(self, on: bool) -> None:
+        self.studio.set_setting("voice_helper", "1" if on else "0")
+        if self.autostart_sync is not None:
+            self.autostart_sync(on)
+        if not on and self.tray is not None and not self.isVisible() and not self._closed:
+            QTimer.singleShot(2500, self.close)  # off while hidden: Jarvis stops once he has said so
+
+    # ---- Jarvis Voice: the same Jarvis with the window closed -------------------------------
+    def attach_tray(self, tray) -> None:
+        self.tray = tray
+        self.voice.state.connect(lambda s: tray.set_state(s) if self.tray is tray else None)
+        tray.show_listening(self.voice.wake is not None)
+
+    def keeps_running(self) -> bool:
+        """Closing the window leaves Jarvis Voice running instead of quitting."""
+        return (self.tray is not None and not self._quitting and not self._closed
+                and self.studio.settings()["voice_helper"] == "1")
+
+    def to_background(self) -> None:
+        """Hide the window; Jarvis keeps listening for "Hey Jarvis" and any voice chat carries on."""
+        if self._closed:
+            return
+        self._save_editor()
+        if self.war_voice.active:  # the War Room chat belongs to its tab; only Jarvis's own voice goes on
+            self._war_toggle_talk()
+        self.hide()
+        self._background_voice(True)
+        if self.tray is not None and not self._told_background:
+            self._told_background = True
+            self.tray.notify("Jarvis Voice", "Jarvis is still here. Say \"Hey Jarvis\", or click his icon by the "
+                                             "clock to open the window.")
+
+    def show_from_background(self) -> None:
+        """The window takes over: the same voice and session, the wake word back to the window's own switch."""
+        if self._closed:
+            return
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self._background_voice(False)
+
+    def set_listening(self, on: bool) -> bool:
+        """The tray's listen switch while the window is hidden."""
+        if self._closed:
+            return False
+        if on != (self.voice.wake is not None):
+            self.voice.enable_wake_word(on)
+        return self.voice.wake is not None
+
+    def _background_voice(self, hidden: bool) -> None:
+        if self._closed:
+            return
+        listening = self.set_listening(hidden or self.wake_box.isChecked())
+        if self.tray is not None:
+            self.tray.show_listening(listening)
+            if hidden and not listening:
+                self.tray.set_state(f"can't listen ({self.voice.wake_error or 'no microphone'})")
+
+    def quit_app(self) -> None:
+        """Really quit: the window and Jarvis Voice both stop."""
+        self._quitting = True
+        if self.tray is not None:
+            self.tray.hide()
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _voice_type(self) -> None:
         text = self.voice_input.text().strip()
@@ -360,6 +447,8 @@ class MainWindow(QMainWindow):
         if event == "asking":
             for bar in self.approval_bars:
                 bar.ask(info["request"])
+            if self.tray is not None and not self.isVisible():
+                self.tray.notify("Jarvis needs a yes or no", f"{info['request'].summary}. Say yes or no.")
             return
         for bar in self.approval_bars:
             if bar.request_id == info["request"].id:
@@ -417,6 +506,8 @@ class MainWindow(QMainWindow):
             names = [self.tabs.tabText(i).lower() for i in range(self.tabs.count())]
             if args["tab"] not in names:
                 return {"error": f"no tab called {args['tab']}"}
+            if not self.isVisible():
+                self.show_from_background()
             self.tabs.setCurrentIndex(names.index(args["tab"]))
             if args.get("book_id"):
                 for name in ("write_book", "listen_book", "war_book", "pub_book"):
@@ -434,6 +525,12 @@ class MainWindow(QMainWindow):
                     box.setChecked(what == "mute_mic")
             elif what == "end_voice":
                 QTimer.singleShot(2500, self._end_voice)  # let Jarvis finish saying goodbye
+            elif what == "show_window":
+                self.show_from_background()
+            elif what == "hide_window":
+                if self.tray is None:
+                    return {"error": "Jarvis Voice isn't running, so closing the window would quit Jarvis"}
+                QTimer.singleShot(2500, self.to_background)  # let Jarvis finish saying so
             elif what == "open_book_folder":
                 folder = self.studio.mirror.folder_for(args["book_id"])
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
@@ -447,6 +544,9 @@ class MainWindow(QMainWindow):
     def _restart(self) -> None:
         if self._closed:
             return
+        self._quitting = True
+        if self.tray is not None:
+            self.tray.hide()
         self.close()
         relaunch()
 
@@ -471,6 +571,8 @@ class MainWindow(QMainWindow):
             self.memory_box.setChecked(value == "1")
         elif key == "wake_word":
             self.wake_box.setChecked(value == "1")
+        elif key == "voice_helper":
+            self.helper_box.setChecked(value == "1")
         elif key == "dialogue_tags":
             self.tag_limit.setValue(int(value))
         elif key == "narration_speed":
@@ -522,6 +624,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Jarvis", NO_BRAIN)
             return
         self.chat_input.clear()
+        self._chat_submit(text)
+
+    def _chat_submit(self, text: str, for_jarvis: bool = False) -> None:
         self._chat_append("You", text)
         self.chat_send.setEnabled(False)
         self._chat_mark = self._chat_end()
@@ -536,7 +641,8 @@ class MainWindow(QMainWindow):
             self.chat_send.setEnabled(True)
             self._chat_tail("Jarvis", f"Sorry, that failed: {err}")
             self._chat_mark = None
-        run_async(lambda: self.studio.assistant.send(text, on_text=self.chat_partial.emit), done, fail)
+        extra = {"for_jarvis": True} if for_jarvis else {}
+        run_async(lambda: self.studio.assistant.send(text, on_text=self.chat_partial.emit, **extra), done, fail)
 
     def _chat_end(self) -> int:
         cursor = self.chat_view.textCursor()
@@ -842,6 +948,7 @@ class MainWindow(QMainWindow):
     def _war_toggle_talk(self) -> None:
         if self.war_voice.active:
             self.war_voice.stop()
+            self._war_save_lines()  # a turn cut off by stopping still belongs to this book, not the next turn
             if self._war_book_id():
                 self.studio.memory.schedule("warroom", self._war_book_id(), force=True)
             self.war_talk.setText("Talk to Jarvis")
@@ -873,9 +980,12 @@ class MainWindow(QMainWindow):
         if role != "turn":
             self._war_line[role] = self._war_line.get(role, "") + text
             return
+        self._war_save_lines()
+
+    def _war_save_lines(self) -> None:
         bid = self._war_book_id()
         for who, label, stored in (("user", "You", "user"), ("jarvis", "Jarvis", "assistant")):
-            line = self._war_line[who].strip()
+            line = self._war_line.get(who, "").strip()
             if line:
                 self._war_append(label, line)
                 if bid:  # voice turns join the same War Room conversation the text chat reads
@@ -1097,6 +1207,17 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Game: {text}", 15000)
         ask = " Ask what they want to do." if call.get("kind") in ("offer", "buyer") else ""
         self._alarm_to_jarvis(f"(Game news for the author, tell them briefly in your own words.{ask}) {text}")
+
+    def _insaneprime_to_jarvis(self, note: str) -> None:
+        """The author told Jarvis something in the InsanePrime tab: a voice call hears it, otherwise the chat does."""
+        for bridge in (self.voice, self.war_voice):
+            if bridge.active:
+                bridge.send_text(note)
+                return
+        if not self.studio.brain.ready():
+            self.statusBar().showMessage("Saved in the game's queue; Jarvis will see it when a brain is set up", 15000)
+            return
+        self._chat_submit(note, for_jarvis=True)  # Jarvis runs the game queue even while Agent S has the chat
 
     def _alarm_to_jarvis(self, note: str) -> None:
         for bridge in (self.voice, self.war_voice):
@@ -2183,6 +2304,10 @@ class MainWindow(QMainWindow):
                                      "Tell the user briefly.)")
 
     def closeEvent(self, event) -> None:
+        if self.keeps_running():
+            event.ignore()
+            self.to_background()
+            return
         # Closing waits for storage and background work; that is not a freeze, and nobody should watch a
         # window that is going away sit there as "Not Responding".
         if self.watchdog is not None:
@@ -2206,7 +2331,11 @@ class MainWindow(QMainWindow):
         self.research_tab.shutdown()
         self.nexus_tab.shutdown()
         self.game_tab.shutdown()
+        self.insaneprime_tab.shutdown()
         self.alarms.shutdown()
         wait_for_tasks()
         self.studio.close()
         super().closeEvent(event)
+        if self.tray is not None:  # the app doesn't quit by itself while it has a tray icon
+            self.tray.hide()
+            QApplication.quit()

@@ -496,3 +496,126 @@ imagination_clocks | when do the clocks chime [next|]
 imagination_lore | tell me about {topic:itopic} in imagination
 imagination_teach_book | give the book writer everything about imagination
 imagination_teach_book | teach the imagination book all the game details
+# ---- agent s
+switch_assistant | [switch|change|swap] [me|] [to|over to] agent s | {"to": "agent_s"}
+switch_assistant | [let me|i want to] talk to agent s | {"to": "agent_s"}
+switch_assistant | [switch|go] back to jarvis | {"to": "jarvis"}
+switch_assistant | [let me|i want to] talk to jarvis again | {"to": "jarvis"}
+agent_s_task | agent s [please|] {task:instructions}
+agent_s_task | have agent s {task:instructions}
+agent_s_task | tell agent s to {task:instructions}
+agent_s_status | [what is|what's] agent s doing
+agent_s_status | how is agent s [doing|getting on]
+agent_s_stop | [stop|cancel] agent s
+agent_s_stop | tell agent s to stop
+# ---- game studio apps
+studio_status | [what|which] game studio apps do i have
+studio_status | is [godot|blender|krita|material maker] [installed|set up|ready]
+studio_guide | how does [godot|blender] work | {"app": "godot"}
+studio_guide | explain godot's {topic:text} | {"app": "godot"}
+studio_guide | explain blender's {topic:text} | {"app": "blender"}
+studio_guide | how do i use krita | {"app": "krita"}
+studio_guide | how does material maker work | {"app": "material_maker"}
+studio_open | open godot | {"app": "godot"}
+studio_open | open [the game in godot|the godot editor|game studio] | {"app": "godot"}
+studio_open | open blender | {"app": "blender"}
+studio_open | open krita | {"app": "krita"}
+studio_open | open material maker | {"app": "material_maker"}
+godot_run_code | run this in godot: {code:instructions}
+godot_write_script | write the godot script {path:text} [with|:] {code:instructions}
+godot_check_script | check the [godot|game] script {path:text}
+godot_new_scene | make a [new|] godot scene [called|named] {root_name:text} | {"root_type": "Node3D"}
+godot_get_setting | what is the godot setting {key:text}
+godot_set_setting | set the godot setting {key:text} to {value:text}
+godot_import | import the new [art|files|models|textures] into godot
+godot_run_tests | run the game tests
+godot_run_tests | test the [game|imagination] in godot
+godot_export | export the game for windows | {"preset": "Windows Desktop", "out": "build/windows/Imagination.exe"}
+godot_list | [list|show] the [game's|godot] scenes | {"kind": "scenes"}
+godot_list | [list|show] the [game's|godot] scripts | {"kind": "scripts"}
+blender_run_code | run this in blender: {code:instructions}
+blender_scene_info | what's in the blender file {blend:text}
+blender_add_object | add a {kind:text} called {name:text} to {blend:text}
+blender_export | export {blend:text} [as|to] {out:text}
+krita_export | export the krita [picture|file] {source:text} to {out:text}
+material_maker_export | render the material {source:text} into {out_dir:text}
+send_art_to_game | send [the|my|all the] art to [imagination|the game]
+send_art_to_game | sync the art [into the game|]
+finished_books | which [of my|] books can [become|be made into|be turned into] [a game|games]
+finished_books | [list|show] [my|the] finished books
+book_to_game | [turn|make] [my book|the book|] {title:text} into a game
+book_to_game | make a [real|] game [out of|from] [my book|the book|] {title:text}
+book_rights | mark [my book|the book|] {title:text} as {status:text}
+# ---- GitHub scout and parts catalog
+scout_github | [scan|search] github for projects that [would make you better|could help you]
+scout_github | [find|look for] github projects for {need:topic}
+scout_github | scout github for {need:topic}
+scout_finds | [show|what are] the best [github|] projects [you found|the scout found]
+scout_finds | [show|list] the top {limit:n} [github|] projects [you found|]
+scout_watch | [keep looking|watch github] for {topic:topic} projects
+scout_watch | add {topic:topic} to the [github|] scout
+scout_skip | [skip|hide] the project {repo:repo}
+take_part | take {paths:text} from {repo:repo} as the part {name:text}
+take_part | [grab|copy] just {paths:text} out of {repo:repo} [and call it|as] {name:text}
+find_parts | [search|look in] the parts catalog for {query:topic}
+find_parts | [what|which] parts do [we|you] have [saved|kept] for {query:topic}
+read_part | [read|show me] the part {part:text}
+use_part | build the part {part:text} into [yourself|jarvis] to {goal:text}
+use_part | use the part {part:text} [so you can|to] {goal:text}
+forget_part | [delete|forget|remove] the part {part:text} [from the catalog|]
+app_action | [open|show|bring up] [the jarvis window|jarvis book writer|the book writer] | {"action": "show_window"}
+app_action | [hide|close] [the window|your window] [and keep listening|but stay on] | {"action": "hide_window"}
+change_setting | [keep listening|stay on] when the window is closed | {"key": "voice_helper", "value": "on"}
+change_setting | [turn off|stop] jarvis voice when the window is closed | {"key": "voice_helper", "value": "off"}
+# ---- InsanePrime game studio
+insaneprime_new | make a new [3d|] game called {name:title} [about|where] {idea:idea}
+insaneprime_new | start a new insaneprime game {name:title}
+insaneprime_new | [create|make] [an|a new] insaneprime [game|project] [called|named] {name:title}
+insaneprime_open | open the game folder {folder:folder}
+insaneprime_open | open the insaneprime game in {folder:folder}
+insaneprime_list | [list|show] my [insaneprime|3d] games
+insaneprime_list | which game [making|studio] apps are set up
+insaneprime_status | [how is|what's the status of] my [insaneprime|3d] game {game:title}
+insaneprime_status | what's in my game [project|folder] [so far|]
+insaneprime_open_godot | open my [insaneprime|3d|] game {game:title} in godot
+insaneprime_open_godot | open my game in the godot editor
+insaneprime_run | [run|play|start] my [insaneprime|3d|] game {game:title}
+insaneprime_run | [run|play] my game
+insaneprime_output | what did my game [print|say] [when it ran|]
+insaneprime_output | show my game's output
+insaneprime_check | check my game [for errors|]
+insaneprime_check | does my game {game:title} load
+insaneprime_open_art | open my game's [blender|art] folder | {"app": "blender"}
+insaneprime_open_art | open krita for my game | {"app": "krita"}
+insaneprime_open_art | open material maker for my game | {"app": "material_maker"}
+insaneprime_open_art | open {file:path} [from|in] my game
+insaneprime_propose_change | change my game's {file:path} to say {content:instructions}
+insaneprime_apply_change | save the game change {draft:jobid}
+insaneprime_apply_change | [yes|] apply [the|] game change {draft:jobid}
+insaneprime_reject_change | throw away the game change {draft:jobid}
+insaneprime_read | read my game's {file:path}
+insaneprime_read | show me my game's [brief|design brief] | {"file": "design/brief.md"}
+insaneprime_add_task | add {title:text} to my game's [tasks|task list]
+insaneprime_add_task | my game needs {title:text} [next|]
+insaneprime_lesson | how does [game making|making a game|making a 3d game] work
+insaneprime_lesson | teach me [about|] {topic:text} in game making
+insaneprime_lesson | [explain|teach me] how [to make|making] a game works
+insaneprime_lesson | how do i [make|light|test|export] my game | {"topic": "workflow"}
+insaneprime_plan | what should i do next on my game
+insaneprime_plan | [make|show] a plan for my [3d|] game {game:title}
+insaneprime_save_plan | add the next steps to my game's task list
+insaneprime_save_plan | save the plan for my game
+insaneprime_finish_task | [mark|set] task {task:n} [of my game|] as done
+insaneprime_finish_task | i finished task {task:n} on my game
+insaneprime_queue | what are you working on for my game {game:title}
+insaneprime_queue | show [my|the] game's [task|work|jarvis] queue
+insaneprime_tell | add a task for my game {text:text} | {"kind": "task"}
+insaneprime_tell | [do this first|this comes first] for my game {text:text} | {"kind": "task", "priority": "do_first"}
+insaneprime_tell | i have a suggestion for my game {text:text} | {"kind": "suggestion"}
+insaneprime_work | pause [the|your] [game|insaneprime] work | {"action": "pause"}
+insaneprime_work | [resume|continue] [the|your] [game|insaneprime] work | {"action": "resume"}
+insaneprime_check_updates | check for insaneprime updates
+insaneprime_checkpoint | [save|mark] a checkpoint [on|for] my game work [saying|that] {note:text}
+insaneprime_work_plan | [save|write down] the plan for my game task {plan:text}
+insaneprime_work_review | [save|write down] the second review for my game task {review:text}
+insaneprime_check_updates | is there a new [insaneprime|jarvis] preview [build|]

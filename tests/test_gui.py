@@ -55,7 +55,7 @@ def test_tabs_and_library(window, qapp):
     win, studio, book = window
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == \
         ["Jarvis", "Chat", "Library", "Write", "Listen", "Settings", "War Room", "Publish",
-         "Workshop", "Planner", "Research", "NEXUS", "Game"]
+         "Workshop", "Planner", "Research", "NEXUS", "Game", "InsanePrime"]
     titles = sorted(win.book_list.item(i).text() for i in range(win.book_list.count()))
     assert len(titles) == 2 and any("Imagination" in t for t in titles)  # Jarvis keeps Justin's game's book
     rows = [win.book_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(win.book_list.count())]
@@ -121,6 +121,23 @@ def test_chat_reply_appears_while_it_is_being_written(window, qapp):
     assert "Hello there" in shown[0] and "thinking" not in shown[0]  # the partial reply replaced "thinking"
     assert "Hello there" not in page and page.count("Jarvis:") == 1  # the final reply replaced the partial one
     assert "stream please" in page
+
+
+def test_a_game_queue_note_reaches_jarvis_while_agent_s_has_the_chat(window, qapp):
+    win, studio, book = window
+    studio.tools._t_switch_assistant("agent_s")
+    seen = []
+    real = studio.assistant.send
+
+    def send(text, on_tool=None, on_text=None, for_jarvis=False):
+        seen.append(for_jarvis)
+        return real(text, on_tool=on_tool, for_jarvis=for_jarvis)
+
+    studio.assistant.send = send
+    win._insaneprime_to_jarvis("(InsanePrime, game 'Zombie Mall': carry on with work item ab12cd34.)")
+    assert pump(qapp, lambda: win.chat_send.isEnabled() and seen, timeout=10)
+    assert seen == [True] and studio.tools._agent_s_job is None
+    assert "Agent S:" not in win.chat_view.toPlainText()
 
 
 def test_full_control_switch_in_settings(window, qapp):
@@ -824,3 +841,12 @@ def test_settings_adds_tests_and_removes_extra_keys(window, qapp):
     win.extra_list.setCurrentRow(0)
     win._remove_extra_key()
     assert win.extra_list.count() == 0 and studio.keypool.entries() == []
+
+
+def test_the_insaneprime_tab_is_in_the_window_and_jarvis_can_open_it(window, qapp):
+    win, studio, _ = window
+    names = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    assert "InsanePrime" in names
+    assert win.insaneprime_tab.hub is studio.insaneprime is studio.tools.insaneprime
+    assert win._app_do("tab", {"tab": "insaneprime"})["ok"]
+    assert win.tabs.tabText(win.tabs.currentIndex()) == "InsanePrime"

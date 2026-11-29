@@ -89,6 +89,27 @@ TOOL_LEVELS = MappingProxyType({
     "imagination_combo": SAFE, "imagination_step_through": SAFE, "imagination_wait": SAFE,
     "imagination_companions": SAFE, "imagination_fight": SAFE, "imagination_search": SAFE,
     "imagination_forge": SAFE, "imagination_teach_book": SAFE, "imagination_new": CHANGE,
+    # Agent S: switching and checking are free; a task runs the computer (screen, keys, terminal), so it needs a yes
+    "switch_assistant": SAFE, "agent_s_status": READ, "agent_s_stop": SAFE, "agent_s_task": SYSTEM,
+    # Game Studio apps: looking and testing are free, changing the game or its art needs a yes, running any code
+    # inside Godot or Blender is a System action
+    # InsanePrime: looking, lessons and proposing a change (nothing saved) are free; making or saving files needs a
+    # yes; opening an app or running the game starts a program on the computer
+    "insaneprime_list": READ, "insaneprime_status": READ, "insaneprime_output": READ, "insaneprime_read": READ, "insaneprime_lesson": READ,
+    "insaneprime_propose_change": SAFE, "insaneprime_reject_change": SAFE, "insaneprime_check": OUTSIDE, "insaneprime_open": SAFE,
+    "insaneprime_new": CHANGE, "insaneprime_apply_change": CHANGE, "insaneprime_add_task": CHANGE, "insaneprime_plan": READ,
+    "insaneprime_save_plan": CHANGE, "insaneprime_finish_task": CHANGE, "insaneprime_open_godot": OUTSIDE,
+    "insaneprime_run": OUTSIDE, "insaneprime_open_art": OUTSIDE,
+    "insaneprime_tell": SAFE, "insaneprime_queue": READ, "insaneprime_work": SAFE, "insaneprime_checkpoint": SAFE,
+    "insaneprime_work_plan": SAFE, "insaneprime_work_review": SAFE, "insaneprime_check_updates": READ,
+    "studio_status": READ, "studio_guide": READ, "studio_open": SAFE, "godot_check_script": READ,
+    "godot_get_setting": READ, "godot_list": READ, "godot_run_tests": SAFE, "blender_scene_info": READ,
+    "finished_books": READ, "godot_write_script": CHANGE, "godot_new_scene": CHANGE, "godot_set_setting": CHANGE,
+    "godot_import": CHANGE, "godot_export": CHANGE, "blender_add_object": CHANGE, "blender_export": CHANGE,
+    "krita_export": CHANGE, "material_maker_export": CHANGE, "send_art_to_game": CHANGE, "book_to_game": CHANGE,
+    "book_rights": CHANGE, "godot_run_code": SYSTEM, "blender_run_code": SYSTEM,
+    "scout_github": READ, "scout_finds": READ, "find_parts": READ, "read_part": READ, "scout_watch": SAFE,
+    "scout_skip": SAFE, "take_part": CHANGE, "forget_part": CHANGE, "use_part": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })
 # Replacing the app's own code always waits for a yes, even in Full control.

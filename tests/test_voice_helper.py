@@ -1,0 +1,447 @@
+"""Jarvis Voice: the same Jarvis keeps listening with the window closed, hands the voice to the window when it
+opens, starts when Windows starts, and only one Jarvis ever runs."""
+import os
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PyQt6.QtWidgets")
+
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+from fakes import FakeGemini  # noqa: E402
+from jarvis_books import autostart, lifecycle  # noqa: E402
+from jarvis_books.assistant.tools import APP_ACTIONS  # noqa: E402
+from jarvis_books.computer.desktop import SCRIPTS  # noqa: E402
+from jarvis_books.studio import Studio  # noqa: E402
+from jarvis_books.ui.background import SingleInstance, instance_name  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def pump(app, until, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        app.processEvents()
+        if until():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+# ---- start with Windows ---------------------------------------------------------------------
+
+class FakeRun:
+    def __init__(self, value=None):
+        self.values = {} if value is None else {autostart.VALUE: value}
+        self.writes = 0
+
+    def get(self, name):
+        return self.values.get(name)
+
+    def set(self, name, value):
+        self.writes += 1
+        self.values[name] = value
+
+    def delete(self, name):
+        del self.values[name]
+
+
+def test_sign_in_command_runs_the_app_folder_quietly_in_the_background(tmp_path):
+    (tmp_path / "python.exe").write_text("")
+    (tmp_path / "pythonw.exe").write_text("")
+    app = tmp_path / "Jarvis App"
+    cmd = autostart.command(str(tmp_path / "python.exe"), app)
+    assert cmd == f'"{tmp_path / "pythonw.exe"}" "{app / autostart.LAUNCHER}"'
+
+
+def test_sign_in_command_fits_windows_run_limit_for_a_long_user_name():
+    py = "C:\\Users\\" + "a" * 40 + r"\AppData\Local\Programs\Python\Python312\python.exe"
+    app = Path("C:\\Users\\" + "a" * 40 + r"\AppData\Local\JarvisBookWriter\app")
+    assert len(autostart.command(py, app)) <= autostart.MAX_RUN_COMMAND
+
+
+def test_the_launcher_ships_with_the_app_and_starts_it_in_the_background():
+    launcher = Path(__file__).resolve().parents[1] / autostart.LAUNCHER
+    text = launcher.read_text(encoding="utf-8")
+    compile(text, str(launcher), "exec")
+    assert '"--background"' in text and 'run_module("jarvis_books"' in text
+    assert "jarvis_books" in autostart.LAUNCHER  # install scripts find it by '*jarvis_books*'
+
+
+def test_sign_in_command_keeps_python_when_there_is_no_pythonw(tmp_path):
+    (tmp_path / "python.exe").write_text("")
+    assert autostart.command(str(tmp_path / "python.exe"), tmp_path).startswith(f'"{tmp_path / "python.exe"}"')
+
+
+def test_sync_adds_updates_and_removes_the_sign_in_entry():
+    run = FakeRun()
+    assert autostart.sync(True, run, "win32", cmd="A") is True
+    assert run.values == {autostart.VALUE: "A"}
+    autostart.sync(True, run, "win32", cmd="A")
+    assert run.writes == 1  # unchanged: nothing written
+    autostart.sync(True, run, "win32", cmd="B")  # the app moved: the entry follows it
+    assert run.values[autostart.VALUE] == "B"
+    assert autostart.sync(False, run, "win32", cmd="B") is False
+    assert run.values == {}
+    assert autostart.sync(False, run, "win32", cmd="B") is False  # already gone is fine
+
+
+def test_sync_does_nothing_off_windows_or_when_the_registry_refuses():
+    run = FakeRun()
+    assert autostart.sync(True, run, "linux", cmd="A") is False and run.values == {}
+
+    class Refuses(FakeRun):
+        def set(self, name, value):
+            raise PermissionError("denied")
+    assert autostart.sync(True, Refuses(), "win32", cmd="A") is False
+
+
+# ---- one Jarvis at a time ---------------------------------------------------------------------
+
+def _second_jarvis(name: str, message: str) -> subprocess.Popen:
+    """A real second Jarvis process, the way the desktop icon starts one."""
+    code = ("import sys;from PyQt6.QtCore import QCoreApplication;app=QCoreApplication([]);"
+            "from jarvis_books.ui.background import SingleInstance;"
+            f"sys.exit(0 if SingleInstance({name!r}).claim({message!r}) is False else 3)")
+    return subprocess.Popen([sys.executable, "-c", code], cwd=str(Path(__file__).resolve().parents[1]))
+
+
+def test_a_second_jarvis_hands_its_message_to_the_first_and_stops(qapp):
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    first = SingleInstance(name)
+    heard = []
+    first.message.connect(heard.append)
+    assert first.claim() is True
+    try:
+        for message, expected in (("show", ["show"]), ("background", ["show", "background"])):
+            proc = _second_jarvis(name, message)
+            assert pump(qapp, lambda: heard == expected and proc.poll() is not None, timeout=30), heard
+            assert proc.returncode == 0  # it saw the first Jarvis and stopped
+    finally:
+        first.close()
+    again = SingleInstance(name)
+    assert again.claim() is True  # the first one is gone, so the next Jarvis runs
+    again.close()
+
+
+def test_a_restarted_jarvis_takes_over_instead_of_stopping(qapp):
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    old = SingleInstance(name)
+    heard = []
+    old.message.connect(heard.append)
+    assert old.claim() is True
+    new = SingleInstance(name)
+    start = time.monotonic()
+    try:
+        assert new.claim(replace_s=0.5) is True
+        assert time.monotonic() - start >= 0.5
+        qapp.processEvents()
+        assert heard == []  # a restart doesn't pop the old window up
+    finally:
+        new.close()
+        old.close()
+
+
+def test_restart_asks_the_fresh_copy_to_take_over(monkeypatch):
+    calls = []
+    monkeypatch.setattr(lifecycle.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    lifecycle.relaunch()
+    assert calls[0][1:] == ["-m", "jarvis_books", "--replace"]
+
+
+def test_instance_names_are_per_windows_user():
+    assert instance_name("Justin Hawpe") == "jarvis-book-writer-Justin_Hawpe"
+    assert instance_name("a\\b") != instance_name("c")
+
+
+# ---- the window and Jarvis Voice ----------------------------------------------------------------
+
+class FakeTray:
+    def __init__(self):
+        self.states, self.notes, self.listening, self.hidden = [], [], None, False
+
+    def set_state(self, s):
+        self.states.append(s)
+
+    def show_listening(self, on):
+        self.listening = on
+
+    def notify(self, title, text):
+        self.notes.append((title, text))
+
+    def hide(self):
+        self.hidden = True
+
+
+@pytest.fixture
+def helper(qapp, tmp_path):
+    from conftest import hardware
+    from jarvis_books.ui.main_window import MainWindow
+    studio = Studio(home=tmp_path / "home", mirror=tmp_path / "mirror", client=FakeGemini(),
+                    engine_kwargs={"hardware_probe": hardware, "sleep": lambda s: None})
+    studio.start(probe=False)
+    win = MainWindow(studio)
+    wake_calls = []
+
+    def fake_wake(on):  # the real detector needs a microphone and its model
+        wake_calls.append(on)
+        win.voice.wake = object() if on else None
+        return on
+    win.voice.enable_wake_word = fake_wake
+    tray = FakeTray()
+    win.attach_tray(tray)
+    win.show()
+    pump(qapp, lambda: "Ready" in win.statusBar().currentMessage())
+    yield win, studio, tray, wake_calls
+    win.tray, win._quitting = None, True
+    win.close()
+    qapp.processEvents()
+    win.deleteLater()
+    studio.close()
+    qapp.processEvents()
+
+
+def test_closing_the_window_leaves_jarvis_voice_listening(helper, qapp):
+    win, studio, tray, wake = helper
+    win.wake_box.setChecked(False)
+    assert win.voice.wake is None
+    win.close()
+    assert not win.isVisible() and not win._closed  # the same Jarvis is still running
+    assert win.voice.wake is not None and tray.listening is True
+    assert tray.notes and "Hey Jarvis" in tray.notes[0][1]
+    win.show_from_background()
+    win.close()
+    assert len(tray.notes) == 1  # told once, not every time
+
+
+def test_opening_the_window_hands_the_voice_back_to_its_own_switch(helper, qapp):
+    win, studio, tray, wake = helper
+    win.wake_box.setChecked(False)
+    win.to_background()
+    assert win.voice.wake is not None
+    win.show_from_background()
+    assert win.isVisible() and win.voice.wake is None and tray.listening is False
+    win.wake_box.setChecked(True)
+    win.to_background()
+    win.show_from_background()
+    assert win.voice.wake is not None  # the window's switch was on, so it keeps listening
+
+
+def test_the_live_voice_chat_is_the_same_one_in_both_places(helper, qapp):
+    win, studio, tray, wake = helper
+    bridge = win.voice
+    win.to_background()
+    win.show_from_background()
+    assert win.voice is bridge  # one voice, never two talking over each other
+
+
+def test_voice_states_show_on_the_tray(helper):
+    win, studio, tray, wake = helper
+    win.voice.state.emit("listening")
+    assert tray.states[-1] == "listening"
+
+
+def test_turning_jarvis_voice_off_makes_closing_quit(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    quits = []
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(1)))
+    win.helper_box.setChecked(False)
+    assert studio.settings()["voice_helper"] == "0" and not win.keeps_running()
+    win.close()
+    assert win._closed and quits and tray.hidden  # the process ends too, so the desktop icon starts a fresh one
+
+
+def test_turning_jarvis_voice_off_while_hidden_stops_jarvis(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    win.to_background()
+    win.helper_box.setChecked(False)
+    assert pump(qapp, lambda: win._closed, timeout=6)
+    assert win.voice.wake is None
+
+
+def test_the_tests_never_touch_the_real_sign_in_entry(helper):
+    win, studio, tray, wake = helper
+    assert win.autostart_sync is None  # only app.main sets it
+    calls = []
+    win.autostart_sync = calls.append
+    win.helper_box.setChecked(False)
+    win.helper_box.setChecked(True)
+    assert calls == [False, True]
+
+
+def test_hiding_ends_a_war_room_voice_chat_so_only_one_voice_listens(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    ended = []
+    monkeypatch.setattr(type(win.war_voice), "active", property(lambda self: getattr(self, "_fake_active", False)))
+    win.war_voice._fake_active = True
+    win._war_toggle_talk = lambda: (ended.append(1), setattr(win.war_voice, "_fake_active", False))
+    win.to_background()
+    assert ended == [1] and win.voice.wake is not None
+
+
+def test_quit_from_the_tray_really_quits(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    win.quit_app()
+    assert win._closed and tray.hidden
+
+
+def test_jarvis_voice_can_open_the_window_and_go_to_a_tab(helper, qapp):
+    win, studio, tray, wake = helper
+    win.to_background()
+    assert win._app_do("tab", {"tab": "library"})["ok"]
+    assert win.isVisible() and win.tabs.tabText(win.tabs.currentIndex()).lower() == "library"
+    win.to_background()
+    assert win._app_do("action", {"action": "show_window"})["ok"] and win.isVisible()
+
+
+def test_jarvis_can_hide_his_window_and_keep_listening(helper, qapp):
+    win, studio, tray, wake = helper
+    assert win._app_do("action", {"action": "hide_window"})["ok"]
+    assert pump(qapp, lambda: not win.isVisible(), timeout=6)
+    assert win.voice.wake is not None and not win._closed
+
+
+def test_hiding_without_jarvis_voice_is_refused(helper):
+    win, studio, tray, wake = helper
+    win.tray = None
+    assert "error" in win._app_do("action", {"action": "hide_window"})
+
+
+def test_a_yes_no_question_pops_up_by_the_clock_while_the_window_is_hidden(helper, qapp):
+    win, studio, tray, wake = helper
+    win.to_background()
+    tray.notes.clear()
+    studio.gate.request("close_program", {"name": "notepad"}, "Close Notepad", lambda: {"ok": True})
+    assert pump(qapp, lambda: tray.notes)
+    assert tray.notes[0][0] == "Jarvis needs a yes or no" and "Close Notepad" in tray.notes[0][1]
+    studio.gate.answer(False, studio.gate.pending.id)
+
+
+def test_starting_hidden_turns_listening_on_once_jarvis_is_ready(helper, qapp):
+    win, studio, tray, wake = helper
+    win.wake_box.setChecked(False)
+    win.hide()
+    win._on_started(None)
+    assert win.voice.wake is not None and tray.listening is True
+
+
+def test_jarvis_can_switch_jarvis_voice_by_voice(helper, qapp):
+    win, studio, tray, wake = helper
+    studio.tools.app_handler = win._app_tool
+    out = studio.tools.call("change_setting", {"key": "voice_helper", "value": "off"})
+    assert out["needs_approval"]  # settings changes still wait for a yes
+    studio.gate.answer(True, out["request_id"])
+    assert pump(qapp, lambda: studio.settings()["voice_helper"] == "0" and not win.helper_box.isChecked())
+    assert not win.keeps_running()
+
+
+def test_the_tools_know_the_window_buttons(helper):
+    win, studio, tray, wake = helper
+    assert {"show_window", "hide_window"} <= set(APP_ACTIONS)
+    for said in ("hide the window and keep listening", "open the Jarvis window"):
+        assert "app_action" in [d["name"] for d in studio.tools.select(said)], said
+    assert "change_setting" in [d["name"] for d in studio.tools.select("turn off jarvis voice")]
+
+
+def test_opening_a_program_also_looks_at_taskbar_pins_and_the_desktop():
+    script = SCRIPTS["open_app"]
+    assert "User Pinned\\TaskBar" in script and 'GetFolderPath("Desktop")' in script
+
+
+def test_the_installer_stops_jarvis_voice_too():
+    text = (Path(__file__).resolve().parents[1] / "scripts" / "install_windows.ps1").read_text(encoding="utf-8")
+    assert "-like '*jarvis_books*'" in text  # it runs as `-c ...run_module('jarvis_books')`, not `-m`
+
+
+def test_the_tray_menu_opens_listens_and_quits(qapp):
+    from jarvis_books.ui.background import VoiceTray
+    calls = []
+    tray = VoiceTray(lambda: calls.append("open"), lambda: calls.append("quit"),
+                     lambda on: calls.append(("listen", on)) or on)
+    try:
+        tray.set_state("listening")
+        assert tray.icon.toolTip() == "Jarvis Voice: listening"
+        tray.open_action.trigger()
+        tray.listen_action.trigger()
+        assert tray.listen_action.isChecked()
+        tray.show_listening(False)  # the window changed it: no callback loop
+        tray.quit_action.trigger()
+        assert calls == ["open", ("listen", True), "quit"]
+    finally:
+        tray.hide()
+
+
+def test_a_war_room_turn_cut_off_by_hiding_stays_with_its_book(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    book = studio.library.create_book("Cut Off", "fantasy")
+    win._war_book_id = lambda: book.id
+    monkeypatch.setattr(type(win.war_voice), "active", property(lambda self: getattr(self, "_fake_active", False)))
+    win.war_voice._fake_active = True
+    win.war_voice.stop = lambda: setattr(win.war_voice, "_fake_active", False)
+    win._on_war_transcript("user", "what if the bridge")
+    win.to_background()
+    saved = [m.text for m in studio.library.messages_after("warroom", 0, book.id)]
+    assert saved == ["what if the bridge"]
+    win._on_war_transcript("user", "next question")
+    win._on_war_transcript("turn", "")
+    assert [m.text for m in studio.library.messages_after("warroom", 0, book.id)][-1] == "next question"
+
+
+def test_a_hand_off_socket_that_is_already_gone_never_raises_in_a_qt_slot(qapp):
+    """PyQt ends the app when a slot raises; on Windows the last signal of a closed pipe can arrive late."""
+    from PyQt6 import sip
+    from PyQt6.QtNetwork import QLocalSocket
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    first = SingleInstance(name)
+    assert first.claim() is True
+    client = QLocalSocket()
+    client.connectToServer(name)
+    assert client.waitForConnected(2000)
+    deadline = time.monotonic() + 5
+    while not first._socks and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    sock = next(iter(first._socks))
+    sip.delete(sock)  # what Qt does when the server goes away first
+    first._read(sock)
+    first._drop(sock)
+    assert sock not in first._socks
+    client.abort()
+    first.close()
+    for _ in range(20):
+        qapp.processEvents()
+
+
+def test_closing_with_a_connected_copy_leaves_no_sockets_behind(qapp):
+    from PyQt6.QtNetwork import QLocalSocket
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    first = SingleInstance(name)
+    assert first.claim() is True
+    clients = []
+    for _ in range(3):
+        c = QLocalSocket()
+        c.connectToServer(name)
+        assert c.waitForConnected(2000)
+        clients.append(c)
+    deadline = time.monotonic() + 5
+    while len(first._socks) < 3 and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert len(first._socks) == 3
+    first.close()
+    assert first._socks == set() and first.server is None
+    for c in clients:
+        c.abort()
+    for _ in range(20):
+        qapp.processEvents()

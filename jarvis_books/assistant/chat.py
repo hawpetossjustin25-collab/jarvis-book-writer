@@ -84,10 +84,12 @@ class Assistant:
         return "\n".join(lines)
 
     def send(self, text: str, on_tool: Optional[Callable[[str, dict, dict], None]] = None,
-             on_text: Optional[Callable[[str], None]] = None, decided: Optional[dict] = None) -> str:
+             on_text: Optional[Callable[[str], None]] = None, decided: Optional[dict] = None,
+             for_jarvis: bool = False) -> str:
         """Send one user message; runs tool calls until Gemini answers in text. Returns the reply. on_text gets the
         reply so far while it is being written (it may start over when another brain takes over). decided is the
-        outcome of a yes/no question the author already settled with a button (the message is their answer)."""
+        outcome of a yes/no question the author already settled with a button (the message is their answer).
+        for_jarvis: a note from the app for Jarvis himself (a game's work queue), never relayed to Agent S."""
         self.last_used = time.time()
         key_book = self.tools.current_book_id if self.per_book else None
         if self.memory is not None:  # a conversation that went quiet is learned from before this one goes on
@@ -100,6 +102,13 @@ class Assistant:
         local_tools = self.tools.select(text + " " + last_asked)
         # "yes"/"no" to an open question is settled by the app itself
         answered = decided if decided is not None else self.tools.gate.hear(text)
+        relay = (self.tools.agent_s_reply(text, answered, self.channel)
+                 if hasattr(self.tools, "agent_s_reply") and not for_jarvis else None)
+        if relay is not None:  # Agent S is the one being talked to (or the author just switched)
+            if on_text:
+                on_text(relay)
+            self.library.add_message(self.channel, "assistant", relay, self.tools.current_book_id)
+            return relay
         model_text = text + ("\n\n" + outcome_note(answered) if answered else "")
         done = self._fast_call(text, tools, answered, on_tool)
         if done is not None:
@@ -159,6 +168,16 @@ class Assistant:
                 local_tools = [d for d in local_tools if d["name"] not in SEARCH_TOOLS]
         else:
             reply = "I ran out of steps working on that. Could you say it a different way?"
+        fixer = getattr(self.tools, "self_fix", None)
+        started = fixer.on_reply(text, reply) if fixer is not None and reply else None
+        if started and started.get("needs_approval"):
+            reply += ("\n\nI can upgrade myself so I can do that. Say yes to start building it; it keeps fixing "
+                      "until every test passes, then asks you again before installing.")
+        elif started:
+            reply += (f"\n\nI've started upgrade #{started.get('upgrade_id')} so I can do that. It keeps fixing "
+                      "until every test passes, then asks you before installing.")
+            if on_text:
+                on_text(reply)
         self.library.add_message(self.channel, "assistant", reply or "(done)", self.tools.current_book_id)
         if self.memory is not None:
             self.memory.schedule(self.channel, key_book)
