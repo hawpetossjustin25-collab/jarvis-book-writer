@@ -194,7 +194,18 @@ def test_use_part_builds_an_upgrade_request_with_the_code_and_licence(catalog, p
     s.take("ada/epub-tools", ["docs/guide.md"], "guide", "a guide")
     req = s.upgrade_request("guide", "Teach Jarvis the guide")
     assert req.startswith("Teach Jarvis the guide") and "# guide" in req and "MIT licence" in req
-    assert "THIRD_PARTY_NOTICES.md" in req and "ada/epub-tools" in req
+    assert "comment naming the project" in req and "ada/epub-tools" in req and "MIT License" in req
+
+
+def test_a_big_part_is_built_a_few_whole_files_at_a_time(catalog, project):
+    s = scout_for(catalog, FakeWeb(source=project))
+    s.take("ada/epub-tools", ["epubtools"], "epub")
+    with pytest.raises(ScoutError, match="name the files.*epubtools/toc.py"):
+        s.upgrade_request("epub", "Add tables of contents", max_chars=120)
+    req = s.upgrade_request("epub", "Add tables of contents", ["epubtools/toc.py"], max_chars=2000)
+    assert "def toc(chapters)" in req and "import zipfile" not in req and "--- LICENSE ---" in req
+    with pytest.raises(ScoutError, match="has no nope.py"):
+        s.upgrade_request("epub", "x", ["nope.py"])
 
 
 # ---- the daily scan

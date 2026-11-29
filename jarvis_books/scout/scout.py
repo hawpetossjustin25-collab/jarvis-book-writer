@@ -306,15 +306,28 @@ class GitHubScout:
         return files
 
     # ---- using parts
-    def upgrade_request(self, part, goal: str, max_chars: int = 14000) -> str:
-        """The self-upgrade request that builds a stored part into Jarvis."""
-        p = self.catalog.read(part, max_chars)
-        code = "\n\n".join(f"--- {rel} ---\n{text}" for rel, text in p["texts"].items())
+    def upgrade_request(self, part, goal: str, files: Optional[list[str]] = None, max_chars: int = 14000) -> str:
+        """The self-upgrade request that builds a stored part into Jarvis. The builder only sees this text, so
+        every file it needs goes in whole; a part too big for that has to be used a few files at a time."""
+        p = self.catalog.need(part)
+        notices = [f for f in p["files"] if "/" not in f and f.upper().split(".")[0] in NOTICE_FILES]
+        chosen = [f.strip().lstrip("./") for f in (files or []) if f.strip()] or p["files"]
+        unknown = [f for f in chosen if f not in p["files"]]
+        if unknown:
+            raise ScoutError(f"the part '{p['name']}' has no {', '.join(unknown)}; it has {', '.join(p['files'])}")
+        root = self.catalog.path(p["id"])
+        texts = {rel: (root / rel).read_text(encoding="utf-8", errors="replace")
+                 for rel in list(dict.fromkeys(notices + chosen))}
+        size = sum(len(t) for t in texts.values())
+        if size > max_chars:
+            raise ScoutError(f"the part '{p['name']}' is {size:,} characters, more than one upgrade can read "
+                             f"({max_chars:,}); name the files to build in this time: {', '.join(p['files'])}")
+        code = "\n\n".join(f"--- {rel} ---\n{text}" for rel, text in texts.items())
         return (f"{goal.strip() or 'Add this part to Jarvis'}. Use the part '{p['name']}' from the GitHub project "
                 f"{p['repo']} (commit {p['commit_sha'][:12]}, {p['license']} licence): {p['summary']}. Adapt it to "
                 "Jarvis's structure instead of pasting it whole, add tests that prove it works, and keep the "
-                f"licence: add its notice to THIRD_PARTY_NOTICES.md with the project and commit. Files:\n\n{code}"
-                + ("\n\n(more files are in the parts catalog)" if p["more"] else ""))
+                "licence: start each new .py file with a comment naming the project, the commit and the licence, "
+                f"followed by the licence notice below. Files:\n\n{code}")
 
 
 class ScoutClock:

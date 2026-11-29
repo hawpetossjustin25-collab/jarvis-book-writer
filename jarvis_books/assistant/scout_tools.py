@@ -36,7 +36,8 @@ SCOUT_DECLARATIONS = [
           {"query": S}),
     _decl("read_part", "Read a part from the parts catalog (its source, licence and files).", {"part": S}, ["part"]),
     _decl("use_part", "Build a part from the catalog into Jarvis as a self-upgrade (tested until everything passes, "
-          "then installed after a yes). goal says what it should let Jarvis do.", {"part": S, "goal": S},
+          "then installed after a yes). goal says what it should let Jarvis do. files picks some of the part's "
+          "files when it's too big to build at once.", {"part": S, "goal": S, "files": {"type": "ARRAY", "items": S}},
           ["part", "goal"]),
     _decl("forget_part", "Delete a part from the parts catalog.", {"part": S}, ["part"]),
 ]
@@ -84,9 +85,9 @@ class ScoutTools:
     def _t_read_part(self, part: str) -> dict:
         return self._scout().catalog.read(part)
 
-    def _t_use_part(self, part: str, goal: str) -> dict:
+    def _t_use_part(self, part: str, goal: str, files: Optional[list[str]] = None) -> dict:
         s = self._scout()
-        request = s.upgrade_request(part, goal)
+        request = s.upgrade_request(part, goal, files)
         started = self._t_build_upgrade(request=request)
         s.catalog.mark_used(part)
         return {**started, "part": s.catalog.need(part)["name"]}
