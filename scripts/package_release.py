@@ -60,13 +60,13 @@ def package(repo: Path, out: Path, run_url: str = "", built_at: str = "") -> dic
     _git(repo, "archive", "--format=zip", f"--prefix=JarvisBookWriter-{short}/", "-o", str(zip_path), commit)
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
-        bad = [n for n in names if PRIVATE.search(n)]
-        if bad:
-            zip_path.unlink()
-            raise PackageError(f"refusing to publish private-looking files: {', '.join(bad[:10])}")
-        if f"JarvisBookWriter-{short}/jarvis_books/__main__.py" not in names:
-            zip_path.unlink()
-            raise PackageError("the package has no jarvis_books/__main__.py, so it wouldn't start")
+    bad = [n for n in names if PRIVATE.search(n)]  # checked after closing: Windows can't delete an open file
+    problem = (f"refusing to publish private-looking files: {', '.join(bad[:10])}" if bad else
+               "the package has no jarvis_books/__main__.py, so it wouldn't start"
+               if f"JarvisBookWriter-{short}/jarvis_books/__main__.py" not in names else None)
+    if problem:
+        zip_path.unlink()
+        raise PackageError(problem)
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     (out / SUMS).write_text(f"{digest}  {zip_name}\n", encoding="ascii", newline="\n")
     built_at = built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

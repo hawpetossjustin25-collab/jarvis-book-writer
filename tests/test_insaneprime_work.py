@@ -181,7 +181,7 @@ def test_a_jarvis_folder_linked_outside_the_game_is_refused(game, tmp_path):
 # ---- the two-pass plan gate
 def spec(tmp_path) -> Path:
     f = tmp_path / "INSANEPRIME_IDE_SPEC.md"
-    f.write_text("# spec\nsection 7\n")
+    f.write_bytes(b"# spec\nsection 7\n")
     return f
 
 
@@ -202,7 +202,7 @@ def test_a_task_cannot_change_files_until_its_plan_and_second_review_are_saved(g
         work.save_review(game, it["id"], "## Missed\n## Additions\n## Final plan\n", ["design/brief.md", str(doc)])
     with pytest.raises(InsanePrimeError, match="reread these documents"):
         work.save_review(game, it["id"], REVIEW, ["design/brief.md"])
-    doc.write_text("# spec\nsection 7, edited\n")
+    doc.write_bytes(b"# spec\nsection 7, edited\n")
     r = work.save_review(game, it["id"], REVIEW, ["design/brief.md", str(doc)],
                          suggestions=["Add a minimap later"], deferred=["voice acting: needs a budget"])
     assert r["phase"] == "ready" and r["docs_changed_since_plan"] == [str(doc.resolve())]
@@ -393,6 +393,12 @@ def test_the_packager_refuses_private_files(tmp_path):
     repo = make_repo(tmp_path, {"config/gemini.key": "secret"})
     r = package(repo, tmp_path / "out")
     assert r.returncode == 1 and "private-looking" in r.stderr and not list((tmp_path / "out").glob("*.zip"))
+    for rel in ("config/gemini.key", "jarvis_books/__main__.py"):
+        subprocess.run(["git", "-C", str(repo), "rm", "-q", rel], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "rm"],
+                   check=True, capture_output=True)
+    r = package(repo, tmp_path / "out")
+    assert r.returncode == 1 and "wouldn't start" in r.stderr and not list((tmp_path / "out").glob("*.zip"))
 
 
 def test_this_repository_packages_without_private_files(tmp_path):
