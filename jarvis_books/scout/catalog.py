@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -35,6 +37,8 @@ class PartsCatalog:
         self.root = Path(home) / "parts"
         self.store = self.root / "store"
         self.store.mkdir(parents=True, exist_ok=True)
+        for half in self.store.glob(".new-*"):  # a copy that was cut off when Jarvis closed
+            shutil.rmtree(half, ignore_errors=True)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(self.root / "parts.db"), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
@@ -93,31 +97,33 @@ class PartsCatalog:
             raise ValueError("a part's name is 2-80 letters, digits, spaces, '.', '-' or '_'")
         if self.get(name) is not None:
             raise ValueError(f"there's already a part called '{name}'")
-        with self._lock, self._db:
-            cur = self._db.execute(
-                "INSERT INTO parts (name, repo, commit_sha, license, summary, tags, files, bytes, sha256, added_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (name, repo, commit, license, summary or "", json.dumps(sorted(set(tags or []))), "[]", 0, "",
-                 time.time()))
-            part_id = cur.lastrowid
-        dest = self.store / str(part_id)
+        # Copy first, then record the part and move its files into place in one transaction, so a part is
+        # either fully in the catalog or not at all, even if Jarvis closes in the middle.
+        tmp = self.store / f".new-{uuid.uuid4().hex[:12]}"
         sha, total = hashlib.sha256(), 0
         try:
             for rel in sorted(files):
                 src = Path(source) / rel
-                (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dest / rel)
-                data = src.read_bytes()
+                (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, tmp / rel)
+                data = (tmp / rel).read_bytes()
                 sha.update(rel.encode() + b"\0" + data)
                 total += len(data)
-        except BaseException:
-            shutil.rmtree(dest, ignore_errors=True)
+            tmp.mkdir(parents=True, exist_ok=True)
             with self._lock, self._db:
-                self._db.execute("DELETE FROM parts WHERE id = ?", (part_id,))
-            raise
-        with self._lock, self._db:
-            self._db.execute("UPDATE parts SET files = ?, bytes = ?, sha256 = ? WHERE id = ?",
-                             (json.dumps(sorted(files)), total, sha.hexdigest(), part_id))
+                cur = self._db.execute(
+                    "INSERT INTO parts (name, repo, commit_sha, license, summary, tags, files, bytes, sha256, "
+                    "added_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (name, repo, commit, license, summary or "", json.dumps(sorted(set(tags or []))),
+                     json.dumps(sorted(files)), total, sha.hexdigest(), time.time()))
+                part_id = cur.lastrowid
+                dest = self.store / str(part_id)
+                shutil.rmtree(dest, ignore_errors=True)
+                os.replace(tmp, dest)
+        except sqlite3.IntegrityError:
+            raise ValueError(f"there's already a part called '{name}'") from None
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         return self.get(part_id)
 
     def get(self, part) -> Optional[dict]:

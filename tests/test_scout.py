@@ -3,6 +3,7 @@ the parts catalog, the daily scan, and the tools behind the yes/no gate."""
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -171,6 +172,21 @@ def test_a_number_like_name_is_never_mistaken_for_another_parts_id(catalog, proj
     catalog.remove("02")
     assert [p["name"] for p in catalog.parts()] == ["guide"]
     assert catalog.get(1)["name"] == "guide" and catalog.get("1")["name"] == "guide"
+
+
+def test_closing_jarvis_during_a_copy_leaves_no_half_part(tmp_path, project, monkeypatch):
+    from jarvis_books.scout import catalog as catalog_mod
+    c = PartsCatalog(tmp_path / "home")
+    real = catalog_mod.shutil.copyfile
+    monkeypatch.setattr(catalog_mod.shutil, "copyfile", lambda a, b: (c.close(), real(a, b))[1])
+    with pytest.raises(sqlite3.ProgrammingError):
+        c.add_part("guide", "x/y", "abc", "MIT", "", [], project, ["LICENSE", "docs/guide.md"])
+    monkeypatch.setattr(catalog_mod.shutil, "copyfile", real)
+    again = PartsCatalog(tmp_path / "home")
+    assert again.parts() == [] and list(again.store.iterdir()) == []
+    p = again.add_part("guide", "x/y", "abc", "MIT", "", [], project, ["LICENSE", "docs/guide.md"])
+    assert p["files"] == ["LICENSE", "docs/guide.md"] and (again.store / str(p["id"]) / "docs" / "guide.md").is_file()
+    again.close()
 
 
 def test_use_part_builds_an_upgrade_request_with_the_code_and_licence(catalog, project):
