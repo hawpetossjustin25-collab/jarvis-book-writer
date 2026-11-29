@@ -91,6 +91,14 @@ TOOL_LEVELS = MappingProxyType({
     "imagination_forge": SAFE, "imagination_teach_book": SAFE, "imagination_new": CHANGE,
     # Agent S: switching and checking are free; a task runs the computer (screen, keys, terminal), so it needs a yes
     "switch_assistant": SAFE, "agent_s_status": READ, "agent_s_stop": SAFE, "agent_s_task": SYSTEM,
+    # Game Studio apps: looking and testing are free, changing the game or its art needs a yes, running any code
+    # inside Godot or Blender is a System action
+    "studio_status": READ, "studio_guide": READ, "studio_open": SAFE, "godot_check_script": READ,
+    "godot_get_setting": READ, "godot_list": READ, "godot_run_tests": SAFE, "blender_scene_info": READ,
+    "finished_books": READ, "godot_write_script": CHANGE, "godot_new_scene": CHANGE, "godot_set_setting": CHANGE,
+    "godot_import": CHANGE, "godot_export": CHANGE, "blender_add_object": CHANGE, "blender_export": CHANGE,
+    "krita_export": CHANGE, "material_maker_export": CHANGE, "send_art_to_game": CHANGE, "book_to_game": CHANGE,
+    "book_rights": CHANGE, "godot_run_code": SYSTEM, "blender_run_code": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })
 # Replacing the app's own code always waits for a yes, even in Full control.

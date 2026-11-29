@@ -149,7 +149,8 @@ class AgentSSession:
                 "last_steps": s.steps[-3:], "platform": self.platform}
 
     def run(self, task: str, progress: Callable[[float, str], None] = lambda p, m: None,
-            cancel: Optional[threading.Event] = None) -> dict:
+            cancel: Optional[threading.Event] = None, context: str = "") -> dict:
+        """context (the Studio API and app guides) goes in front of the task Agent S is given."""
         cancel = cancel or threading.Event()
         with self._lock:
             ok = self.ready()
@@ -165,7 +166,7 @@ class AgentSSession:
                 if cancel.is_set():
                     return self._end("stopped", "Stopped before finishing.")
                 progress(n / cfg.max_steps, f"Agent S step {n}")
-                info, actions = agent.predict(instruction=task, observation={"screenshot": self.screenshot()})
+                info, actions = agent.predict(instruction=f"{context}\n\nTask: {task}" if context else task, observation={"screenshot": self.screenshot()})
                 if cancel.is_set():
                     return self._end("stopped", "Stopped before finishing.")
                 code = (actions or [""])[0] or ""

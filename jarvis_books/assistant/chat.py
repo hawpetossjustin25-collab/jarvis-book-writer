@@ -165,6 +165,13 @@ class Assistant:
                 local_tools = [d for d in local_tools if d["name"] not in SEARCH_TOOLS]
         else:
             reply = "I ran out of steps working on that. Could you say it a different way?"
+        fixer = getattr(self.tools, "self_fix", None)
+        started = fixer.on_reply(text, reply) if fixer is not None and reply else None
+        if started:
+            reply += (f"\n\nI've started upgrade #{started.get('upgrade_id')} so I can do that. It keeps fixing "
+                      "until every test passes, then asks you before installing.")
+            if on_text:
+                on_text(reply)
         self.library.add_message(self.channel, "assistant", reply or "(done)", self.tools.current_book_id)
         if self.memory is not None:
             self.memory.schedule(self.channel, key_book)

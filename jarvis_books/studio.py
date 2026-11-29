@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Optional
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
+from jarvis_books.studio_apps import StudioApps
+from jarvis_books.assistant.self_fix import SETTING as SELF_FIX_SETTING, SelfFixer
 from jarvis_books.computer.apikeys import ApiKeys
 from jarvis_books.computer.desktop import Desktop
 from jarvis_books.computer.files import Computer
@@ -236,6 +238,10 @@ class Studio:
         self.agent_s = AgentSSession(self.home / "agent_s",
                                      lambda: AgentSConfig.from_pool(self.keypool, self.settings()))
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
+        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps()
+        self.tools.self_fix = self.war_tools.self_fix = SelfFixer(
+            self.library, lambda request: self.tools._t_build_upgrade(request),
+            lambda: self.settings().get(SELF_FIX_SETTING, True) is not False)
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None

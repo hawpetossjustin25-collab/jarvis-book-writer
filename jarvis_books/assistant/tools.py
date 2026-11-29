@@ -16,6 +16,8 @@ from jarvis_books.assistant.permissions import ASKING_NOTE, PermissionGate
 from jarvis_books.assistant.game_tools import GAME_DECLARATIONS, GAME_WORDS, GameTools
 from jarvis_books.assistant.imagination_tools import IMAGINATION_DECLARATIONS, IMAGINATION_WORDS, ImaginationTools
 from jarvis_books.assistant.agent_s_tools import AGENT_S_DECLARATIONS, AGENT_S_WORDS, AgentSTools
+from jarvis_books.assistant.self_fix import LIMIT
+from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
 from jarvis_books.assistant.desktop_tools import DESKTOP_DECLARATIONS, DESKTOP_WORDS, DesktopTools
 from jarvis_books.assistant.planner_tools import PLANNER_DECLARATIONS, PLANNER_WORDS, PlannerTools
 from jarvis_books.assistant.nexus_tools import NEXUS_DECLARATIONS, NEXUS_WORDS, NexusTools
@@ -334,7 +336,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -346,7 +348,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -369,6 +371,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         self.memory = None  # set by the Studio (Jarvis's long-term memory)
         self.computer = None  # set by the Studio (files on the author's computer)
         self.terminal = None  # set by the Studio
+        self.self_fix = None  # SelfFixer, set by the Studio
         self.web = None  # set by the Studio
         self.api_keys = None
         self.undo = undo if undo is not None else []  # shared by every Jarvis, newest last
@@ -468,6 +471,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             **{d["name"]: GAME_WORDS for d in GAME_DECLARATIONS},
             **{d["name"]: IMAGINATION_WORDS for d in IMAGINATION_DECLARATIONS},
             **{d["name"]: AGENT_S_WORDS for d in AGENT_S_DECLARATIONS},
+            **{d["name"]: STUDIO_WORDS for d in STUDIO_DECLARATIONS},
         }
         if self.war_session_id is not None:  # in the War Room every War Room tool is always available
             core = core + ["war_briefing", "find_gaps", "propose_idea", "list_proposals", "decide_proposal",
@@ -511,12 +515,22 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
 
     def _dispatch(self, name: str, args: dict) -> dict:
         try:
-            return getattr(self, f"_t_{name}")(**args)
+            return self._note_limit(name, args, getattr(self, f"_t_{name}")(**args))
         except NotFound as exc:
             return {"error": str(exc)}
         except Exception as exc:
             log.exception("tool %s failed", name)
             return {"error": f"{type(exc).__name__}: {exc}"}
+
+    def _note_limit(self, name: str, args: dict, result):
+        """A limit in the app that stopped a tool is counted; the same one twice starts an upgrade that removes it.
+        Catastrophic-command refusals are counted but never removed."""
+        err = result.get("error") if isinstance(result, dict) else None
+        if self.self_fix is not None and isinstance(err, str) and LIMIT.search(err):
+            from jarvis_books.computer.terminal import assess
+            asked = " ".join(str(args.get(k, "")) for k in ("command", "code", "task", "request"))
+            self.self_fix.on_block(f"tool {name}", err, asked[:300], permanent=bool(assess(asked)[0]))
+        return result
 
     def _pin(self, decl: dict, args: dict) -> dict:
         """Fix 'the open book' to a named book now, so a later yes runs exactly what was asked about."""
@@ -557,7 +571,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             return self._describe_computer(name, args)
         if name == "agent_s_task":
             return f"let Agent S do this on your computer (screen, keyboard, mouse and terminal): {truncate_words(args.get('task', ''), 40)}"
-        desk = self._describe_desktop(name, args)
+        desk = self._describe_desktop(name, args) or self.describe_studio(name, args)
         if desk:
             return desk
         game = self.describe_game(name, args) or self.describe_imagination(name, args)

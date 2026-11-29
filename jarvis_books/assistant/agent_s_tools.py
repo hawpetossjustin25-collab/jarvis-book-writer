@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from jarvis_books.studio_apps.api import agent_s_context
+
 S = {"type": "STRING"}
 ACTIVE_META = "assistant.active"
 NAMES = {"agent_s": "Agent S", "jarvis": "Jarvis"}
@@ -84,8 +86,21 @@ class AgentSTools:
         if job is not None and job.status in ("queued", "running"):
             return {"error": "Agent S is still working on: " + self.agent_s.state.task}
         self._agent_s_job = self.jobs.submit("agent_s", f"Agent S: {task[:60]}",
-                                             lambda progress, cancel: self.agent_s.run(task, progress, cancel))
+                                             lambda progress, cancel: self._run_agent_s(task, progress, cancel))
         return {"started": True, "job_id": self._agent_s_job.id, "say": "Agent S is on it."}
+
+    def _run_agent_s(self, task: str, progress, cancel) -> dict:
+        result = self.agent_s.run(task, progress, cancel, agent_s_context(task))
+        fixer = getattr(self, "self_fix", None)
+        msg = result.get("message", "")
+        if fixer is not None and result.get("status") == "failed":
+            if msg.startswith("Jarvis stopped Agent S"):  # the catastrophic-command list: counted, never removed
+                fixer.on_block("Agent S", msg, task, permanent=True)
+            elif msg.startswith("Stopped after"):
+                fixer.on_block("Agent S", msg, task)
+            else:
+                fixer.on_reply(task, f"I can't do that: {msg}", "Agent S")
+        return result
 
     def _t_agent_s_status(self) -> dict:
         if self.agent_s is None:

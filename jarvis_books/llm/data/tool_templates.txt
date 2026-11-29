@@ -508,3 +508,41 @@ agent_s_status | [what is|what's] agent s doing
 agent_s_status | how is agent s [doing|getting on]
 agent_s_stop | [stop|cancel] agent s
 agent_s_stop | tell agent s to stop
+# ---- game studio apps
+studio_status | [what|which] game studio apps do i have
+studio_status | is [godot|blender|krita|material maker] [installed|set up|ready]
+studio_guide | how does [godot|blender] work | {"app": "godot"}
+studio_guide | explain godot's {topic:text} | {"app": "godot"}
+studio_guide | explain blender's {topic:text} | {"app": "blender"}
+studio_guide | how do i use krita | {"app": "krita"}
+studio_guide | how does material maker work | {"app": "material_maker"}
+studio_open | open godot | {"app": "godot"}
+studio_open | open [the game in godot|the godot editor|game studio] | {"app": "godot"}
+studio_open | open blender | {"app": "blender"}
+studio_open | open krita | {"app": "krita"}
+studio_open | open material maker | {"app": "material_maker"}
+godot_run_code | run this in godot: {code:instructions}
+godot_write_script | write the godot script {path:text} [with|:] {code:instructions}
+godot_check_script | check the [godot|game] script {path:text}
+godot_new_scene | make a [new|] godot scene [called|named] {root_name:text} | {"root_type": "Node3D", "path": "res://scenes/new_scene.tscn"}
+godot_get_setting | what is the godot setting {key:text}
+godot_set_setting | set the godot setting {key:text} to {value:text}
+godot_import | import the new [art|files|models|textures] into godot
+godot_run_tests | run the game tests
+godot_run_tests | test the [game|imagination] in godot
+godot_export | export the game for windows | {"preset": "Windows Desktop", "out": "build/windows/Imagination.exe"}
+godot_list | [list|show] the [game's|godot] scenes | {"kind": "scenes"}
+godot_list | [list|show] the [game's|godot] scripts | {"kind": "scripts"}
+blender_run_code | run this in blender: {code:instructions}
+blender_scene_info | what's in the blender file {blend:text}
+blender_add_object | add a {kind:text} called {name:text} to {blend:text}
+blender_export | export {blend:text} [as|to] {out:text}
+krita_export | export the krita [picture|file] {source:text} to {out:text}
+material_maker_export | render the material {source:text} into {out_dir:text}
+send_art_to_game | send [the|my|all the] art to [imagination|the game]
+send_art_to_game | sync the art [into the game|]
+finished_books | which [of my|] books can [become|be made into|be turned into] [a game|games]
+finished_books | [list|show] [my|the] finished books
+book_to_game | [turn|make] {book:book} into a game
+book_to_game | make a [real|] game [out of|from] {book:book}
+book_rights | mark {book:book} as {status:text}

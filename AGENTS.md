@@ -115,6 +115,29 @@ none. Each task (`agent_s_task`, System level) waits for one yes unless Full con
 It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1-mini`, grounding
 `bytedance/ui-tars-1.5-7b`; settings `agent_s_model`, `agent_s_ground_model`). Tests: tests/test_agent_s.py.
 
+## Agent S, the Game Studio apps and self-fixing
+
+- **Agent S** (`jarvis_books/agent_s/`, tools in `assistant/agent_s_tools.py`): Simular's computer-use agent,
+  pinned in `requirements-agent-s.txt`. "switch to Agent S" / "back to Jarvis" (typed or spoken) changes who
+  answers; Agent S speaks with Jarvis's voice. Its code runs through `WindowsController` (Git Bash, else
+  PowerShell on Windows) and Jarvis's terminal block list; each task is one System yes/no. Tests: tests/test_agent_s.py.
+- **Game Studio apps** (`jarvis_books/studio_apps/`, tools in `assistant/studio_app_tools.py`): one API for
+  Godot 4.8 (headless GDScript, scripts with rollback, scenes, project settings, import, tests, export), Blender
+  (background bpy, primitives with materials, .glb export), Krita (.kra export), Material Maker (.ptex to Godot
+  maps), the game's art sync, and finished books to games (Worldcraft `book read/design/build/rights`). Guides
+  per app and topic are in `studio_apps/guides/*.md`; `agent_s_context(task)` puts the API and guide in front of
+  Agent S tasks that name an app. Command line: `python -m jarvis_books.studio_apps <call> '<json args>'`.
+  Apps are found via `JARVIS_GODOT`/`JARVIS_BLENDER`/`JARVIS_KRITA`/`JARVIS_MATERIAL_MAKER`, PATH, then
+  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Reads are free,
+  changes need a yes, running code inside Godot or Blender is System. Material Maker needs a GPU (Vulkan or
+  OpenGL 3); on a headless machine its export fails and says so. Tests: tests/test_studio_apps.py (real Godot
+  and Blender runs where installed).
+- **Self-fixing** (`assistant/self_fix.py`): an "I can't" answer from Jarvis or a failed Agent S task starts an
+  upgrade (upgrade.py) that finds the missing code and builds it until the full suite passes; a limit that stops
+  Justin twice starts an upgrade that removes or loosens it. Counts are in meta `self_fix.blocks`; one upgrade
+  per limit per 6 hours; setting `self_fix` false turns it off. Catastrophic-command refusals are counted but
+  never loosened, and installing still waits for a yes. Tests: tests/test_self_fix.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,
