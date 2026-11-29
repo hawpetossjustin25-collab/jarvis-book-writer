@@ -509,3 +509,10 @@ def test_the_tab_shows_needs_resume_after_a_restart(qapp, hub, game, monkeypatch
         __import__("time").sleep(0.02)
     assert "needs resume" in tab.queue_list.item(0).text() and tab.resume_btn.isEnabled()
     tab.shutdown()
+
+
+def test_a_self_upgrade_copy_has_the_files_the_release_tests_read(tmp_path):
+    from jarvis_books.upgrade import COPY_ITEMS, EDITABLE_DIRS
+    for rel in (".github/workflows/insaneprime-updates.yml", "scripts/package_release.py"):
+        assert rel.split("/")[0] in COPY_ITEMS and (ROOT / rel).is_file()
+        assert not rel.startswith(EDITABLE_DIRS)

@@ -31,7 +31,9 @@ from jarvis_books.llm.models import LLMRequest, PromptSection
 
 log = logging.getLogger(__name__)
 
-COPY_ITEMS = ("jarvis_books", "tests", "pyproject.toml", "README.md", "jarvis_books_voice.pyw")
+# Everything the test suite reads. Only EDITABLE_DIRS can be changed, so the release workflow and packager in
+# .github/ and scripts/ are copied for their tests but never edited by an upgrade.
+COPY_ITEMS = ("jarvis_books", "tests", "pyproject.toml", "README.md", "jarvis_books_voice.pyw", ".github", "scripts")
 EDITABLE_DIRS = ("jarvis_books/", "tests/")
 # The safety code itself: the yes/no gate, the approval card, this upgrader, key storage and their tests.
 PROTECTED = ("jarvis_books/assistant/permissions.py", "jarvis_books/ui/approval.py", "jarvis_books/upgrade.py",
