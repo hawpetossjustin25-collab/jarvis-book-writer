@@ -5,6 +5,8 @@ tab."""
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -475,6 +477,7 @@ def test_the_tab_makes_opens_runs_and_reviews(qapp, hub, apps, tmp_path):
         assert tab.new_game("Tab Game", "made from the tab")
         _wait(qapp, lambda: not tab._busy and tab.recent.count() == 1)
         assert "Tab Game" in tab.header.text() and tab.buttons["run"].isEnabled()
+        assert "Next steps" in tab.view.toPlainText() and "Model the player in Blender" in tab.view.toPlainText()
         assert tab.act("blender") and hub.start.calls[-1]["cmd"] == [apps["blender"]]
         assert tab.act("godot") and "--editor" in hub.start.calls[-1]["cmd"]
         p = tab.project
@@ -500,3 +503,185 @@ def test_no_other_toolbox_part_hides_an_insaneprime_method():
     for name in vars(InsanePrimeTools):
         if callable(getattr(InsanePrimeTools, name)) and not name.startswith("__"):
             assert getattr(ToolBox, name) is getattr(InsanePrimeTools, name), name
+
+
+# ---- the plan across story, art and Godot
+def test_a_new_game_plans_every_stage_in_order(game):
+    from jarvis_books.insaneprime import plan
+    p = plan.plan(game)
+    stages = [s["stage"] for s in p["steps"]]
+    assert stages == sorted(stages, key=plan.STAGES.index)  # design, then art, then godot, then test
+    assert set(stages) == set(plan.STAGES)
+    titles = {s["title"] for s in p["steps"]}
+    assert "Write the brief's idea section" not in titles  # the idea was given when the game was made
+    assert {"Write the brief's player section", "Model the player in Blender",
+            "Replace the placeholder capsule with the player model", "Check the game loads in Godot"} <= titles
+    lessons = set(lesson_topics())
+    assert all(s["lesson"] in lessons and s["found"] for s in p["steps"])
+
+
+def test_the_plan_shrinks_as_the_game_is_made(game):
+    from jarvis_books.insaneprime import plan
+    root = game.root
+    (root / "design/characters/hero.md").write_text("# Hero\n", encoding="utf-8")
+    (root / "assets/source/blender/hero.blend").write_bytes(b"BLENDER")
+    (root / "assets/export/models/hero.glb").write_bytes(b"glTF")
+    (root / "game/assets/hero.glb").write_bytes(b"glTF")
+    scene = root / "game/scenes/main.tscn"
+    scene.write_text(scene.read_text(encoding="utf-8").replace("CapsuleMesh_player", "HeroMesh"), encoding="utf-8")
+    log_activity(root, "check_game", True, "9 nodes")
+    titles = {s["title"] for s in plan.plan(game)["steps"]}
+    for done in ("Describe the main character", "Model the player in Blender", "Export the player model as .glb",
+                 "Copy the exported art into game/assets", "Replace the placeholder capsule with the player model",
+                 "Check the game loads in Godot"):
+        assert done not in titles
+    log_activity(root, "check_game", False, "error")
+    assert "Check the game loads in Godot (the last check failed)" in {s["title"] for s in plan.plan(game)["steps"]}
+
+
+def test_saving_the_plan_adds_each_step_once_and_finishing_marks_it(game):
+    from jarvis_books.insaneprime import plan
+    n = len(plan.plan(game)["steps"])
+    assert plan.save_plan(game)["added"] == n
+    assert plan.plan(game)["steps"] == [] and len(plan.plan(game)["open_tasks"]) == n
+    assert plan.save_plan(game)["added"] == 0
+    t = drafts.finish_task(game, 1)
+    assert t["done"] and len(plan.plan(game)["open_tasks"]) == n - 1
+    with pytest.raises(InsanePrimeError, match="no task 999"):
+        drafts.finish_task(game, 999)
+
+
+def test_the_plan_tools_behind_the_gate(box, game):
+    assert level_of("insaneprime_plan") == READ and level_of("insaneprime_save_plan") == CHANGE
+    steps = box.call("insaneprime_plan", {})["steps"]
+    r = box.call("insaneprime_save_plan", {})
+    assert r["needs_approval"]
+    assert box.gate.answer(True, r["request_id"])["result"]["added"] == len(steps)
+    f = box.call("insaneprime_finish_task", {"task": 1})
+    assert box.gate.answer(True, f["request_id"])["result"]["done"]
+
+
+# ---- review round: paths are judged by where they lead, links can't leave the game
+def test_a_draft_path_is_judged_by_where_it_leads_not_how_it_is_spelled(game):
+    for sneaky in ("design/../insaneprime.project.json", "design/../notes/activity.jsonl",
+                   "design/../notes/drafts/x.json", "game/scripts/../project.godot"):
+        with pytest.raises(InsanePrimeError):
+            drafts.propose(game, sneaky, "{}")
+    r = drafts.propose(game, "design/../design/story.md", "# Story\nA quiet mall.\n")
+    assert r["file"] == "design/story.md"
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symlinks here")
+def test_a_linked_notes_folder_outside_the_game_is_never_written(game, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    shutil.rmtree(game.root / "notes")
+    try:
+        os.symlink(outside, game.root / "notes", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't make symlinks")
+    with pytest.raises(InsanePrimeError, match="outside the game folder"):
+        log_activity(game.root, "x", True)
+    with pytest.raises(InsanePrimeError, match="outside the game folder"):
+        drafts.add_task(game, "Model the hero")
+    with pytest.raises(InsanePrimeError, match="outside the game folder"):
+        drafts.propose(game, "design/story.md", "new story")
+    assert activity(game.root) == [] and list(outside.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symlinks here")
+def test_a_linked_design_file_is_judged_by_its_real_place(game, tmp_path):
+    link = game.root / "design" / "alias.md"
+    try:
+        os.symlink(game.root / "insaneprime.project.json", link)
+    except OSError:
+        pytest.skip("this account can't make symlinks")
+    with pytest.raises(InsanePrimeError):
+        drafts.propose(game, "design/alias.md", "{}")
+
+
+def test_checking_a_game_runs_its_code_so_it_needs_a_yes():
+    assert level_of("insaneprime_check") == OUTSIDE
+
+
+# ---- review round: Godot opens the named scene; the check sees import errors
+def test_opening_a_scene_in_godot_passes_it_to_the_editor(hub, game, apps):
+    r = hub.open_file(game, "game/scenes/main.tscn")
+    assert r["scene"] == "res://scenes/main.tscn"
+    assert hub.start.calls[-1]["cmd"] == [apps["godot"], "--editor", "--path", str(game.game_dir),
+                                          "res://scenes/main.tscn"]
+    r = hub.open_file(game, "game/scripts/player.gd")
+    assert r["file"] == "game/scripts/player.gd" and "FileSystem dock" in r["note"]
+    with pytest.raises(InsanePrimeError, match="scenes"):
+        hub.open_godot(game, "design/brief.md")
+
+
+def test_a_failed_import_fails_the_check(hub, game, monkeypatch):
+    from jarvis_books.studio_apps import godot as g
+    monkeypatch.setattr(g.GodotControl, "_run", lambda self, args, timeout=None: subprocess.CompletedProcess(
+        args, 0, "ERROR: Error importing 'res://assets/hero.glb'.\n", ""))
+    monkeypatch.setattr(g.GodotControl, "run_gdscript", lambda self, body, timeout=None: {
+        "ok": True, "result": {"ok": True, "scene": "res://scenes/main.tscn", "root": "Main", "nodes": ["Floor"]},
+        "errors": []})
+    r = hub.check_game(game)
+    assert r["ok"] is False and r["errors"] == ["ERROR: Error importing 'res://assets/hero.glb'."]
+    assert activity(game.root)[-1]["action"] == "check_game" and not activity(game.root)[-1]["ok"]
+
+
+@needs_godot
+def test_a_broken_model_fails_the_check_with_real_godot(tmp_path):
+    h = StudioHub(tmp_path / "jarvis", default_parent=tmp_path / "games")
+    p = h.create("Broken Art")
+    (p.game_dir / "assets" / "hero.glb").write_bytes(b"glTF not really")
+    r = h.check_game(p)
+    assert r["ok"] is False and any("hero.glb" in e for e in r["errors"]), r
+
+
+@needs_godot
+def test_the_starter_player_comes_back_after_falling_off(tmp_path):
+    from jarvis_books.studio_apps.godot import GodotControl
+    h = StudioHub(tmp_path / "jarvis", default_parent=tmp_path / "games")
+    p = h.create("Falling")
+    out = GodotControl(GODOT, p.game_dir, timeout_s=120).run_gdscript(
+        "var player = load(\"res://scenes/main.tscn\").instantiate().get_node(\"Player\")\n"
+        "root.add_child(player)\n"
+        "player.global_position = Vector3(0, -50, 0)\n"
+        "player._physics_process(0.016)\n"
+        "done({\"y\": player.global_position.y, \"spawn\": player.spawn.y})")
+    res = out["result"]
+    assert res["y"] == pytest.approx(res["spawn"]) and res["y"] > -20, out
+
+
+def test_the_tab_keeps_the_draft_on_screen_shows_chat_games_and_launch_errors(qapp, hub, apps, tmp_path):
+    from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
+    asked = []
+    tab = InsanePrimeTab(hub, ask=lambda title, text: asked.append(text) or True)
+    try:
+        _wait(qapp, lambda: not tab._busy)
+        made_in_chat = hub.create("Chat Game", "made by talking to Jarvis")
+        tab.show()  # coming on screen picks up the game Jarvis just made
+        _wait(qapp, lambda: not tab._busy and tab.recent.count() == 1)
+        assert tab.project is not None and tab.project.root == made_in_chat.root
+        first = drafts.propose(made_in_chat, "design/story.md", "# Story\nFirst.\n", "first")
+        second = drafts.propose(made_in_chat, "design/brief.md", "# Brief\nSecond.\n", "second")
+        tab.refresh()
+        _wait(qapp, lambda: not tab._busy and tab.changes.count() == 2)
+        tab.changes.setCurrentItem(None)
+        assert tab._selected() is None  # two drafts and none picked: nothing is guessed
+        tab.show_change(second["draft"])
+        assert tab._selected() == second["draft"]
+        assert tab.act("blender")  # refreshes the list
+        _wait(qapp, lambda: not tab._busy)
+        assert tab._selected() == second["draft"]
+        assert tab.decide(True) and "design/brief.md" in asked[-1]
+        assert "Second." in (made_in_chat.root / "design/brief.md").read_text(encoding="utf-8")
+        assert drafts.load(made_in_chat, first["draft"])["status"] == "proposed"
+
+        def broken(cmd, cwd, **kw):
+            raise PermissionError(13, "Access is denied", cmd[0])
+        hub.start = broken
+        assert tab.act("krita") is False and "Access is denied" in tab.view.toPlainText()
+        tab._finished("check", {"ok": False, "error": "main scene didn't load", "errors": []})
+        assert "main scene didn't load" in tab.view.toPlainText()
+    finally:
+        tab.shutdown()

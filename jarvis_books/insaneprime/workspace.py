@@ -22,6 +22,7 @@ from typing import Callable, Optional
 
 from jarvis_books.studio_apps.locate import APPS, LABELS, find_app
 
+IMPORT_ERROR = re.compile(r"Error importing|Failed loading resource|Failed to import|Cannot open file|SCRIPT ERROR|Parse Error")
 SCHEMA = 1
 PROJECT_FILE = "insaneprime.project.json"
 SETTINGS_FILE = "insaneprime.json"
@@ -65,6 +66,11 @@ def safe_path(root: Path, rel: str) -> Path:
     if target != root and root not in target.parents:
         raise InsanePrimeError(f"{rel!r} is outside the game folder")
     return target
+
+
+def notes_path(root: Path, *parts: str) -> Path:
+    """A file Jarvis keeps under notes/. A notes folder (or file) linked to somewhere outside the game is refused."""
+    return safe_path(root, "/".join(("notes",) + parts))
 
 
 @dataclass(frozen=True)
@@ -166,15 +172,18 @@ def open_workspace(path: Path) -> GameProject:
 def log_activity(root: Path, action: str, ok: bool, detail: str = "", **extra) -> dict:
     entry = {"id": uuid.uuid4().hex[:12], "at": _now(), "action": action, "ok": bool(ok), "detail": detail[:500],
              **extra}
-    notes = Path(root) / "notes"
-    notes.mkdir(parents=True, exist_ok=True)
-    with open(notes / "activity.jsonl", "a", encoding="utf-8") as f:
+    file = notes_path(Path(root), "activity.jsonl")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with open(file, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
     return entry
 
 
 def activity(root: Path, limit: int = 30) -> list[dict]:
-    file = Path(root) / "notes" / "activity.jsonl"
+    try:
+        file = notes_path(Path(root), "activity.jsonl")
+    except InsanePrimeError:
+        return []
     if not file.is_file():
         return []
     out = []
@@ -202,6 +211,7 @@ class StudioHub:
         self.default_parent = default_parent
         self._lock = threading.Lock()
         self.runs: dict[str, dict] = {}  # project id -> the last game run (process, output lines)
+        self.last_project: Optional[GameProject] = None
 
     # ---- settings
     def _settings_path(self) -> Path:
@@ -246,6 +256,7 @@ class StudioHub:
             key = str(project.root)
             data["recent"] = [key] + [r for r in data["recent"] if r != key][:MAX_RECENT - 1]
             self._save(data)
+        self.last_project = project
 
     def recent(self) -> list[dict]:
         out = []
@@ -336,11 +347,20 @@ class StudioHub:
                 "running": bool(run and run["process"].poll() is None),
                 "activity": activity(project.root, 8)}
 
-    def open_godot(self, project: GameProject) -> dict:
+    def open_godot(self, project: GameProject, scene: str = "") -> dict:
+        """The Godot editor on the game; `scene` (a workspace path to a .tscn under game/) opens in it too."""
         exe = self._need("godot").replace("_console.exe", ".exe")
-        self.start([exe, "--editor", "--path", str(project.game_dir)], cwd=project.game_dir)
-        log_activity(project.root, "open_godot", True, exe)
-        return {"ok": True, "opened": "Godot editor", "project": project.name}
+        args = [exe, "--editor", "--path", str(project.game_dir)]
+        res = ""
+        if scene:
+            target = safe_path(project.root, scene)
+            if target.suffix.lower() != ".tscn" or project.game_dir.resolve() not in target.parents:
+                raise InsanePrimeError(f"Godot opens scenes (.tscn) inside game/ ({scene} isn't one)")
+            res = "res://" + str(target.relative_to(project.game_dir.resolve())).replace("\\", "/")
+            args.append(res)
+        self.start(args, cwd=project.game_dir)
+        log_activity(project.root, "open_godot", True, f"{exe} {res}".strip())
+        return {"ok": True, "opened": "Godot editor", "project": project.name, **({"scene": res} if res else {})}
 
     def run_game(self, project: GameProject) -> dict:
         """Starts the game; its output is kept (last lines) and the finish is written to the activity log."""
@@ -377,7 +397,9 @@ class StudioHub:
         from jarvis_books.studio_apps.godot import GodotControl, GodotError
         ctl = GodotControl(self._need("godot"), project.game_dir, timeout_s=timeout)
         try:
-            ctl._run(["--import"])
+            imported = ctl._run(["--import"])
+            import_errors = [ln.strip() for ln in f"{imported.stdout}\n{imported.stderr}".splitlines()
+                             if IMPORT_ERROR.search(ln)][:20]
             out = ctl.run_gdscript(
                 "var path = ProjectSettings.get_setting(\"application/run/main_scene\")\n"
                 "var packed = load(path)\n"
@@ -389,10 +411,11 @@ class StudioHub:
             log_activity(project.root, "check_game", False, str(exc))
             raise InsanePrimeError(str(exc)) from exc
         result = out.get("result") if isinstance(out.get("result"), dict) else {}
-        ok = bool(out.get("ok", True)) and bool(result.get("ok")) and not out.get("errors")
+        errors = import_errors + list(out.get("errors") or [])
+        ok = bool(out.get("ok", True)) and bool(result.get("ok")) and not errors
         log_activity(project.root, "check_game", ok, f"{len(result.get('nodes', []))} nodes in "
-                     f"{result.get('scene', '?')}" if ok else str(out.get("errors") or result.get("error")))
-        return {"ok": ok, **{k: v for k, v in result.items() if k != "ok"}, "errors": out.get("errors", [])}
+                     f"{result.get('scene', '?')}" if ok else str(errors or result.get("error")))
+        return {"ok": ok, **{k: v for k, v in result.items() if k != "ok"}, "errors": errors}
 
     def open_file(self, project: GameProject, rel: str, app: str = "") -> dict:
         """Opens a workspace file (or an app's source folder) in its app; the file itself is never changed here."""
@@ -404,7 +427,11 @@ class StudioHub:
         if not app:
             raise InsanePrimeError(f"say which app opens {rel}: one of {', '.join(APPS)}")
         if app == "godot":
-            return self.open_godot(project)
+            if target.suffix.lower() == ".tscn":
+                return self.open_godot(project, rel)
+            out = self.open_godot(project)
+            return {**out, "file": rel, "note": f"Godot can't be told to open {target.suffix or 'this'} files from "
+                                                 f"outside, so double-click {target.name} in its FileSystem dock"}
         exe = self._need(app)
         args = [exe] if target.is_dir() else [exe, str(target)]
         self.start(args, cwd=target if target.is_dir() else target.parent)

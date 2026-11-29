@@ -98,7 +98,9 @@ keeps recent games and chosen app paths in `JarvisBooks\insaneprime.json`, and s
 Material Maker with argument lists only. Games go in `OneDrive\Documents\InsanePrime Games` by default.
 `drafts.py` is reviewed changes: a diff first, saved only after a yes, refused when the file changed since (sha256),
 old file kept in notes/backups. `guides/game_making.md` holds the lessons. Tools: `assistant/insaneprime_tools.py`
-(`insaneprime_*`), tab: `ui/insaneprime_tab.py`. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
+(`insaneprime_*`), tab: `ui/insaneprime_tab.py`. `plan.py` reads the next steps (design, art, godot, test) from what is still a placeholder in
+the workspace. Draft paths are judged after resolving `..` and links, and everything under notes/ must stay inside
+the game. `insaneprime_check` is Outside world because Godot's import runs project code. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
 
 ## Phone app
 

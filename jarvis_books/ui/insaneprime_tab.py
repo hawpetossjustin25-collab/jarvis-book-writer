@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
                              QSplitter, QTextBrowser, QVBoxLayout, QWidget)
 
-from jarvis_books.insaneprime import drafts
+from jarvis_books.insaneprime import drafts, plan
 from jarvis_books.insaneprime.workspace import PROJECT_FILE, InsanePrimeError, StudioHub
 from jarvis_books.studio_apps.locate import APPS, LABELS
 
@@ -63,6 +63,8 @@ class InsanePrimeTab(QWidget):
         super().__init__(parent)
         self.hub = hub
         self.project = None
+        self._plan = None
+        self._shown_draft: Optional[str] = None
         self._closed = False
         self._busy: set[str] = set()
         self.ask = ask or (lambda title, text: QMessageBox.question(self, title, text) ==
@@ -149,6 +151,15 @@ class InsanePrimeTab(QWidget):
         self._timer.timeout.connect(self._poll_run)
         self.refresh()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        current = getattr(self.hub, "last_project", None)
+        if current is not None and (self.project is None or self.project.root != current.root):
+            self.project = current
+            self.view.setProperty("activity", True)
+            self.view.clear()
+        self.refresh()
+
     # ---- background work
     def _background(self, what: str, work: Callable[[], object]) -> bool:
         if self._closed or what in self._busy:
@@ -179,7 +190,8 @@ class InsanePrimeTab(QWidget):
         elif what == "check":
             nodes = ", ".join(result.get("nodes", [])[:20])
             verdict = "The game loads in Godot." if result.get("ok") else "The game has problems:"
-            errors = "".join(f"<li>{html.escape(e)}</li>" for e in result.get("errors", []))
+            problems = list(result.get("errors", [])) + ([result["error"]] if result.get("error") else [])
+            errors = "".join(f"<li>{html.escape(e)}</li>" for e in problems)
             self.view.setHtml(f"<p><b>{verdict}</b></p><p>{html.escape(result.get('scene', ''))}: "
                               f"{html.escape(nodes)}</p><ul>{errors}</ul>")
             self.refresh()
@@ -192,7 +204,8 @@ class InsanePrimeTab(QWidget):
         return self._background("refresh", lambda: {
             "recent": self.hub.recent(), "tools": self.hub.tools(),
             "status": self.hub.status(project) if project else None,
-            "changes": drafts.pending(project) if project else [], "tasks": drafts.tasks(project) if project else []})
+            "changes": drafts.pending(project) if project else [], "tasks": drafts.tasks(project) if project else [],
+            "plan": plan.plan(project) if project else None})
 
     def _show_refresh(self, data: dict) -> None:
         self.recent.clear()
@@ -208,13 +221,17 @@ class InsanePrimeTab(QWidget):
         for k, b in self.buttons.items():
             b.setEnabled(has and (k in ("folder",) or data["tools"].get("godot" if k in ("run", "check") else k,
                                                                          {"ready": True})["ready"]))
+        keep = self._selected()
         self.changes.clear()
         for c in data["changes"]:
             item = QListWidgetItem(f"{c['file']}: {c['summary'] or 'change'}")
             item.setData(ROLE, c["id"])
             self.changes.addItem(item)
+            if c["id"] == keep:
+                self.changes.setCurrentItem(item)
         self.apply_btn.setEnabled(bool(data["changes"]))
         self.reject_btn.setEnabled(bool(data["changes"]))
+        self._plan = data.get("plan")
         st = data["status"]
         if st is None:
             return
@@ -226,10 +243,14 @@ class InsanePrimeTab(QWidget):
             self._show_activity(st["activity"])
 
     def _show_activity(self, items: list[dict]) -> None:
+        steps = (self._plan or {}).get("steps", [])[:8]
+        todo = "".join(f"<li><b>{html.escape(s['stage'])}</b>: {html.escape(s['title'])} "
+                       f"<i>({html.escape(s['found'])})</i></li>" for s in steps)
         rows = "".join(f"<tr><td>{html.escape(e['at'])}</td><td>{'ok' if e['ok'] else '<b>failed</b>'}</td>"
                        f"<td>{html.escape(e['action'])}</td><td>{html.escape(e.get('detail', ''))}</td></tr>"
                        for e in reversed(items))
-        self.view.setHtml(f"<p><b>What happened</b></p><table cellpadding=3>{rows}</table>")
+        nxt = f"<p><b>Next steps</b></p><ol>{todo}</ol>" if todo else ""
+        self.view.setHtml(f"{nxt}<p><b>What happened</b></p><table cellpadding=3>{rows}</table>")
         self.view.setProperty("activity", True)
 
     # ---- actions
@@ -298,7 +319,7 @@ class InsanePrimeTab(QWidget):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.root)))
             else:
                 self.hub.open_app(p, key)
-        except InsanePrimeError as exc:
+        except (InsanePrimeError, OSError) as exc:  # OSError: the chosen app file can't be started
             self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
             return False
         self.refresh()
@@ -319,8 +340,14 @@ class InsanePrimeTab(QWidget):
             self.refresh()
 
     def _selected(self) -> Optional[str]:
-        item = self.changes.currentItem() or (self.changes.item(0) if self.changes.count() else None)
-        return item.data(ROLE) if item else None
+        """The draft the author picked or is looking at; with none picked, only a lone draft counts."""
+        item = self.changes.currentItem()
+        if item is not None:
+            return item.data(ROLE)
+        ids = [self.changes.item(i).data(ROLE) for i in range(self.changes.count())]
+        if self._shown_draft in ids:
+            return self._shown_draft
+        return ids[0] if len(ids) == 1 else None
 
     def show_change(self, draft_id: str) -> None:
         if self.project is None:
@@ -333,6 +360,7 @@ class InsanePrimeTab(QWidget):
             self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
             return
         self.view.setProperty("activity", False)
+        self._shown_draft = draft_id
         lines = []
         for ln in preview.splitlines():
             colour = "#1b7f3b" if ln.startswith("+") else "#b00020" if ln.startswith("-") else "#444"

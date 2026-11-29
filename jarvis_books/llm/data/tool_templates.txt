@@ -601,3 +601,9 @@ insaneprime_lesson | how does [game making|making a game|making a 3d game] work
 insaneprime_lesson | teach me [about|] {topic:text} in game making
 insaneprime_lesson | [explain|teach me] how [to make|making] a game works
 insaneprime_lesson | how do i [make|light|test|export] my game | {"topic": "workflow"}
+insaneprime_plan | what should i do next on my game
+insaneprime_plan | [make|show] a plan for my [3d|] game {game:title}
+insaneprime_save_plan | add the next steps to my game's task list
+insaneprime_save_plan | save the plan for my game
+insaneprime_finish_task | [mark|set] task {task:n} [of my game|] as done
+insaneprime_finish_task | i finished task {task:n} on my game

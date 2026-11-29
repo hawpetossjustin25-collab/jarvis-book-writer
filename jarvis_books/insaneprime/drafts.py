@@ -10,7 +10,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from jarvis_books.insaneprime.workspace import GameProject, InsanePrimeError, _now, log_activity, safe_path
+from jarvis_books.insaneprime.workspace import GameProject, InsanePrimeError, _now, log_activity, notes_path, safe_path
 
 WRITABLE = ("design/", "notes/", "game/scripts/", "game/scenes/", "README.md")
 TEXT = (".md", ".txt", ".json", ".gd", ".tscn", ".cfg")
@@ -23,12 +23,13 @@ def _sha(data: bytes) -> str:
 
 
 def _drafts(project: GameProject) -> Path:
-    return project.root / "notes" / "drafts"
+    return notes_path(project.root, "drafts")
 
 
 def _check(project: GameProject, rel: str) -> tuple[str, Path]:
-    rel = (rel or "").strip().replace("\\", "/").lstrip("./")
     target = safe_path(project.root, rel)
+    # Decide on where the path really leads (after .. and links), never on how it was spelled.
+    rel = str(target.relative_to(project.root.resolve())).replace("\\", "/")
     if not rel.startswith(WRITABLE) or target.suffix.lower() not in TEXT:
         raise InsanePrimeError(f"Jarvis can change text files under {', '.join(WRITABLE)} ({rel} isn't one)")
     if "notes/drafts/" in rel or "notes/backups/" in rel or rel == "notes/activity.jsonl":
@@ -94,7 +95,7 @@ def apply(project: GameProject, draft_id: str) -> dict:
         raise InsanePrimeError(f"{rel} changed since Jarvis wrote this draft, so it wasn't saved. Ask for a new one")
     backup = None
     if now is not None:
-        backup = project.root / "notes" / "backups" / f"{draft['at'].replace(':', '')}-{draft_id}" / rel
+        backup = notes_path(project.root, "backups", f"{draft['at'].replace(':', '')}-{draft_id}", rel)
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(target, backup)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -119,7 +120,7 @@ def add_task(project: GameProject, title: str, stage: str = "") -> dict:
     title = (title or "").strip()
     if not title:
         raise InsanePrimeError("say what the task is")
-    f = project.root / "notes" / "tasks.json"
+    f = notes_path(project.root, "tasks.json")
     data = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {"schemaVersion": 1, "tasks": []}
     task = {"id": len(data["tasks"]) + 1, "title": title[:200], "stage": (stage or "").strip()[:40], "done": False,
             "added": _now()}
@@ -130,7 +131,7 @@ def add_task(project: GameProject, title: str, stage: str = "") -> dict:
 
 
 def tasks(project: GameProject) -> list[dict]:
-    f = project.root / "notes" / "tasks.json"
+    f = notes_path(project.root, "tasks.json")
     return json.loads(f.read_text(encoding="utf-8")).get("tasks", []) if f.is_file() else []
 
 
@@ -139,3 +140,16 @@ def propose_preview(target: Path, content: str, rel: str) -> str:
     old = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
     return "\n".join(difflib.unified_diff(old.splitlines(), content.splitlines(), f"a/{rel}", f"b/{rel}",
                                           lineterm=""))
+
+
+def finish_task(project: GameProject, task_id: int) -> dict:
+    f = notes_path(project.root, "tasks.json")
+    data = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {"schemaVersion": 1, "tasks": []}
+    task = next((t for t in data["tasks"] if t["id"] == int(task_id)), None)
+    if task is None:
+        raise InsanePrimeError(f"no task {task_id} in {project.name}")
+    task["done"] = True
+    task["finished"] = _now()
+    f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    log_activity(project.root, "finish_task", True, task["title"])
+    return task

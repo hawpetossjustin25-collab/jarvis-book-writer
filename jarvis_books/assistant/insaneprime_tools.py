@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from jarvis_books.insaneprime import drafts
+from jarvis_books.insaneprime import drafts, plan
 from jarvis_books.insaneprime.workspace import InsanePrimeError, StudioHub
 from jarvis_books.studio_apps.locate import APPS
 
@@ -56,6 +56,12 @@ INSANEPRIME_DECLARATIONS = [
           {"game": GAME, "file": S}, ["file"]),
     _decl("insaneprime_add_task", "Add a step to the game's task list. stage is design, art, godot or test.",
           {"game": GAME, "title": S, "stage": S}, ["title"]),
+    _decl("insaneprime_plan", "The next steps for an InsanePrime game, found from what's still a placeholder in its "
+          "design, art and Godot project, in order (design, art, godot, test), each with the lesson that explains it.",
+          {"game": GAME}),
+    _decl("insaneprime_save_plan", "Add the game's next steps (from insaneprime_plan) to its task list.", {"game": GAME}),
+    _decl("insaneprime_finish_task", "Mark a step in the game's task list as done.",
+          {"game": GAME, "task": {"type": "INTEGER"}}, ["task"]),
     _decl("insaneprime_lesson", "Teach how game making works or how to work Godot, Blender, Krita or Material Maker. "
           "topic is one of the lesson topics (leave out for the overview and the list); app picks that app's own "
           "detailed guide. Explain it in plain words, using the author's own game as the example.",
@@ -149,6 +155,15 @@ class InsanePrimeTools:
     def _t_insaneprime_add_task(self, title: str, game: str = "", stage: str = "") -> dict:
         return drafts.add_task(self._ip_game(game), title, stage)
 
+    def _t_insaneprime_plan(self, game: str = "") -> dict:
+        return plan.plan(self._ip_game(game))
+
+    def _t_insaneprime_save_plan(self, game: str = "") -> dict:
+        return plan.save_plan(self._ip_game(game))
+
+    def _t_insaneprime_finish_task(self, task: int, game: str = "") -> dict:
+        return drafts.finish_task(self._ip_game(game), task)
+
     def _t_insaneprime_lesson(self, topic: str = "", app: str = "") -> dict:
         if app:
             from jarvis_books.studio_apps.api import guide
@@ -173,4 +188,6 @@ class InsanePrimeTools:
             "insaneprime_apply_change": f"save change {f('draft')} to your game{which}",
             "insaneprime_reject_change": f"throw away change {f('draft')}",
             "insaneprime_add_task": f"add '{f('title')}' to your game's tasks",
+            "insaneprime_save_plan": f"add the next steps to your game's task list{which}",
+            "insaneprime_finish_task": f"mark task {f('task')} of your game as done",
         }.get(name, "")

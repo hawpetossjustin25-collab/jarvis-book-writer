@@ -96,8 +96,9 @@ TOOL_LEVELS = MappingProxyType({
     # InsanePrime: looking, lessons and proposing a change (nothing saved) are free; making or saving files needs a
     # yes; opening an app or running the game starts a program on the computer
     "insaneprime_list": READ, "insaneprime_status": READ, "insaneprime_output": READ, "insaneprime_read": READ, "insaneprime_lesson": READ,
-    "insaneprime_propose_change": SAFE, "insaneprime_reject_change": SAFE, "insaneprime_check": SAFE, "insaneprime_open": SAFE,
-    "insaneprime_new": CHANGE, "insaneprime_apply_change": CHANGE, "insaneprime_add_task": CHANGE, "insaneprime_open_godot": OUTSIDE,
+    "insaneprime_propose_change": SAFE, "insaneprime_reject_change": SAFE, "insaneprime_check": OUTSIDE, "insaneprime_open": SAFE,
+    "insaneprime_new": CHANGE, "insaneprime_apply_change": CHANGE, "insaneprime_add_task": CHANGE, "insaneprime_plan": READ,
+    "insaneprime_save_plan": CHANGE, "insaneprime_finish_task": CHANGE, "insaneprime_open_godot": OUTSIDE,
     "insaneprime_run": OUTSIDE, "insaneprime_open_art": OUTSIDE,
     "studio_status": READ, "studio_guide": READ, "studio_open": SAFE, "godot_check_script": READ,
     "godot_get_setting": READ, "godot_list": READ, "godot_run_tests": SAFE, "blender_scene_info": READ,
