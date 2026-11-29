@@ -441,7 +441,12 @@ class InsanePrimeTab(QWidget):
             q = work.queue(p)
             pick = self._picked_work() or next((i["id"] for i in q["needs_resume"] + q["needs_user"] + q["waiting"]
                                                 if i["status"] != "queued"), "")
-            return work.start(p, pick)
+            out = work.start(p, pick)
+            it = out["item"]
+            self.told.emit(f"(InsanePrime, game '{p.name}': the author pressed Resume on work item {it['id']}, "
+                           f"'{it['title']}', and it's active again. Carry on with it now: "
+                           f"{out.get('next') or 'continue from its checkpoint'}.)")
+            return out
         return self._work(go)
 
     def cancel_work(self) -> bool:

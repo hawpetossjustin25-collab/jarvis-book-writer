@@ -490,6 +490,7 @@ def test_the_tab_tells_jarvis_pauses_resumes_and_checks_updates(qapp, hub, game,
     assert tab.resume_work()
     settle()
     assert "Make it night time" in tab.working.text() and tab.pause_btn.isEnabled()
+    assert "pressed Resume" in told[-1] and "Carry on" in told[-1]
     assert tab.pause_work()
     settle()
     tab.queue_list.setCurrentRow(0)
