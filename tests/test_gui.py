@@ -123,6 +123,23 @@ def test_chat_reply_appears_while_it_is_being_written(window, qapp):
     assert "stream please" in page
 
 
+def test_a_game_queue_note_reaches_jarvis_while_agent_s_has_the_chat(window, qapp):
+    win, studio, book = window
+    studio.tools._t_switch_assistant("agent_s")
+    seen = []
+    real = studio.assistant.send
+
+    def send(text, on_tool=None, on_text=None, for_jarvis=False):
+        seen.append(for_jarvis)
+        return real(text, on_tool=on_tool, for_jarvis=for_jarvis)
+
+    studio.assistant.send = send
+    win._insaneprime_to_jarvis("(InsanePrime, game 'Zombie Mall': carry on with work item ab12cd34.)")
+    assert pump(qapp, lambda: win.chat_send.isEnabled() and seen, timeout=10)
+    assert seen == [True] and studio.tools._agent_s_job is None
+    assert "Agent S:" not in win.chat_view.toPlainText()
+
+
 def test_full_control_switch_in_settings(window, qapp):
     win, studio, book = window
     assert not win.full_control.isChecked() and studio.gate.decide("run_command") == "ask"

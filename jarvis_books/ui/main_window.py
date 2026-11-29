@@ -641,8 +641,8 @@ class MainWindow(QMainWindow):
             self.chat_send.setEnabled(True)
             self._chat_tail("Jarvis", f"Sorry, that failed: {err}")
             self._chat_mark = None
-        run_async(lambda: self.studio.assistant.send(text, on_text=self.chat_partial.emit, for_jarvis=for_jarvis),
-                  done, fail)
+        extra = {"for_jarvis": True} if for_jarvis else {}
+        run_async(lambda: self.studio.assistant.send(text, on_text=self.chat_partial.emit, **extra), done, fail)
 
     def _chat_end(self) -> int:
         cursor = self.chat_view.textCursor()
