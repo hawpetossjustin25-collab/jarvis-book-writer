@@ -21,7 +21,7 @@ $lock = Join-Path $root 'installing.lock'
 Set-Content -Path $lock -Value (Get-Date -Format o)
 try {
 Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe' OR Name = 'python.exe'" |
-    Where-Object { $_.CommandLine -like '*-m jarvis_books*' } |
+    Where-Object { $_.CommandLine -like '*jarvis_books*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $tmp = Join-Path $root 'extract'
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

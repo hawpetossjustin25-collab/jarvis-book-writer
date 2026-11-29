@@ -74,11 +74,12 @@ BOOK = {"type": "STRING", "description": "Book title (partial titles are fine). 
 TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "game")
 SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "narration_speed", "auto_mute",
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
-                "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout")
+                "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
+                "voice_helper")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local"), "research_brain": ("local", "groq", "gemini"),
                    "researcher": ("0", "1")}
-APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder")
+APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder", "show_window", "hide_window")
 SPEEDS = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
 
 
@@ -292,7 +293,8 @@ DECLARATIONS = [
           "author: the author's name; tool_brain: on/off (the quick tool brain that does short commands at once).",
           {"key": {"type": "STRING", "enum": list(SETTING_KEYS)}, "value": S}, ["key", "value"]),
     _decl("app_action", "Press a button in the app: mute_mic, unmute_mic, end_voice (hang up this voice chat), "
-          "open_book_folder (show the book's files on the computer).",
+          "open_book_folder (show the book's files on the computer), show_window (open the Jarvis Book Writer "
+          "window), hide_window (close the window and keep talking as Jarvis Voice by the clock).",
           {"action": {"type": "STRING", "enum": list(APP_ACTIONS)}, "book": BOOK}, ["action"]),
     _decl("build_upgrade", "Upgrade the app itself (new feature, fix, change in how it works). Gemini changes a "
           "separate test copy, never the running app, and every test runs on it in the background. Nothing is "
@@ -1009,7 +1011,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
                 raise ValueError(f"{key} must be one of: {', '.join(choices)}")
             return near[0]
         if key in ("wake_word", "auto_mute", "memory", "brain_auto", "full_control", "researcher", "tool_brain", "rsi", "self_fix", "telegram", "phone",
-                   "nexus_api", "collective", "scout"):
+                   "nexus_api", "collective", "scout", "voice_helper"):
             if v.lower() in _ON:
                 return "1"
             if v.lower() in _OFF:

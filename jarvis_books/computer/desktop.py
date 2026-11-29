@@ -55,7 +55,9 @@ $t = $env:JB_A
 try { Start-Process $t -ErrorAction Stop; "started $t"; exit 0 } catch {}
 $app = Get-StartApps | Where-Object { $_.Name -like "*$t*" } | Select-Object -First 1
 if ($app) { Start-Process ("shell:AppsFolder\" + $app.AppID); "started " + $app.Name; exit 0 }
-$dirs = @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs")
+$dirs = @("$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar",
+  "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
+  [Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("CommonDesktopDirectory"))
 $lnk = Get-ChildItem $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -like "*$t*" } | Select-Object -First 1
 if ($lnk) { Start-Process $lnk.FullName; "started " + $lnk.BaseName; exit 0 }
 "not found"; exit 3

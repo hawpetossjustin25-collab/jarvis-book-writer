@@ -76,6 +76,18 @@ reminders and alarm, self-upgrades that keep fixing until the tests pass, tax sa
 Phoenix/Maricopa, Minneapolis/Hennepin, any state, online auctions), the nationwide best-deals scan, clickable
 links, the researcher's interest detection, and Groq chat with Gemini taking over.
 
+## Jarvis Voice (window closed)
+
+Closing the window doesn't quit Jarvis when the "Jarvis Voice when closed" switch (setting `voice_helper`, on by
+default) is on: the same process hides the window, keeps listening for "Hey Jarvis" and shows an icon by the clock
+(`ui/background.py` `VoiceTray`; Open, Listen, Quit Jarvis). It's the same Studio, voice bridge, tools, memory and
+yes/no gate, so the window opening is the hand-off: the voice chat carries on and the wake word goes back to the
+window's own switch. Yes/no questions also pop up by the clock while hidden. Voice can open the window
+(`app_action show_window`, or any `open_tab`) and hide it (`hide_window`). Only one Jarvis runs per Windows user
+(`SingleInstance`, a QLocalServer): the desktop icon tells the running one to show its window; restarts pass
+`--replace` so the fresh copy takes over. `autostart.py` writes the per-user Run key (`JarvisVoice`) to start
+`--background` at sign-in (no admin), only from the real app, never from tests. Tests: tests/test_voice_helper.py.
+
 ## Phone app
 
 `jarvis_books/phone.py` + `jarvis_books/phone_app/` (PWA). `PhoneServer` listens on 127.0.0.1:8765 and runs phone

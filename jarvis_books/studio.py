@@ -256,7 +256,7 @@ class Studio:
 
     # ---- settings (non-secret, stored in the library meta table) ---------------------
     DEFAULTS = {"voice": "Charon", "edge_voice": "en-US-AndrewNeural", "jarvis_voice": "Charon", "author": "",
-                "wake_word": "1", "narration_speed": "1.0",
+                "wake_word": "1", "voice_helper": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
                 "full_control": "0", "self_fix": "1", "scout": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
                 "rsi": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}

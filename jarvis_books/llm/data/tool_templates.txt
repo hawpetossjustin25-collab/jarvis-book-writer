@@ -563,3 +563,7 @@ read_part | [read|show me] the part {part:text}
 use_part | build the part {part:text} into [yourself|jarvis] to {goal:text}
 use_part | use the part {part:text} [so you can|to] {goal:text}
 forget_part | [delete|forget|remove] the part {part:text} [from the catalog|]
+app_action | [open|show|bring up] [the jarvis window|jarvis book writer|the book writer] | {"action": "show_window"}
+app_action | [hide|close] [the window|your window] [and keep listening|but stay on] | {"action": "hide_window"}
+change_setting | [keep listening|stay on] when the window is closed | {"key": "voice_helper", "value": "on"}
+change_setting | [turn off|stop] jarvis voice when the window is closed | {"key": "voice_helper", "value": "off"}

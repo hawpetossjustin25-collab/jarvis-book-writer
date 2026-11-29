@@ -35,9 +35,9 @@ def install_running(lock: Optional[Path] = None, now: Optional[float] = None) ->
 
 
 def relaunch() -> subprocess.Popen:
-    """Start a fresh copy of the app that outlives this one."""
+    """Start a fresh copy of the app that outlives this one (and takes over from it, see SingleInstance)."""
     flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
-    return subprocess.Popen([sys.executable, "-m", "jarvis_books"], cwd=str(app_root()), creationflags=flags,
+    return subprocess.Popen([sys.executable, "-m", "jarvis_books", "--replace"], cwd=str(app_root()), creationflags=flags,
                             close_fds=True)
 
 
