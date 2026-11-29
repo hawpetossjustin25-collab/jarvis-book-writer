@@ -250,3 +250,18 @@ def test_scout_tools_report_when_the_scout_is_off(library):
     tools = ToolBox(library, writer=None, index=None, jobs=JobManager(library, workers=1),
                     gate=PermissionGate(library))
     assert "isn't running" in tools.call("scout_finds", {})["error"]
+
+
+
+@pytest.mark.skipif(__import__("sys").platform.startswith("win"), reason="symlinks need extra rights on Windows")
+def test_links_out_of_the_project_are_never_taken(project, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("my private notes")
+    (project / "docs" / "notes.md").symlink_to(outside / "secret.txt")
+    (project / "linked").symlink_to(outside)
+    with pytest.raises(ScoutError, match="not in the project"):
+        GitHubScout._collect(project, ["linked/secret.txt"])
+    with pytest.raises(ScoutError, match="not in the project"):
+        GitHubScout._collect(project, ["docs/notes.md"])
+    assert GitHubScout._collect(project, ["docs"]) == ["docs/guide.md"]

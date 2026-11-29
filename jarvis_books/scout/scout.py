@@ -221,7 +221,7 @@ class GitHubScout:
                 raise Cancelled("stopped")
             progress(0.7, "Taking the parts")
             files = self._collect(src, paths)
-            notices = [f.name for f in sorted(src.iterdir()) if f.is_file() and
+            notices = [f.name for f in sorted(src.iterdir()) if f.is_file() and not f.is_symlink() and
                        f.name.upper().split(".")[0] in NOTICE_FILES]
             if not notices:
                 raise ScoutError(f"{repo} has no licence file to keep with the part, so nothing was taken")
@@ -264,12 +264,28 @@ class GitHubScout:
     @staticmethod
     def _collect(src: Path, paths: list[str]) -> list[str]:
         files, missing, total = [], [], 0
+        root = src.resolve()
+
+        def inside(f: Path) -> bool:  # links could point at the author's own files, so they are never kept
+            rel = f.relative_to(src)
+            if any((src / Path(*rel.parts[:i + 1])).is_symlink() for i in range(len(rel.parts))):
+                return False
+            try:
+                f.resolve().relative_to(root)
+            except ValueError:
+                return False
+            return True
+
         for p in paths:
             target = src / p
+            if (target.is_file() or target.is_dir()) and not inside(target):
+                missing.append(p)
+                continue
             if target.is_file():
                 found = [target]
             elif target.is_dir():
-                found = [f for f in sorted(target.rglob("*")) if f.is_file() and ".git" not in f.relative_to(src).parts]
+                found = [f for f in sorted(target.rglob("*")) if f.is_file() and ".git" not in f.relative_to(src).parts
+                         and inside(f)]
             else:
                 missing.append(p)
                 continue
