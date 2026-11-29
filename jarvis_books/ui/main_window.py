@@ -151,6 +151,7 @@ class MainWindow(QMainWindow):
         self.game_tab = GameTab(self.studio, announce=self._game_news)
         self.tabs.addTab(self.game_tab, "Game")
         self.insaneprime_tab = InsanePrimeTab(self.studio.insaneprime)
+        self.insaneprime_tab.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.insaneprime_tab, "InsanePrime")
         self.alarms = AlarmCenter(studio.planner, self, studio.home / "alarm.wav", tell_jarvis=self._alarm_to_jarvis)
         self.job_bar = QProgressBar()
@@ -1202,6 +1203,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Game: {text}", 15000)
         ask = " Ask what they want to do." if call.get("kind") in ("offer", "buyer") else ""
         self._alarm_to_jarvis(f"(Game news for the author, tell them briefly in your own words.{ask}) {text}")
+
+    def _insaneprime_to_jarvis(self, note: str) -> None:
+        """The author told Jarvis something in the InsanePrime tab: a voice call hears it, otherwise the chat does."""
+        for bridge in (self.voice, self.war_voice):
+            if bridge.active:
+                bridge.send_text(note)
+                return
+        if not self.studio.brain.ready():
+            self.statusBar().showMessage("Saved in the game's queue; Jarvis will see it when a brain is set up", 15000)
+            return
+        self.chat_input.setText(note)
+        self._send_chat()
 
     def _alarm_to_jarvis(self, note: str) -> None:
         for bridge in (self.voice, self.war_voice):

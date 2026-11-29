@@ -44,6 +44,8 @@ def _check(project: GameProject, rel: str) -> tuple[str, Path]:
 
 def propose(project: GameProject, rel: str, content: str, summary: str = "") -> dict:
     rel, target = _check(project, rel)
+    from jarvis_books.insaneprime import work
+    item = work.require_build(project)  # a task's plan and second review come before its changes
     if len(content or "") > MAX_CHARS:
         raise InsanePrimeError(f"that's too long for one change ({len(content)} characters)")
     old = target.read_bytes() if target.is_file() else None
@@ -54,7 +56,7 @@ def propose(project: GameProject, rel: str, content: str, summary: str = "") -> 
                                      lineterm=""))
     draft = {"id": uuid.uuid4().hex[:10], "at": _now(), "file": rel, "summary": (summary or "").strip()[:300],
              "expected_sha256": _sha(old) if old is not None else None, "content": content or "",
-             "status": "proposed"}
+             "status": "proposed", "work_item": item}
     folder = _drafts(project)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{draft['id']}.json").write_text(json.dumps(draft, indent=2), encoding="utf-8")

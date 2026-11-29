@@ -7,13 +7,15 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from jarvis_books.insaneprime import drafts, plan
+from jarvis_books.insaneprime import drafts, plan, work
 from jarvis_books.insaneprime.workspace import InsanePrimeError, StudioHub
 from jarvis_books.studio_apps.locate import APPS
 
 S = {"type": "STRING"}
 GAME = {"type": "STRING", "description": "the game's name or folder; leave out for the most recent game"}
 APP = {"type": "STRING", "description": "godot, blender, krita or material_maker"}
+ITEM = {"type": "STRING", "description": "the work item's id from insaneprime_queue; leave out for the one being worked on"}
+LIST = {"type": "ARRAY", "items": {"type": "STRING"}}
 GUIDE = Path(__file__).resolve().parent.parent / "insaneprime" / "guides" / "game_making.md"
 
 
@@ -62,6 +64,32 @@ INSANEPRIME_DECLARATIONS = [
     _decl("insaneprime_save_plan", "Add the game's next steps (from insaneprime_plan) to its task list.", {"game": GAME}),
     _decl("insaneprime_finish_task", "Mark a step in the game's task list as done.",
           {"game": GAME, "task": {"type": "INTEGER"}}, ["task"]),
+    _decl("insaneprime_tell", "Record what the author tells Jarvis about a game, exactly as said: kind is message, task "
+          "(work to do) or suggestion; priority is normal, high or do_first. A new request pauses the current work at "
+          "its checkpoint and goes first. Use this whenever the author asks for game work while other work is going.",
+          {"game": GAME, "kind": S, "text": S, "title": S, "priority": S}, ["kind", "text"]),
+    _decl("insaneprime_queue", "The game's Tell Jarvis queue: what Jarvis is working on, what's paused or needs resuming "
+          "after a restart, what waits for the author, and what's next in order.", {"game": GAME}),
+    _decl("insaneprime_work", "Move a work item: start (the next one when item is left out), pause, resume, complete "
+          "(result says what was saved or confirmed), fail or cancel (result is the partial-work note).",
+          {"game": GAME, "action": S, "item": ITEM, "result": S}, ["action"]),
+    _decl("insaneprime_checkpoint", "Save where the current work is, after each step: goal, steps, next_step (index of "
+          "the next unfinished step), done_step, files touched (paths inside the game), a tool action run, a question "
+          "for the author (pauses until answered), or a progress note.",
+          {"game": GAME, "item": ITEM, "goal": S, "steps": LIST, "next_step": {"type": "INTEGER"}, "done_step": S,
+           "touched": LIST, "tool_action": S, "question": S, "note": S}),
+    _decl("insaneprime_work_plan", "Pass one for a task: after reading the game's documents and the InsanePrime specs in "
+          "full, save the plan (existing behaviour, constraints, ordered changes, risks, acceptance checks). docs lists "
+          "every document read (paths in the game, or full paths to spec files).",
+          {"game": GAME, "item": ITEM, "plan": S, "docs": LIST}, ["plan"]),
+    _decl("insaneprime_work_review", "Pass two for a task: after rereading every document from the plan, save the review "
+          "with the headings ## Missed, ## Additions, ## Deferred and ## Final plan. suggestions are optional ideas that "
+          "don't serve this request (queued as Jarvis's own, below the author's); deferred lists what waits and why. "
+          "Only after this may Jarvis change the game's files for the task.",
+          {"game": GAME, "item": ITEM, "review": S, "docs": LIST, "suggestions": LIST, "deferred": LIST},
+          ["review"]),
+    _decl("insaneprime_check_updates", "Check GitHub for the newest InsanePrime preview build of Jarvis: the installed "
+          "version, the newest preview, whether it's newer, and its release page. It never installs anything."),
     _decl("insaneprime_lesson", "Teach how game making works or how to work Godot, Blender, Krita or Material Maker. "
           "topic is one of the lesson topics (leave out for the overview and the list); app picks that app's own "
           "detailed guide. Explain it in plain words, using the author's own game as the example.",
@@ -69,7 +97,8 @@ INSANEPRIME_DECLARATIONS = [
 ]
 INSANEPRIME_WORDS = ("game", "games", "insaneprime", "insane prime", "godot", "blender", "krita", "material maker",
                      "level", "scene", "player", "character", "art", "model", "texture", "design", "brief", "learn",
-                     "teach", "lesson", "how do", "how does", "how to", "explain", "tutorial")
+                     "teach", "lesson", "how do", "how does", "how to", "explain", "tutorial", "task", "queue",
+                     "suggestion", "pause", "resume", "plan", "review", "update", "updates", "release", "preview")
 
 
 def lesson_topics() -> list[str]:
@@ -163,6 +192,41 @@ class InsanePrimeTools:
 
     def _t_insaneprime_finish_task(self, task: int, game: str = "") -> dict:
         return drafts.finish_task(self._ip_game(game), task)
+
+    def _t_insaneprime_tell(self, kind: str, text: str, game: str = "", title: str = "", priority: str = "normal") -> dict:
+        return work.enqueue(self._ip_game(game), kind, text, title, priority)
+
+    def _t_insaneprime_queue(self, game: str = "") -> dict:
+        p = self._ip_game(game)
+        return {**work.queue(p), "recent": work.events(p, 12)}
+
+    def _t_insaneprime_work(self, action: str, game: str = "", item: str = "", result: str = "") -> dict:
+        p = self._ip_game(game)
+        action = (action or "").strip().lower()
+        if action in ("start", "resume"):
+            return work.start(p, item)
+        if action == "pause":
+            return work.pause(p, item)
+        if action in ("complete", "completed", "fail", "failed", "cancel", "cancelled"):
+            outcome = {"complete": "completed", "fail": "failed", "cancel": "cancelled"}.get(action, action)
+            return work.finish(p, item, outcome, result)
+        raise InsanePrimeError("action is start, pause, resume, complete, fail or cancel")
+
+    def _t_insaneprime_checkpoint(self, game: str = "", item: str = "", goal: str = "", steps: Optional[list] = None,
+                                  next_step: Optional[int] = None, done_step: str = "", touched: Optional[list] = None,
+                                  tool_action: str = "", question: str = "", note: str = "") -> dict:
+        return work.checkpoint(self._ip_game(game), item, goal, steps, next_step, done_step, touched, tool_action,
+                               question, note)
+
+    def _t_insaneprime_work_plan(self, plan: str, docs: Optional[list] = None, game: str = "", item: str = "") -> dict:
+        return work.save_plan(self._ip_game(game), item, plan, docs)
+
+    def _t_insaneprime_work_review(self, review: str, docs: Optional[list] = None, game: str = "", item: str = "",
+                                   suggestions: Optional[list] = None, deferred: Optional[list] = None) -> dict:
+        return work.save_review(self._ip_game(game), item, review, docs, suggestions, deferred)
+
+    def _t_insaneprime_check_updates(self) -> dict:
+        return self._ip_hub().check_updates()
 
     def _t_insaneprime_lesson(self, topic: str = "", app: str = "") -> dict:
         if app:

@@ -29,7 +29,7 @@ SETTINGS_FILE = "insaneprime.json"
 TEMPLATE = Path(__file__).with_name("template")
 FOLDERS = ("design/characters", "design/quests", "design/dialogue", "assets/source/blender", "assets/source/krita",
            "assets/source/material_maker", "assets/export/models", "assets/export/textures",
-           "assets/export/materials", "game/assets", "notes")
+           "assets/export/materials", "game/assets", "notes", "docs", "jarvis")
 REQUIRED = (PROJECT_FILE, "game/project.godot", "game/scenes/main.tscn", "design/brief.md", "notes/tasks.json")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _'&!.,-]{0,63}$")
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
@@ -204,8 +204,11 @@ class StudioHub:
     """Recent games, chosen app paths, and the actions on a workspace. Settings are kept in `home`."""
 
     def __init__(self, home: Path, start: Callable[..., subprocess.Popen] = _start,
-                 find: Callable[[str], Optional[str]] = find_app, default_parent: Optional[Path] = None):
+                 find: Callable[[str], Optional[str]] = find_app, default_parent: Optional[Path] = None,
+                 fetch: Optional[Callable] = None, installed: Optional[Callable[[], Optional[str]]] = None):
         self.home = Path(home)
+        self.fetch = fetch  # how update checks reach GitHub (None: the real web)
+        self.installed = installed  # the installed commit (None: app\version.json or the git checkout)
         self.start = start
         self.find = find
         self.default_parent = default_parent
@@ -306,6 +309,20 @@ class StudioHub:
         if not exe:
             raise InsanePrimeError(f"{LABELS[app]} isn't set up. Choose its program in the InsanePrime tab")
         return exe
+
+    # ---- updates
+    def installed_commit(self) -> Optional[str]:
+        if self.installed is not None:
+            return self.installed()
+        from jarvis_books.lifecycle import app_root
+        from jarvis_books.nexus.releases import read_running
+        running = read_running(app_root())
+        return running.commit if running else None
+
+    def check_updates(self) -> dict:
+        """The newest InsanePrime preview on GitHub against what's installed. Never downloads or installs it."""
+        from jarvis_books.insaneprime import updates
+        return updates.check(self.home, self.installed_commit(), **({"get": self.fetch} if self.fetch else {}))
 
     # ---- workspaces
     def create(self, name: str, idea: str = "", parent: str = "") -> GameProject:

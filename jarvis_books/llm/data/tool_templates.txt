@@ -607,3 +607,15 @@ insaneprime_save_plan | add the next steps to my game's task list
 insaneprime_save_plan | save the plan for my game
 insaneprime_finish_task | [mark|set] task {task:n} [of my game|] as done
 insaneprime_finish_task | i finished task {task:n} on my game
+insaneprime_queue | what are you working on for my game {game:title}
+insaneprime_queue | show [my|the] game's [task|work|jarvis] queue
+insaneprime_tell | add a task for my game {text:text} | {"kind": "task"}
+insaneprime_tell | [do this first|this comes first] for my game {text:text} | {"kind": "task", "priority": "do_first"}
+insaneprime_tell | i have a suggestion for my game {text:text} | {"kind": "suggestion"}
+insaneprime_work | pause [the|your] [game|insaneprime] work | {"action": "pause"}
+insaneprime_work | [resume|continue] [the|your] [game|insaneprime] work | {"action": "resume"}
+insaneprime_check_updates | check for insaneprime updates
+insaneprime_checkpoint | [save|mark] a checkpoint [on|for] my game work [saying|that] {note:text}
+insaneprime_work_plan | [save|write down] the plan for my game task {plan:text}
+insaneprime_work_review | [save|write down] the second review for my game task {review:text}
+insaneprime_check_updates | is there a new [insaneprime|jarvis] preview [build|]

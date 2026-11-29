@@ -195,3 +195,15 @@ licence as a header comment in the new .py files, since the builder only edits .
 - Web limits: DuckDuckGo blocks quick searches, Bid4Assets answers 403, and Zeus and RealAuction don't publish
   parcel prices.
 - The Groq key was pasted in a chat, so it should be rotated.
+
+## InsanePrime work queue, plan gate and preview updates
+
+- `insaneprime/work.py`: the Tell Jarvis queue in each game's `jarvis/` folder (`state.json` written atomically,
+  `events.jsonl`, `plans/<item>/request.md, plan.md, review.md, status.json`). The author's requests outrank
+  Jarvis's own (`jarvis_plan`) items, a new request pauses the current work at its checkpoint, and work that was
+  active when Jarvis closed becomes `needs_resume`. A task can't propose file changes (`drafts.propose` calls
+  `work.require_build`) until its plan and second-pass review (headings Missed, Additions, Deferred, Final plan,
+  every planned document reread) are saved.
+- `insaneprime/updates.py` + `scripts/package_release.py` + `.github/workflows/insaneprime-updates.yml`: four-hourly
+  immutable prereleases tagged `insaneprime-<12-char commit>` and a check that never installs. Self-upgrades can't
+  edit `.github/` (it isn't in `upgrade.COPY_ITEMS`).
