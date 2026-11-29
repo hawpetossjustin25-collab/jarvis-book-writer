@@ -2,6 +2,7 @@
 Material Maker renders .ptex materials to Godot texture maps (albedo, ORM, normal, emission, height)."""
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -65,6 +66,15 @@ class KritaControl:
         return {"ok": True, "opened": "Krita"}
 
 
+def _texture_name(stem: str) -> str:
+    """A file name as a texture name. Changed names get a short tag of the original, so 'Cave Rock' and
+    'Cave_Rock' never write over each other's maps, and the same file always gets the same name."""
+    if NAME.match(stem):
+        return stem
+    clean = re.sub(r"[^A-Za-z0-9_\-]+", "_", stem).strip("_-")[:55] or "texture"
+    return f"{clean}_{hashlib.sha1(stem.encode('utf-8')).hexdigest()[:6]}"
+
+
 class MaterialMakerControl:
     def __init__(self, exe: Optional[str]):
         self.exe = exe
@@ -78,7 +88,7 @@ class MaterialMakerControl:
             raise PaintError(f"no such .ptex: {source}")
         if size not in (256, 512, 1024, 2048, 4096):
             raise PaintError("size is 256, 512, 1024, 2048 or 4096")
-        name = name or re.sub(r"[^A-Za-z0-9_\-]+", "_", src.stem).strip("_-")[:64] or "texture"
+        name = name or _texture_name(src.stem)
         if not NAME.match(name):
             raise PaintError("the texture name is letters, digits, - and _ (no folders)")
         dest = Path(out_dir)
