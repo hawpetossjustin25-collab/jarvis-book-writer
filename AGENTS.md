@@ -89,6 +89,17 @@ window's own switch. Yes/no questions also pop up by the clock while hidden. Voi
 folder, which starts `--background` (no admin; a file keeps the entry under Windows' 260-character limit). Only the
 real app changes it, never tests. Install scripts stop Jarvis by matching `*jarvis_books*`. Tests: tests/test_voice_helper.py.
 
+## InsanePrime (game studio tab)
+
+`jarvis_books/insaneprime/` (spec: Justin's `INSANEPRIME_IDE_SPEC.md`, built inside Jarvis, not as a separate app).
+`workspace.py` makes and opens game workspaces (design/, assets/source and assets/export, a Godot 4.8 project from
+`template/`, notes/tasks.json and notes/activity.jsonl, `insaneprime.project.json` with relative paths, schema 1),
+keeps recent games and chosen app paths in `JarvisBooks\insaneprime.json`, and starts Godot, Blender, Krita and
+Material Maker with argument lists only. Games go in `OneDrive\Documents\InsanePrime Games` by default.
+`drafts.py` is reviewed changes: a diff first, saved only after a yes, refused when the file changed since (sha256),
+old file kept in notes/backups. `guides/game_making.md` holds the lessons. Tools: `assistant/insaneprime_tools.py`
+(`insaneprime_*`), tab: `ui/insaneprime_tab.py`. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
+
 ## Phone app
 
 `jarvis_books/phone.py` + `jarvis_books/phone_app/` (PWA). `PhoneServer` listens on 127.0.0.1:8765 and runs phone

@@ -1,0 +1,365 @@
+"""The InsanePrime tab: make or open a 3D game, open and run it in Godot 4.8, open its art in Blender, Krita and
+Material Maker, review Jarvis's proposed changes, and see what happened. Everything slow (Godot checks, reading
+the game) runs on a worker thread; the window never waits for an app."""
+from __future__ import annotations
+
+import html
+import logging
+import threading
+from pathlib import Path
+from typing import Callable, Optional
+
+from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
+                             QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+                             QSplitter, QTextBrowser, QVBoxLayout, QWidget)
+
+from jarvis_books.insaneprime import drafts
+from jarvis_books.insaneprime.workspace import PROJECT_FILE, InsanePrimeError, StudioHub
+from jarvis_books.studio_apps.locate import APPS, LABELS
+
+log = logging.getLogger(__name__)
+POLL_MS = 1000
+ROLE = Qt.ItemDataRole.UserRole
+
+
+class _Relay(QObject):
+    done = pyqtSignal(str, object)  # what finished, its result (or an Exception)
+
+
+class NewGameDialog(QDialog):
+    def __init__(self, folder: Path, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("New 3D Game")
+        form = QFormLayout(self)
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Zombie Mall")
+        self.idea = QPlainTextEdit()
+        self.idea.setPlaceholderText("What's the game? Who do you play, what do you do, where is it?")
+        self.idea.setMaximumHeight(110)
+        self.folder = QLineEdit(str(folder))
+        pick = QPushButton("Choose...")
+        pick.clicked.connect(self._pick)
+        row = QHBoxLayout()
+        row.addWidget(self.folder, 1)
+        row.addWidget(pick)
+        form.addRow("Name", self.name)
+        form.addRow("Idea", self.idea)
+        form.addRow("Folder", row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _pick(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Where should the game folder go?", self.folder.text())
+        if d:
+            self.folder.setText(d)
+
+
+class InsanePrimeTab(QWidget):
+    def __init__(self, hub: StudioHub, parent=None, ask: Optional[Callable[[str, str], bool]] = None):
+        super().__init__(parent)
+        self.hub = hub
+        self.project = None
+        self._closed = False
+        self._busy: set[str] = set()
+        self.ask = ask or (lambda title, text: QMessageBox.question(self, title, text) ==
+                           QMessageBox.StandardButton.Yes)
+        self.relay = _Relay(self)
+        self.relay.done.connect(self._finished)
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        title = QLabel("InsanePrime: make a 3D game with Godot 4.8, Blender, Krita and Material Maker")
+        title.setStyleSheet("font-size: 16px; font-weight: bold;")
+        top.addWidget(title, 1)
+        self.new_btn = QPushButton("New 3D Game")
+        self.new_btn.clicked.connect(self.new_game)
+        self.open_btn = QPushButton("Open Game...")
+        self.open_btn.clicked.connect(self.open_game)
+        top.addWidget(self.new_btn)
+        top.addWidget(self.open_btn)
+        lay.addLayout(top)
+        split = QSplitter()
+        lay.addWidget(split, 1)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.addWidget(QLabel("Recent games"))
+        self.recent = QListWidget()
+        self.recent.itemActivated.connect(lambda item: self.load(item.data(ROLE)))
+        self.recent.itemClicked.connect(lambda item: self.load(item.data(ROLE)))
+        ll.addWidget(self.recent, 1)
+        apps = QGroupBox("Apps")
+        grid = QGridLayout(apps)
+        self.app_labels: dict[str, QLabel] = {}
+        for i, a in enumerate(APPS):
+            lab = QLabel()
+            lab.setWordWrap(True)
+            self.app_labels[a] = lab
+            choose = QPushButton("Choose...")
+            choose.clicked.connect(lambda _=False, a=a: self.choose_app(a))
+            grid.addWidget(lab, i, 0)
+            grid.addWidget(choose, i, 1)
+        ll.addWidget(apps)
+        split.addWidget(left)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        self.header = QLabel("Make a new game or pick one on the left.")
+        self.header.setWordWrap(True)
+        rl.addWidget(self.header)
+        actions = QHBoxLayout()
+        self.buttons: dict[str, QPushButton] = {}
+        for key, label in (("godot", "Open in Godot"), ("run", "Run Game"), ("check", "Check Game"),
+                           ("blender", "Blender"), ("krita", "Krita"), ("material_maker", "Material Maker"),
+                           ("folder", "Open Folder")):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, k=key: self.act(k))
+            actions.addWidget(b)
+            self.buttons[key] = b
+        rl.addLayout(actions)
+        rl.addWidget(QLabel("Changes Jarvis proposed (click one to see it)"))
+        self.changes = QListWidget()
+        self.changes.setMaximumHeight(110)
+        self.changes.itemClicked.connect(lambda item: self.show_change(item.data(ROLE)))
+        rl.addWidget(self.changes)
+        ch = QHBoxLayout()
+        self.apply_btn = QPushButton("Save change")
+        self.apply_btn.clicked.connect(lambda: self.decide(True))
+        self.reject_btn = QPushButton("Throw away")
+        self.reject_btn.clicked.connect(lambda: self.decide(False))
+        ch.addWidget(self.apply_btn)
+        ch.addWidget(self.reject_btn)
+        ch.addStretch(1)
+        rl.addLayout(ch)
+        self.view = QTextBrowser()
+        rl.addWidget(self.view, 2)
+        rl.addWidget(QLabel("Game output"))
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setMaximumBlockCount(2000)
+        rl.addWidget(self.output, 1)
+        split.addWidget(right)
+        split.setSizes([300, 800])
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(POLL_MS)
+        self._timer.timeout.connect(self._poll_run)
+        self.refresh()
+
+    # ---- background work
+    def _background(self, what: str, work: Callable[[], object]) -> bool:
+        if self._closed or what in self._busy:
+            return False
+        self._busy.add(what)
+
+        def run() -> None:
+            try:
+                result = work()
+            except Exception as exc:  # shown to the author, not raised on a worker thread
+                if not isinstance(exc, (InsanePrimeError, OSError)):
+                    log.exception("insaneprime %s failed", what)
+                result = exc
+            if not self._closed:
+                self.relay.done.emit(what, result)
+        threading.Thread(target=run, name=f"insaneprime-{what}", daemon=True).start()
+        return True
+
+    def _finished(self, what: str, result) -> None:
+        self._busy.discard(what)
+        if self._closed:
+            return
+        if isinstance(result, Exception):
+            self.view.setHtml(f"<p style='color:#b00020'><b>{html.escape(what)}:</b> {html.escape(str(result))}</p>")
+            return
+        if what == "refresh":
+            self._show_refresh(result)
+        elif what == "check":
+            nodes = ", ".join(result.get("nodes", [])[:20])
+            verdict = "The game loads in Godot." if result.get("ok") else "The game has problems:"
+            errors = "".join(f"<li>{html.escape(e)}</li>" for e in result.get("errors", []))
+            self.view.setHtml(f"<p><b>{verdict}</b></p><p>{html.escape(result.get('scene', ''))}: "
+                              f"{html.escape(nodes)}</p><ul>{errors}</ul>")
+            self.refresh()
+        else:
+            self.refresh()
+
+    # ---- reading
+    def refresh(self) -> bool:
+        project = self.project
+        return self._background("refresh", lambda: {
+            "recent": self.hub.recent(), "tools": self.hub.tools(),
+            "status": self.hub.status(project) if project else None,
+            "changes": drafts.pending(project) if project else [], "tasks": drafts.tasks(project) if project else []})
+
+    def _show_refresh(self, data: dict) -> None:
+        self.recent.clear()
+        for g in data["recent"]:
+            item = QListWidgetItem(g["name"] if "missing" not in g else f"(missing) {g['folder']}")
+            item.setData(ROLE, g["folder"])
+            item.setToolTip(g.get("missing") or g["folder"])
+            self.recent.addItem(item)
+        for a, info in data["tools"].items():
+            self.app_labels[a].setText(f"<b>{LABELS[a]}</b>: " + (html.escape(info["path"]) if info["ready"] else
+                                       f"<span style='color:#a15c00'>not found ({html.escape(info['note'])})</span>"))
+        has = self.project is not None
+        for k, b in self.buttons.items():
+            b.setEnabled(has and (k in ("folder",) or data["tools"].get("godot" if k in ("run", "check") else k,
+                                                                         {"ready": True})["ready"]))
+        self.changes.clear()
+        for c in data["changes"]:
+            item = QListWidgetItem(f"{c['file']}: {c['summary'] or 'change'}")
+            item.setData(ROLE, c["id"])
+            self.changes.addItem(item)
+        self.apply_btn.setEnabled(bool(data["changes"]))
+        self.reject_btn.setEnabled(bool(data["changes"]))
+        st = data["status"]
+        if st is None:
+            return
+        f = st["files"]
+        self.header.setText(f"<b>{html.escape(st['name'])}</b> &nbsp; {html.escape(st['folder'])}<br>"
+                            f"{f['design']} design files, {f['source_art']} source art, {f['exports']} exports, "
+                            f"{len(data['tasks'])} tasks" + (" &nbsp; <b>running</b>" if st["running"] else ""))
+        if not self.view.toPlainText() or self.view.property("activity"):
+            self._show_activity(st["activity"])
+
+    def _show_activity(self, items: list[dict]) -> None:
+        rows = "".join(f"<tr><td>{html.escape(e['at'])}</td><td>{'ok' if e['ok'] else '<b>failed</b>'}</td>"
+                       f"<td>{html.escape(e['action'])}</td><td>{html.escape(e.get('detail', ''))}</td></tr>"
+                       for e in reversed(items))
+        self.view.setHtml(f"<p><b>What happened</b></p><table cellpadding=3>{rows}</table>")
+        self.view.setProperty("activity", True)
+
+    # ---- actions
+    def load(self, folder: str) -> bool:
+        try:
+            self.project = self.hub.open(folder)
+        except InsanePrimeError as exc:
+            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
+            return False
+        self.output.clear()
+        self.view.setProperty("activity", True)
+        self.view.clear()
+        self.refresh()
+        return True
+
+    def new_game(self, name: str = "", idea: str = "", folder: str = "") -> bool:
+        if not name:
+            dlg = NewGameDialog(self.hub.projects_folder(), self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return False
+            name, idea, folder = dlg.name.text(), dlg.idea.toPlainText(), dlg.folder.text()
+        try:
+            self.project = self.hub.create(name, idea, folder)
+        except InsanePrimeError as exc:
+            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
+            return False
+        self.output.clear()
+        self.view.setProperty("activity", True)
+        self.refresh()
+        return True
+
+    def open_game(self) -> bool:
+        f, _ = QFileDialog.getOpenFileName(self, "Open an InsanePrime game", str(self.hub.projects_folder()),
+                                           f"InsanePrime game ({PROJECT_FILE})")
+        return self.load(str(Path(f).parent)) if f else False
+
+    def choose_app(self, app: str, path: str = "") -> bool:
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, f"Where is {LABELS[app]}?")
+            if not path:
+                return False
+        try:
+            self.hub.set_app_path(app, path)
+        except InsanePrimeError as exc:
+            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
+            return False
+        self.refresh()
+        return True
+
+    def act(self, key: str) -> bool:
+        p = self.project
+        if p is None:
+            return False
+        try:
+            if key == "godot":
+                self.hub.open_godot(p)
+            elif key == "run":
+                self.output.clear()
+                self.hub.run_game(p)
+                self._timer.start()
+            elif key == "check":
+                self.view.setProperty("activity", False)
+                self.view.setHtml("<p>Godot is loading the game without a window...</p>")
+                return self._background("check", lambda: self.hub.check_game(p))
+            elif key == "folder":
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.root)))
+            else:
+                self.hub.open_app(p, key)
+        except InsanePrimeError as exc:
+            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
+            return False
+        self.refresh()
+        return True
+
+    def _poll_run(self) -> None:
+        if self._closed or self.project is None:
+            self._timer.stop()
+            return
+        out = self.hub.run_output(self.project, 2000)
+        text = "\n".join(out["output"])
+        if text != self.output.toPlainText():
+            self.output.setPlainText(text)
+            self.output.verticalScrollBar().setValue(self.output.verticalScrollBar().maximum())
+        if not out["running"]:
+            self._timer.stop()
+            self.output.appendPlainText(f"[game closed, exit code {out['exit']}]")
+            self.refresh()
+
+    def _selected(self) -> Optional[str]:
+        item = self.changes.currentItem() or (self.changes.item(0) if self.changes.count() else None)
+        return item.data(ROLE) if item else None
+
+    def show_change(self, draft_id: str) -> None:
+        if self.project is None:
+            return
+        try:
+            d = drafts.load(self.project, draft_id)
+            old = (self.project.root / d["file"])
+            preview = drafts.propose_preview(old, d["content"], d["file"])
+        except (InsanePrimeError, OSError, ValueError) as exc:
+            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
+            return
+        self.view.setProperty("activity", False)
+        lines = []
+        for ln in preview.splitlines():
+            colour = "#1b7f3b" if ln.startswith("+") else "#b00020" if ln.startswith("-") else "#444"
+            lines.append(f"<span style='color:{colour}'>{html.escape(ln)}</span>")
+        self.view.setHtml(f"<p><b>{html.escape(d['file'])}</b>: {html.escape(d['summary'])}</p>"
+                          f"<pre>{'<br>'.join(lines)}</pre>")
+
+    def decide(self, save: bool) -> bool:
+        draft_id = self._selected()
+        if self.project is None or not draft_id:
+            return False
+        try:
+            if save:
+                d = drafts.load(self.project, draft_id)
+                if not self.ask("Save this change?", f"Save Jarvis's change to {d['file']}? The old file is backed up."):
+                    return False
+                drafts.apply(self.project, draft_id)
+            else:
+                drafts.reject(self.project, draft_id)
+        except InsanePrimeError as exc:
+            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
+            self.refresh()
+            return False
+        self.view.setProperty("activity", True)
+        self.refresh()
+        return True
+
+    def shutdown(self) -> None:
+        self._closed = True
+        self._timer.stop()

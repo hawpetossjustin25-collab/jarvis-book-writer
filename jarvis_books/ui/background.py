@@ -33,6 +33,7 @@ class SingleInstance(QObject):
         super().__init__(parent)
         self.name = name or instance_name()
         self.server: QLocalServer | None = None
+        self._socks: set[QLocalSocket] = set()
 
     def claim(self, message: str = "show", wait_ms: int = 1500, replace_s: float = 0.0) -> bool:
         """replace_s: this is a restart, so wait that long for the old Jarvis to finish closing, then take over."""
@@ -66,20 +67,52 @@ class SingleInstance(QObject):
     def _accept(self) -> None:
         while self.server is not None and self.server.hasPendingConnections():
             sock = self.server.nextPendingConnection()
+            if sock is None:
+                break
+            self._socks.add(sock)
             sock.readyRead.connect(lambda s=sock: self._read(s))
-            sock.disconnected.connect(lambda s=sock: (self._read(s), s.deleteLater()))
+            sock.disconnected.connect(lambda s=sock: self._drop(s))
             if sock.bytesAvailable():
                 self._read(sock)
 
     def _read(self, sock: QLocalSocket) -> None:
-        for line in bytes(sock.readAll()).decode(errors="replace").splitlines():
+        # Qt slots must never raise: PyQt ends the whole app on an exception here (0xC0000409 on Windows), and a
+        # socket can already be gone when its last signal arrives during shutdown.
+        try:
+            data = bytes(sock.readAll())
+            connected = sock.state() == QLocalSocket.LocalSocketState.ConnectedState
+        except RuntimeError:
+            self._socks.discard(sock)
+            return
+        for line in data.decode(errors="replace").splitlines():
             if line.strip() in MESSAGES:
-                if sock.state() == QLocalSocket.LocalSocketState.ConnectedState:
-                    sock.write(b"ok\n")
-                    sock.flush()
+                if connected:
+                    try:
+                        sock.write(b"ok\n")
+                        sock.flush()
+                    except RuntimeError:
+                        pass
                 self.message.emit(line.strip())
 
+    def _drop(self, sock: QLocalSocket) -> None:
+        self._read(sock)
+        if sock in self._socks:
+            self._socks.discard(sock)
+            try:
+                sock.deleteLater()
+            except RuntimeError:
+                pass
+
     def close(self) -> None:
+        for sock in list(self._socks):
+            try:
+                sock.readyRead.disconnect()
+                sock.disconnected.disconnect()
+                sock.abort()
+                sock.deleteLater()
+            except (RuntimeError, TypeError):
+                pass
+        self._socks.clear()
         if self.server is not None:
             self.server.close()
             self.server = None

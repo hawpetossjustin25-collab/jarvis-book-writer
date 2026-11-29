@@ -37,6 +37,7 @@ from jarvis_books.ui.planner import AlarmCenter, PlannerTab
 from jarvis_books.ui.player import AudiobookPlayer
 from jarvis_books.ui.game import GameTab
 from jarvis_books.ui.nexus_tab import NexusTab
+from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
 from jarvis_books.ui.workers import Bridge, run_async, wait_for_tasks
@@ -149,6 +150,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.nexus_tab, "NEXUS")
         self.game_tab = GameTab(self.studio, announce=self._game_news)
         self.tabs.addTab(self.game_tab, "Game")
+        self.insaneprime_tab = InsanePrimeTab(self.studio.insaneprime)
+        self.tabs.addTab(self.insaneprime_tab, "InsanePrime")
         self.alarms = AlarmCenter(studio.planner, self, studio.home / "alarm.wav", tell_jarvis=self._alarm_to_jarvis)
         self.job_bar = QProgressBar()
         self.job_bar.setMaximumWidth(380)
@@ -2312,6 +2315,7 @@ class MainWindow(QMainWindow):
         self.research_tab.shutdown()
         self.nexus_tab.shutdown()
         self.game_tab.shutdown()
+        self.insaneprime_tab.shutdown()
         self.alarms.shutdown()
         wait_for_tasks()
         self.studio.close()

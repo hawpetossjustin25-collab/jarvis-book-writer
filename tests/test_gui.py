@@ -55,7 +55,7 @@ def test_tabs_and_library(window, qapp):
     win, studio, book = window
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == \
         ["Jarvis", "Chat", "Library", "Write", "Listen", "Settings", "War Room", "Publish",
-         "Workshop", "Planner", "Research", "NEXUS", "Game"]
+         "Workshop", "Planner", "Research", "NEXUS", "Game", "InsanePrime"]
     titles = sorted(win.book_list.item(i).text() for i in range(win.book_list.count()))
     assert len(titles) == 2 and any("Imagination" in t for t in titles)  # Jarvis keeps Justin's game's book
     rows = [win.book_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(win.book_list.count())]
@@ -824,3 +824,12 @@ def test_settings_adds_tests_and_removes_extra_keys(window, qapp):
     win.extra_list.setCurrentRow(0)
     win._remove_extra_key()
     assert win.extra_list.count() == 0 and studio.keypool.entries() == []
+
+
+def test_the_insaneprime_tab_is_in_the_window_and_jarvis_can_open_it(window, qapp):
+    win, studio, _ = window
+    names = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    assert "InsanePrime" in names
+    assert win.insaneprime_tab.hub is studio.insaneprime is studio.tools.insaneprime
+    assert win._app_do("tab", {"tab": "insaneprime"})["ok"]
+    assert win.tabs.tabText(win.tabs.currentIndex()) == "InsanePrime"

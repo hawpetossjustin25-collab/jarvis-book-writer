@@ -567,3 +567,37 @@ app_action | [open|show|bring up] [the jarvis window|jarvis book writer|the book
 app_action | [hide|close] [the window|your window] [and keep listening|but stay on] | {"action": "hide_window"}
 change_setting | [keep listening|stay on] when the window is closed | {"key": "voice_helper", "value": "on"}
 change_setting | [turn off|stop] jarvis voice when the window is closed | {"key": "voice_helper", "value": "off"}
+# ---- InsanePrime game studio
+insaneprime_new | make a new [3d|] game called {name:title} [about|where] {idea:idea}
+insaneprime_new | start a new insaneprime game {name:title}
+insaneprime_new | [create|make] [an|a new] insaneprime [game|project] [called|named] {name:title}
+insaneprime_open | open the game folder {folder:folder}
+insaneprime_open | open the insaneprime game in {folder:folder}
+insaneprime_list | [list|show] my [insaneprime|3d] games
+insaneprime_list | which game [making|studio] apps are set up
+insaneprime_status | [how is|what's the status of] my [insaneprime|3d] game {game:title}
+insaneprime_status | what's in my game [project|folder] [so far|]
+insaneprime_open_godot | open my [insaneprime|3d|] game {game:title} in godot
+insaneprime_open_godot | open my game in the godot editor
+insaneprime_run | [run|play|start] my [insaneprime|3d|] game {game:title}
+insaneprime_run | [run|play] my game
+insaneprime_output | what did my game [print|say] [when it ran|]
+insaneprime_output | show my game's output
+insaneprime_check | check my game [for errors|]
+insaneprime_check | does my game {game:title} load
+insaneprime_open_art | open my game's [blender|art] folder | {"app": "blender"}
+insaneprime_open_art | open krita for my game | {"app": "krita"}
+insaneprime_open_art | open material maker for my game | {"app": "material_maker"}
+insaneprime_open_art | open {file:path} [from|in] my game
+insaneprime_propose_change | change my game's {file:path} to say {content:instructions}
+insaneprime_apply_change | save the game change {draft:jobid}
+insaneprime_apply_change | [yes|] apply [the|] game change {draft:jobid}
+insaneprime_reject_change | throw away the game change {draft:jobid}
+insaneprime_read | read my game's {file:path}
+insaneprime_read | show me my game's [brief|design brief] | {"file": "design/brief.md"}
+insaneprime_add_task | add {title:text} to my game's [tasks|task list]
+insaneprime_add_task | my game needs {title:text} [next|]
+insaneprime_lesson | how does [game making|making a game|making a 3d game] work
+insaneprime_lesson | teach me [about|] {topic:text} in game making
+insaneprime_lesson | [explain|teach me] how [to make|making] a game works
+insaneprime_lesson | how do i [make|light|test|export] my game | {"topic": "workflow"}

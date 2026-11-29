@@ -396,3 +396,52 @@ def test_a_war_room_turn_cut_off_by_hiding_stays_with_its_book(helper, qapp, mon
     win._on_war_transcript("user", "next question")
     win._on_war_transcript("turn", "")
     assert [m.text for m in studio.library.messages_after("warroom", 0, book.id)][-1] == "next question"
+
+
+def test_a_hand_off_socket_that_is_already_gone_never_raises_in_a_qt_slot(qapp):
+    """PyQt ends the app when a slot raises; on Windows the last signal of a closed pipe can arrive late."""
+    from PyQt6 import sip
+    from PyQt6.QtNetwork import QLocalSocket
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    first = SingleInstance(name)
+    assert first.claim() is True
+    client = QLocalSocket()
+    client.connectToServer(name)
+    assert client.waitForConnected(2000)
+    deadline = time.monotonic() + 5
+    while not first._socks and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    sock = next(iter(first._socks))
+    sip.delete(sock)  # what Qt does when the server goes away first
+    first._read(sock)
+    first._drop(sock)
+    assert sock not in first._socks
+    client.abort()
+    first.close()
+    for _ in range(20):
+        qapp.processEvents()
+
+
+def test_closing_with_a_connected_copy_leaves_no_sockets_behind(qapp):
+    from PyQt6.QtNetwork import QLocalSocket
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    first = SingleInstance(name)
+    assert first.claim() is True
+    clients = []
+    for _ in range(3):
+        c = QLocalSocket()
+        c.connectToServer(name)
+        assert c.waitForConnected(2000)
+        clients.append(c)
+    deadline = time.monotonic() + 5
+    while len(first._socks) < 3 and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert len(first._socks) == 3
+    first.close()
+    assert first._socks == set() and first.server is None
+    for c in clients:
+        c.abort()
+    for _ in range(20):
+        qapp.processEvents()
