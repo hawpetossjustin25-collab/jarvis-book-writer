@@ -11,6 +11,8 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
+from jarvis_books.studio_apps.proc import run as run_app
+
 MARK = "JARVIS_RESULT:"
 SCRATCH = ".jarvis"
 NODE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_ ]{0,63}$")
@@ -59,7 +61,7 @@ class GodotControl:
         self._need()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
         try:
-            return subprocess.run([self.exe, "--headless", "--path", str(self.project), *args], capture_output=True,
+            return run_app([self.exe, "--headless", "--path", str(self.project), *args], capture_output=True,
                                   text=True, encoding="utf-8", errors="replace", timeout=timeout or self.timeout_s,
                                   creationflags=flags)
         except subprocess.TimeoutExpired:

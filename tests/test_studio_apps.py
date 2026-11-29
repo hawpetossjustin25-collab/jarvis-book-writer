@@ -223,6 +223,10 @@ def test_material_maker_export_collects_the_godot_maps(tmp_path):
     assert not empty["ok"] and "albedo" in empty["error"]
     with pytest.raises(PaintError):
         MaterialMakerControl(exe).export(str(src), str(tmp_path / "t3"), size=999)
+    spaced = tmp_path / "Cave Rock.ptex"
+    spaced.write_text("{}")
+    r = MaterialMakerControl(exe).export(str(spaced), str(tmp_path / "t5"))
+    assert r["ok"] and Path(r["files"][0]).name == "Cave_Rock_albedo.png"
     for bad in ("../../outside", "a/b", "C:\\x"):
         with pytest.raises(PaintError, match="texture name"):
             MaterialMakerControl(exe).export(str(src), str(tmp_path / "t4"), bad)
@@ -449,3 +453,50 @@ def test_a_no_leaves_the_game_alone(box, monkeypatch):
     assert "run this Python inside Blender" in r["asking"]
     box.gate.answer(False, r["request_id"])
     assert ran == []
+
+
+def test_a_cancelled_app_command_is_killed():
+    from jarvis_books.studio_apps.proc import cancelling, run
+    from jarvis_books.writer.pipeline import Cancelled
+    import threading
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    t = time.monotonic()
+    with cancelling(cancel), pytest.raises(Cancelled):
+        run(["sleep", "30"], capture_output=True, text=True, timeout=60)
+    assert time.monotonic() - t < 5
+    assert run([sys.executable, "-c", "print('hi')"], capture_output=True, text=True).stdout == "hi\n"
+    with cancelling(threading.Event()), pytest.raises(subprocess.TimeoutExpired):
+        run(["sleep", "30"], timeout=0.5)
+
+
+def test_stopping_a_studio_job_stops_the_app(box, monkeypatch):
+    from jarvis_books.studio_apps.proc import run
+    monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": run(["sleep", "30"]).returncode == 0})
+    box.gate.full_control = lambda: True
+    job_id = box._t_godot_import()["job_id"]
+    for _ in range(200):
+        if box.jobs.get(job_id).status == "running":
+            break
+        time.sleep(0.02)
+    t = time.monotonic()
+    assert box._t_cancel_job(job_id)["cancelled"]
+    assert wait_job(box, job_id).status == "cancelled" and time.monotonic() - t < 5
+
+
+def test_app_jobs_take_turns_and_their_results_reach_chat(box, library, monkeypatch):
+    box.jobs = JobManager(library, workers=2)
+    busy, overlap = [], []
+
+    def call(self, n, a=None):
+        overlap.append(len(busy))
+        busy.append(1)
+        time.sleep(0.2)
+        busy.pop()
+        return {"ok": True, "added": a["name"]}
+    monkeypatch.setattr(StudioApps, "call", call)
+    box.gate.full_control = lambda: True
+    ids = [box._t_blender_add_object(blend="/tmp/x.blend", kind="cube", name=n)["job_id"] for n in ("A", "B")]
+    assert all(wait_job(box, i).status == "done" for i in ids) and overlap == [0, 0]
+    status = {j["id"]: j for j in box._t_job_status()["jobs"]}
+    assert '"added": "A"' in status[ids[0]]["result"] and '"added": "B"' in status[ids[1]]["result"]

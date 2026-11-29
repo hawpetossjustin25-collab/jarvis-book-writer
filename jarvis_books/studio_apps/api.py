@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
+from jarvis_books.studio_apps.proc import run as run_app
 from jarvis_books.studio_apps.blender import BlenderControl, BlenderError
 from jarvis_books.studio_apps.godot import GodotControl, GodotError
 from jarvis_books.studio_apps.locate import APPS, LABELS, find_app, find_project, inventory
@@ -75,7 +76,7 @@ def agent_s_context(task: str, limit: int = 3500) -> str:
 
 class StudioApps:
     def __init__(self, home: Optional[Path] = None, python: str = sys.executable,
-                 runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                 runner: Callable[..., subprocess.CompletedProcess] = run_app,
                  books_root: Optional[Path] = None):
         self.home = Path(home) if home else None
         self.python = python

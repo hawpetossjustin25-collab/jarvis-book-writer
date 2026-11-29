@@ -5,7 +5,10 @@ from __future__ import annotations
 from typing import Optional
 
 import json
+import threading
 
+from jarvis_books.studio_apps.proc import cancelling
+from jarvis_books.writer.pipeline import Cancelled
 from jarvis_books.assistant.permissions import READ, SAFE, level_of
 from jarvis_books.studio_apps.api import CALLS, StudioApps, StudioError, refuse_catastrophic
 
@@ -87,6 +90,9 @@ STUDIO_WORDS = ("godot", "blender", "krita", "material maker", "game studio", "s
                 "texture", "material", "3d", "art", "export", "game", "level", "book into a game", "book to a game")
 
 
+APP_LOCK = threading.Lock()
+
+
 class StudioAppTools:
     studio_apps = None  # StudioApps, set by the Studio (made on first use otherwise)
 
@@ -108,12 +114,22 @@ class StudioAppTools:
             return self._studio().call(name, args)
         refuse_catastrophic(name, args)  # said now, not as a failed job
         job = jobs.submit("studio", self.describe_studio(name, args)[:100].capitalize(),
-                          lambda progress, cancel: self._studio_job(name, args, progress))
+                          lambda progress, cancel: self._studio_job(name, args, progress, cancel))
         return {"started": True, "job_id": job.id, "next": "check job_status for the result"}
 
-    def _studio_job(self, name: str, args: dict, progress) -> str:
-        progress(0.05, self.describe_studio(name, args)[:100])
-        result = self._studio().call(name, args)
+    def _studio_job(self, name: str, args: dict, progress, cancel: threading.Event) -> str:
+        progress(0.02, "waiting for the app to be free")
+        while not APP_LOCK.acquire(timeout=0.25):  # one app job at a time: two saves of one file would lose edits
+            if cancel.is_set():
+                raise Cancelled("stopped before it started")
+        try:
+            progress(0.05, self.describe_studio(name, args)[:100])
+            with cancelling(cancel):
+                result = self._studio().call(name, args)
+        finally:
+            APP_LOCK.release()
+        if cancel.is_set():
+            raise Cancelled("stopped")
         if result.get("ok") is False:
             raise RuntimeError(result.get("error") or json.dumps(result)[:1500])
         return json.dumps(result)[:4000]

@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from jarvis_books.studio_apps.proc import run as run_app
+
 MARK = "JARVIS_RESULT:"
 PRIMITIVES = {"cube": "primitive_cube_add", "sphere": "primitive_uv_sphere_add", "cylinder": "primitive_cylinder_add",
               "cone": "primitive_cone_add", "plane": "primitive_plane_add", "torus": "primitive_torus_add",
@@ -52,7 +54,7 @@ class BlenderControl:
         args += ["--python-exit-code", "4", "--python-expr", script]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            proc = run_app(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                   timeout=timeout or self.timeout_s, creationflags=flags)
         except subprocess.TimeoutExpired:
             raise BlenderError(f"Blender didn't finish within {timeout or self.timeout_s} seconds")

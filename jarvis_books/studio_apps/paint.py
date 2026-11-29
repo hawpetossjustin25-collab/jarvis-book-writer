@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+from jarvis_books.studio_apps.proc import run as run_app
+
 MM_TARGET = "Godot/Godot 4 Standard"
 MM_MAPS = ("albedo", "orm", "normal", "emission", "heightmap")
 KRITA_OUT = (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff")
@@ -22,7 +24,7 @@ class PaintError(Exception):
 def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        return run_app(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, creationflags=flags)
     except subprocess.TimeoutExpired:
         raise PaintError(f"{Path(cmd[0]).name} didn't finish within {timeout} seconds")
@@ -76,7 +78,7 @@ class MaterialMakerControl:
             raise PaintError(f"no such .ptex: {source}")
         if size not in (256, 512, 1024, 2048, 4096):
             raise PaintError("size is 256, 512, 1024, 2048 or 4096")
-        name = name or src.stem
+        name = name or re.sub(r"[^A-Za-z0-9_\-]+", "_", src.stem).strip("_-")[:64] or "texture"
         if not NAME.match(name):
             raise PaintError("the texture name is letters, digits, - and _ (no folders)")
         dest = Path(out_dir)
