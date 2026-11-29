@@ -138,6 +138,15 @@ It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1
   per limit per 6 hours; setting `self_fix` false turns it off. Catastrophic-command refusals are counted but
   never loosened, and installing still waits for a yes. Tests: tests/test_self_fix.py.
 
+## GitHub scout and parts catalog
+
+`jarvis_books/scout/` + `assistant/scout_tools.py`. `ScoutClock` searches GitHub once a day (setting `scout`) for
+the author's watched topics and the limits `SelfFixer` counted, ranks projects (`score_repo`: stars, recent work,
+licence, fit) and sends new copyable finds on Telegram. `take_part` (CHANGE, a background job) checks the licence
+is in `PERMISSIVE`, sparse-clones the exact commit (ZIP fallback), copies only the asked files plus the LICENSE/NOTICE
+into `JarvisBooks\parts\store\<id>` (`parts.db` records repo, commit, licence, files, SHA-256), and always deletes
+the download. `use_part` (SYSTEM) turns a stored part into a normal self-upgrade request. Tests: tests/test_scout.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

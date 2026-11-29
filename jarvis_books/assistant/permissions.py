@@ -99,6 +99,8 @@ TOOL_LEVELS = MappingProxyType({
     "godot_import": CHANGE, "godot_export": CHANGE, "blender_add_object": CHANGE, "blender_export": CHANGE,
     "krita_export": CHANGE, "material_maker_export": CHANGE, "send_art_to_game": CHANGE, "book_to_game": CHANGE,
     "book_rights": CHANGE, "godot_run_code": SYSTEM, "blender_run_code": SYSTEM,
+    "scout_github": READ, "scout_finds": READ, "find_parts": READ, "read_part": READ, "scout_watch": SAFE,
+    "scout_skip": SAFE, "take_part": CHANGE, "forget_part": CHANGE, "use_part": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })
 # Replacing the app's own code always waits for a yes, even in Full control.

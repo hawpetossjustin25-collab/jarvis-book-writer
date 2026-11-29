@@ -9,6 +9,7 @@ from typing import Optional
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
+from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
 from jarvis_books.assistant.self_fix import SETTING as SELF_FIX_SETTING, SelfFixer
 from jarvis_books.computer.apikeys import ApiKeys
 from jarvis_books.computer.desktop import Desktop
@@ -68,6 +69,7 @@ from jarvis_books.writer import BookWriter
 
 log = logging.getLogger(__name__)
 TOOL_BRAIN_AUTOBUILD = True  # tests turn this off so they don't spend minutes training
+SCOUT_AUTOSTART = True  # the GitHub scout's daily scan (it waits 10 minutes after start-up)
 LAB_AUTOSTART = True  # likewise for the Brain Lab's background rounds
 PHONE_AUTOSTART = True  # the phone app's server and secure link start with Jarvis
 NEXUS_API_AUTOSTART = True  # the NEXUS API listens on 127.0.0.1 only, behind bearer tokens
@@ -243,6 +245,10 @@ class Studio:
             self.library, lambda request: self.tools.call("build_upgrade", {"request": request}),
             lambda: str(self.settings().get(SELF_FIX_SETTING, "1")) != "0")
         self.gate.subscribe(self.tools.self_fix.on_gate)
+        self.parts = PartsCatalog(self.home)
+        self.scout = GitHubScout(self.tools._web, self.parts, self.library, self._scout_needs)
+        self.tools.scout = self.war_tools.scout = self.scout
+        self.scout_clock = ScoutClock(self.scout, lambda: self.settings()["scout"] != "0", self.telegram.notify)
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None
@@ -252,7 +258,7 @@ class Studio:
     DEFAULTS = {"voice": "Charon", "edge_voice": "en-US-AndrewNeural", "jarvis_voice": "Charon", "author": "",
                 "wake_word": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
-                "full_control": "0", "self_fix": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
+                "full_control": "0", "self_fix": "1", "scout": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
                 "rsi": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
@@ -319,6 +325,8 @@ class Studio:
         if TOOL_BRAIN_AUTOBUILD:
             threading.Thread(target=self._build_tool_brain, name="jarvis-tool-brain", daemon=True).start()
         self.research_clock.start()
+        if SCOUT_AUTOSTART:
+            self.scout_clock.start()
         if LAB_AUTOSTART:
             self.lab_clock.start()
         self.trading_clock.start()
@@ -458,6 +466,11 @@ class Studio:
                 note += f"\nSo I can keep using your Android, paste this into Termux: jarvis-link {host}"
             self.telegram.notify(note)
 
+    def _scout_needs(self) -> list[str]:
+        """What Jarvis said he couldn't do, or kept being stopped by: the scout looks for projects that help."""
+        return [e["request"] for e in self.tools.self_fix.report()
+                if e.get("request") and not e.get("permanent")][:8]
+
     def remove_telegram(self) -> None:
         self.telegram.stop()
         forget_bot_key(self.home)
@@ -577,11 +590,13 @@ class Studio:
         self.tunnel.stop(keep=True)
         self.phone.stop()
         self.research_clock.stop()
+        self.scout_clock.stop()
         self.lab_clock.stop()
         self.trading_clock.stop()
         self.reminder_clock.stop()
         self.memory.shutdown()
         self.jobs.shutdown(wait=False)
+        self.parts.close()
         self.mirror.stop()
         try:
             self.mirror.flush()

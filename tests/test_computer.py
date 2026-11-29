@@ -673,3 +673,24 @@ def test_paper_search_keeps_working_when_one_source_is_down():
     assert len(out["papers"]) == 2 and "Semantic Scholar" in out["problems"][0]
     with pytest.raises(NotFound, match="couldn't search for papers"):
         web({}).papers("ternary")
+
+
+def test_github_repo_reads_the_licence_and_exact_commit():
+    w = web({"/commits/main": Resp(200, _j({"sha": "f" * 40})),
+             "/repos/ada/epub": Resp(200, _j({"full_name": "ada/epub", "default_branch": "main",
+                                                      "license": {"spdx_id": "MIT"}, "stargazers_count": 7,
+                                                      "archived": False, "topics": ["epub"]}))})
+    info = w.github_repo("https://github.com/ada/epub")
+    assert info == {"repo": "ada/epub", "description": "", "license": "MIT", "default_branch": "main",
+                    "sha": "f" * 40, "stars": 7, "archived": False, "topics": ["epub"]}
+
+
+def test_github_search_reports_licence_topics_and_archived():
+    item = {"full_name": "a/b", "html_url": "https://github.com/a/b", "license": None, "archived": True,
+            "topics": ["x"], "stargazers_count": 1}
+    r = web({"search/repositories": Resp(200, _j({"items": [item]}))}).github_search("x")["results"][0]
+    assert r["license"] == "" and r["archived"] and r["topics"] == ["x"]
+
+
+def _j(data) -> bytes:
+    return json.dumps(data).encode()
