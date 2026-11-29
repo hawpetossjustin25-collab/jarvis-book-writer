@@ -95,6 +95,15 @@ def test_typed_switch_hands_the_chat_to_agent_s_and_back(box, library, chat):
     assert box.active_assistant() == "jarvis"
 
 
+def test_a_game_queue_note_for_jarvis_is_not_handed_to_agent_s(box, library, chat):
+    a = chat(box, library)
+    a.send("switch to Agent S")
+    reply = a.send("(InsanePrime, game 'Zombie Mall': the author pressed Resume on work item ab12cd34.) carry on",
+                   for_jarvis=True)
+    assert not reply.startswith("Agent S") and box._agent_s_job is None
+    assert box.active_assistant() == "agent_s"
+
+
 def test_the_choice_survives_a_restart(box, library, tmp_path):
     box._t_switch_assistant("agent_s")
     again = ToolBox(library, writer=None, index=None, jobs=box.jobs, gate=box.gate)

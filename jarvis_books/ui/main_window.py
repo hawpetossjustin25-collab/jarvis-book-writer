@@ -624,6 +624,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Jarvis", NO_BRAIN)
             return
         self.chat_input.clear()
+        self._chat_submit(text)
+
+    def _chat_submit(self, text: str, for_jarvis: bool = False) -> None:
         self._chat_append("You", text)
         self.chat_send.setEnabled(False)
         self._chat_mark = self._chat_end()
@@ -638,7 +641,8 @@ class MainWindow(QMainWindow):
             self.chat_send.setEnabled(True)
             self._chat_tail("Jarvis", f"Sorry, that failed: {err}")
             self._chat_mark = None
-        run_async(lambda: self.studio.assistant.send(text, on_text=self.chat_partial.emit), done, fail)
+        run_async(lambda: self.studio.assistant.send(text, on_text=self.chat_partial.emit, for_jarvis=for_jarvis),
+                  done, fail)
 
     def _chat_end(self) -> int:
         cursor = self.chat_view.textCursor()
@@ -1213,8 +1217,7 @@ class MainWindow(QMainWindow):
         if not self.studio.brain.ready():
             self.statusBar().showMessage("Saved in the game's queue; Jarvis will see it when a brain is set up", 15000)
             return
-        self.chat_input.setText(note)
-        self._send_chat()
+        self._chat_submit(note, for_jarvis=True)  # Jarvis runs the game queue even while Agent S has the chat
 
     def _alarm_to_jarvis(self, note: str) -> None:
         for bridge in (self.voice, self.war_voice):

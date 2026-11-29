@@ -84,10 +84,12 @@ class Assistant:
         return "\n".join(lines)
 
     def send(self, text: str, on_tool: Optional[Callable[[str, dict, dict], None]] = None,
-             on_text: Optional[Callable[[str], None]] = None, decided: Optional[dict] = None) -> str:
+             on_text: Optional[Callable[[str], None]] = None, decided: Optional[dict] = None,
+             for_jarvis: bool = False) -> str:
         """Send one user message; runs tool calls until Gemini answers in text. Returns the reply. on_text gets the
         reply so far while it is being written (it may start over when another brain takes over). decided is the
-        outcome of a yes/no question the author already settled with a button (the message is their answer)."""
+        outcome of a yes/no question the author already settled with a button (the message is their answer).
+        for_jarvis: a note from the app for Jarvis himself (a game's work queue), never relayed to Agent S."""
         self.last_used = time.time()
         key_book = self.tools.current_book_id if self.per_book else None
         if self.memory is not None:  # a conversation that went quiet is learned from before this one goes on
@@ -100,7 +102,8 @@ class Assistant:
         local_tools = self.tools.select(text + " " + last_asked)
         # "yes"/"no" to an open question is settled by the app itself
         answered = decided if decided is not None else self.tools.gate.hear(text)
-        relay = self.tools.agent_s_reply(text, answered, self.channel) if hasattr(self.tools, "agent_s_reply") else None
+        relay = (self.tools.agent_s_reply(text, answered, self.channel)
+                 if hasattr(self.tools, "agent_s_reply") and not for_jarvis else None)
         if relay is not None:  # Agent S is the one being talked to (or the author just switched)
             if on_text:
                 on_text(relay)
