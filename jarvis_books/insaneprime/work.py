@@ -220,6 +220,8 @@ def start(project: GameProject, item_id: str = "") -> dict:
             raise InsanePrimeError(f"{it['id']} is {it['status']}")
         it["status"] = "active"
         it["session"] = SESSION
+        if it.get("checkpoint"):
+            it["checkpoint"]["question"] = None  # starting it again is the author's answer
         return it
     it = _transition(project, item_id, go)
     resumed = bool(it.get("checkpoint"))
@@ -276,10 +278,11 @@ def checkpoint(project: GameProject, item_id: str = "", goal: str = "", steps: O
                 cp["touched"].append(rel)
         if tool_action:
             cp["tool_actions"] = (cp["tool_actions"] + [tool_action.strip()[:300]])[-50:]
-        cp["question"] = question.strip()[:2000] or None
+        if question.strip():  # waits for the author; only starting it again (their answer) makes it active
+            cp["question"] = question.strip()[:2000]
+            it["status"] = "needs_user"
         cp["saved"] = _now()
         it["checkpoint"] = cp
-        it["status"] = "needs_user" if cp["question"] else "active"
         return it
     it = _transition(project, item_id, go)
     if it["needs_plan"]:

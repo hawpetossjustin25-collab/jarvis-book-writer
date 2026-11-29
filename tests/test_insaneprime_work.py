@@ -122,6 +122,15 @@ def test_a_question_waits_for_the_author_and_cancel_keeps_a_note(game):
     work.checkpoint(game, question="Should the hero be a guard or a shopper?")
     q = work.queue(game)
     assert q["needs_user"][0]["id"] == it["id"] and q["active"] is None
+    other = work.enqueue(game, "suggestion", "Other work")["item"]
+    work.start(game, other["id"])
+    work.checkpoint(game, it["id"], note="still waiting for the author")
+    q = work.queue(game)
+    assert q["active"]["id"] == other["id"] and q["needs_user"][0]["id"] == it["id"]
+    assert q["needs_user"][0]["checkpoint"]["question"].startswith("Should the hero")
+    work.pause(game)
+    back = work.start(game, it["id"])
+    assert back["item"]["status"] == "active" and back["item"]["checkpoint"]["question"] is None
     out = work.finish(game, it["id"], "cancelled", "the author changed their mind; nothing was written")
     assert out["item"]["status"] == "cancelled" and out["item"]["result"].startswith("the author")
     with pytest.raises(InsanePrimeError, match="already cancelled"):
