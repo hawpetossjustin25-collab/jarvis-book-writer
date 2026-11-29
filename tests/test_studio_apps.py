@@ -256,7 +256,7 @@ def test_book_to_game_reads_designs_and_builds_in_order(project, tmp_path):
     assert r["ok"] and r["build"]["characters"] == 4
     steps = [c[c.index("book") + 1] for c, _ in calls]
     assert steps == ["read", "design", "build"]
-    assert "--max-chapters" in calls[0][0] and calls[0][1].endswith("tools/worldcraft")
+    assert "--max-chapters" in calls[0][0] and Path(calls[0][1]).parts[-2:] == ("tools", "worldcraft")
     assert all(str(project) in c for c, _ in calls)
 
 
