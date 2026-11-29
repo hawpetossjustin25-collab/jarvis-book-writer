@@ -85,8 +85,9 @@ yes/no gate, so the window opening is the hand-off: the voice chat carries on an
 window's own switch. Yes/no questions also pop up by the clock while hidden. Voice can open the window
 (`app_action show_window`, or any `open_tab`) and hide it (`hide_window`). Only one Jarvis runs per Windows user
 (`SingleInstance`, a QLocalServer): the desktop icon tells the running one to show its window; restarts pass
-`--replace` so the fresh copy takes over. `autostart.py` writes the per-user Run key (`JarvisVoice`) to start
-`--background` at sign-in (no admin), only from the real app, never from tests. Tests: tests/test_voice_helper.py.
+`--replace` so the fresh copy takes over. `autostart.py` writes the per-user Run key (`JarvisVoice`): pythonw runs `jarvis_books_voice.pyw` in the app
+folder, which starts `--background` (no admin; a file keeps the entry under Windows' 260-character limit). Only the
+real app changes it, never tests. Install scripts stop Jarvis by matching `*jarvis_books*`. Tests: tests/test_voice_helper.py.
 
 ## Phone app
 

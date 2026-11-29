@@ -1,7 +1,7 @@
 """Starts Jarvis Voice (Jarvis with no window, listening for "Hey Jarvis") when the author signs in to Windows.
 
-Uses the per-user Run key, so no admin rights are needed. The command runs the installed app folder with
-pythonw (no console window) and `--background`.
+Uses the per-user Run key, so no admin rights are needed. The command runs `jarvis_books_voice.pyw` in the
+installed app folder with pythonw (no console window); that file starts the app with `--background`.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE = "JarvisVoice"
+LAUNCHER = "jarvis_books_voice.pyw"
+MAX_RUN_COMMAND = 259  # Windows skips Run entries longer than this
 
 
 def command(python: Optional[str] = None, root: Optional[Path] = None) -> str:
@@ -24,10 +26,7 @@ def command(python: Optional[str] = None, root: Optional[Path] = None) -> str:
     quiet = exe.with_name("pythonw.exe")
     if exe.name.lower() == "python.exe" and quiet.is_file():
         exe = quiet
-    folder = str(root or app_root())
-    code = (f"import sys,runpy;sys.path.insert(0,{folder!r});sys.argv=['jarvis_books','--background'];"
-            "runpy.run_module('jarvis_books',run_name='__main__')")
-    return f'"{exe}" -c "{code}"'
+    return f'"{exe}" "{Path(root or app_root()) / LAUNCHER}"'
 
 
 class WindowsRun:

@@ -79,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         if VoiceTray.available():
             tray = VoiceTray(window.show_from_background, window.quit_app, window.set_listening, window)
             window.attach_tray(tray)
+            window.autostart_sync = autostart.sync
             app.setQuitOnLastWindowClosed(False)
         autostart.sync(tray is not None and studio.settings()["voice_helper"] == "1")
         instance.message.connect(lambda m: window.show_from_background() if m == "show" else None)

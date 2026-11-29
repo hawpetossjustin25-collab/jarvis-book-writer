@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import (QTableWidgetItem, QTableWidget, QCheckBox, QComboBo
                              QPlainTextEdit, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget,
                              QTextBrowser, QVBoxLayout, QWidget, QApplication)
 
-from jarvis_books import autostart
 from jarvis_books.assistant.agent_s_tools import RELAY_NOTE
 from jarvis_books.assistant.chat import now_line
 from jarvis_books.assistant.permissions import LEVEL_LABELS, outcome_note
@@ -108,6 +107,7 @@ class MainWindow(QMainWindow):
         self.watchdog = watchdog  # FreezeWatchdog: restarts the app if this window stops responding
         self.studio = studio
         self.tray = None  # Jarvis Voice by the clock (background.VoiceTray); None means closing quits
+        self.autostart_sync = None  # autostart.sync, set by the real app only: tests never touch Windows sign-in
         self._quitting = False
         self._told_background = False
         self.chat_partial.connect(self._chat_streamed)
@@ -326,8 +326,10 @@ class MainWindow(QMainWindow):
 
     def _toggle_helper(self, on: bool) -> None:
         self.studio.set_setting("voice_helper", "1" if on else "0")
-        if self.tray is not None:  # only the real app (not tests or the smoke check) touches Windows sign-in
-            autostart.sync(on)
+        if self.autostart_sync is not None:
+            self.autostart_sync(on)
+        if not on and self.tray is not None and not self.isVisible() and not self._closed:
+            QTimer.singleShot(2500, self.close)  # off while hidden: Jarvis stops once he has said so
 
     # ---- Jarvis Voice: the same Jarvis with the window closed -------------------------------
     def attach_tray(self, tray) -> None:
@@ -345,6 +347,8 @@ class MainWindow(QMainWindow):
         if self._closed:
             return
         self._save_editor()
+        if self.war_voice.active:  # the War Room chat belongs to its tab; only Jarvis's own voice goes on
+            self._war_toggle_talk()
         self.hide()
         self._background_voice(True)
         if self.tray is not None and not self._told_background:
@@ -2308,3 +2312,6 @@ class MainWindow(QMainWindow):
         wait_for_tasks()
         self.studio.close()
         super().closeEvent(event)
+        if self.tray is not None:  # the app doesn't quit by itself while it has a tray icon
+            self.tray.hide()
+            QApplication.quit()

@@ -58,12 +58,21 @@ def test_sign_in_command_runs_the_app_folder_quietly_in_the_background(tmp_path)
     (tmp_path / "pythonw.exe").write_text("")
     app = tmp_path / "Jarvis App"
     cmd = autostart.command(str(tmp_path / "python.exe"), app)
-    exe, rest = cmd.split('" -c "', 1)
-    assert exe == f'"{tmp_path / "pythonw.exe"}'
-    code = rest[:-1]
-    assert '"' not in code  # the whole program is one quoted argument
-    compile(code, "<run key>", "exec")
-    assert repr(str(app)) in code and "'--background'" in code and "run_module('jarvis_books'" in code
+    assert cmd == f'"{tmp_path / "pythonw.exe"}" "{app / autostart.LAUNCHER}"'
+
+
+def test_sign_in_command_fits_windows_run_limit_for_a_long_user_name():
+    py = "C:\\Users\\" + "a" * 40 + r"\AppData\Local\Programs\Python\Python312\python.exe"
+    app = Path("C:\\Users\\" + "a" * 40 + r"\AppData\Local\JarvisBookWriter\app")
+    assert len(autostart.command(py, app)) <= autostart.MAX_RUN_COMMAND
+
+
+def test_the_launcher_ships_with_the_app_and_starts_it_in_the_background():
+    launcher = Path(__file__).resolve().parents[1] / autostart.LAUNCHER
+    text = launcher.read_text(encoding="utf-8")
+    compile(text, str(launcher), "exec")
+    assert '"--background"' in text and 'run_module("jarvis_books"' in text
+    assert "jarvis_books" in autostart.LAUNCHER  # install scripts find it by '*jarvis_books*'
 
 
 def test_sign_in_command_keeps_python_when_there_is_no_pythonw(tmp_path):
@@ -231,12 +240,43 @@ def test_voice_states_show_on_the_tray(helper):
     assert tray.states[-1] == "listening"
 
 
-def test_turning_jarvis_voice_off_makes_closing_quit(helper, qapp):
+def test_turning_jarvis_voice_off_makes_closing_quit(helper, qapp, monkeypatch):
     win, studio, tray, wake = helper
+    quits = []
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(1)))
     win.helper_box.setChecked(False)
     assert studio.settings()["voice_helper"] == "0" and not win.keeps_running()
     win.close()
-    assert win._closed
+    assert win._closed and quits and tray.hidden  # the process ends too, so the desktop icon starts a fresh one
+
+
+def test_turning_jarvis_voice_off_while_hidden_stops_jarvis(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    win.to_background()
+    win.helper_box.setChecked(False)
+    assert pump(qapp, lambda: win._closed, timeout=6)
+    assert win.voice.wake is None
+
+
+def test_the_tests_never_touch_the_real_sign_in_entry(helper):
+    win, studio, tray, wake = helper
+    assert win.autostart_sync is None  # only app.main sets it
+    calls = []
+    win.autostart_sync = calls.append
+    win.helper_box.setChecked(False)
+    win.helper_box.setChecked(True)
+    assert calls == [False, True]
+
+
+def test_hiding_ends_a_war_room_voice_chat_so_only_one_voice_listens(helper, qapp, monkeypatch):
+    win, studio, tray, wake = helper
+    ended = []
+    monkeypatch.setattr(type(win.war_voice), "active", property(lambda self: getattr(self, "_fake_active", False)))
+    win.war_voice._fake_active = True
+    win._war_toggle_talk = lambda: (ended.append(1), setattr(win.war_voice, "_fake_active", False))
+    win.to_background()
+    assert ended == [1] and win.voice.wake is not None
 
 
 def test_quit_from_the_tray_really_quits(helper, qapp, monkeypatch):
@@ -296,8 +336,12 @@ def test_jarvis_can_switch_jarvis_voice_by_voice(helper, qapp):
     assert not win.keeps_running()
 
 
-def test_the_tools_know_the_window_buttons():
+def test_the_tools_know_the_window_buttons(helper):
+    win, studio, tray, wake = helper
     assert {"show_window", "hide_window"} <= set(APP_ACTIONS)
+    for said in ("hide the window and keep listening", "open the Jarvis window"):
+        assert "app_action" in [d["name"] for d in studio.tools.select(said)], said
+    assert "change_setting" in [d["name"] for d in studio.tools.select("turn off jarvis voice")]
 
 
 def test_opening_a_program_also_looks_at_taskbar_pins_and_the_desktop():
