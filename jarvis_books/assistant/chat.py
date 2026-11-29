@@ -100,6 +100,12 @@ class Assistant:
         local_tools = self.tools.select(text + " " + last_asked)
         # "yes"/"no" to an open question is settled by the app itself
         answered = decided if decided is not None else self.tools.gate.hear(text)
+        relay = self.tools.agent_s_reply(text, answered, self.channel) if hasattr(self.tools, "agent_s_reply") else None
+        if relay is not None:  # Agent S is the one being talked to (or the author just switched)
+            if on_text:
+                on_text(relay)
+            self.library.add_message(self.channel, "assistant", relay, self.tools.current_book_id)
+            return relay
         model_text = text + ("\n\n" + outcome_note(answered) if answered else "")
         done = self._fast_call(text, tools, answered, on_tool)
         if done is not None:

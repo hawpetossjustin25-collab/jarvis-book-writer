@@ -496,3 +496,15 @@ imagination_clocks | when do the clocks chime [next|]
 imagination_lore | tell me about {topic:itopic} in imagination
 imagination_teach_book | give the book writer everything about imagination
 imagination_teach_book | teach the imagination book all the game details
+# ---- agent s
+switch_assistant | [switch|change|swap] [me|] [to|over to] agent s | {"to": "agent_s"}
+switch_assistant | [let me|i want to] talk to agent s | {"to": "agent_s"}
+switch_assistant | [switch|go] back to jarvis | {"to": "jarvis"}
+switch_assistant | [let me|i want to] talk to jarvis again | {"to": "jarvis"}
+agent_s_task | agent s [please|] {task:instructions}
+agent_s_task | have agent s {task:instructions}
+agent_s_task | tell agent s to {task:instructions}
+agent_s_status | [what is|what's] agent s doing
+agent_s_status | how is agent s [doing|getting on]
+agent_s_stop | [stop|cancel] agent s
+agent_s_stop | tell agent s to stop

@@ -104,6 +104,17 @@ contacts, notifications, Termux terminal, open apps/links, read the screen, tap,
 uses adb over Android's wireless debugging to the same phone. `phone_setup` gives the one-line Termux command.
 After a laptop reboot the link changes; Jarvis sends `jarvis-link <host>` on Telegram for Termux.
 
+## Agent S
+
+`jarvis_books/agent_s/` runs Agent S3 (simular-ai/Agent-S, the `gui-agents` package, installed with
+`requirements-agent-s.txt`) inside Jarvis. "Switch to Agent S" / "back to Jarvis" (typed or spoken; tool
+`switch_assistant`, meta `assistant.active`) hands the chat to it; voice keeps Jarvis's voice because Agent S has
+none. Each task (`agent_s_task`, System level) waits for one yes unless Full control is on; Jarvis's refusal list
+(`computer/terminal.assess`) still stops drive wipes. `windows.py` replaces what Agent S lacks on Windows: its
+/bin/bash code runner (Git Bash, else PowerShell), its Mac/Linux-only yes/no dialog, and the Win+D app switch.
+It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1-mini`, grounding
+`bytedance/ui-tars-1.5-7b`; settings `agent_s_model`, `agent_s_ground_model`). Tests: tests/test_agent_s.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

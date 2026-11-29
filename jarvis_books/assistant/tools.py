@@ -15,6 +15,7 @@ from typing import Any, Callable, Optional
 from jarvis_books.assistant.permissions import ASKING_NOTE, PermissionGate
 from jarvis_books.assistant.game_tools import GAME_DECLARATIONS, GAME_WORDS, GameTools
 from jarvis_books.assistant.imagination_tools import IMAGINATION_DECLARATIONS, IMAGINATION_WORDS, ImaginationTools
+from jarvis_books.assistant.agent_s_tools import AGENT_S_DECLARATIONS, AGENT_S_WORDS, AgentSTools
 from jarvis_books.assistant.desktop_tools import DESKTOP_DECLARATIONS, DESKTOP_WORDS, DesktopTools
 from jarvis_books.assistant.planner_tools import PLANNER_DECLARATIONS, PLANNER_WORDS, PlannerTools
 from jarvis_books.assistant.nexus_tools import NEXUS_DECLARATIONS, NEXUS_WORDS, NexusTools
@@ -333,7 +334,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -345,7 +346,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -466,6 +467,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             **{d["name"]: PHONE_DEVICE_WORDS for d in PHONE_DEVICE_DECLARATIONS},
             **{d["name"]: GAME_WORDS for d in GAME_DECLARATIONS},
             **{d["name"]: IMAGINATION_WORDS for d in IMAGINATION_DECLARATIONS},
+            **{d["name"]: AGENT_S_WORDS for d in AGENT_S_DECLARATIONS},
         }
         if self.war_session_id is not None:  # in the War Room every War Room tool is always available
             core = core + ["war_briefing", "find_gaps", "propose_idea", "list_proposals", "decide_proposal",
@@ -553,6 +555,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         extra = f" ({truncate_words(extra, 25)})" if extra else ""
         if name in COMPUTER_PINS:
             return self._describe_computer(name, args)
+        if name == "agent_s_task":
+            return f"let Agent S do this on your computer (screen, keyboard, mouse and terminal): {truncate_words(args.get('task', ''), 40)}"
         desk = self._describe_desktop(name, args)
         if desk:
             return desk

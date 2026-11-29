@@ -89,6 +89,8 @@ TOOL_LEVELS = MappingProxyType({
     "imagination_combo": SAFE, "imagination_step_through": SAFE, "imagination_wait": SAFE,
     "imagination_companions": SAFE, "imagination_fight": SAFE, "imagination_search": SAFE,
     "imagination_forge": SAFE, "imagination_teach_book": SAFE, "imagination_new": CHANGE,
+    # Agent S: switching and checking are free; a task runs the computer (screen, keys, terminal), so it needs a yes
+    "switch_assistant": SAFE, "agent_s_status": READ, "agent_s_stop": SAFE, "agent_s_task": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })
 # Replacing the app's own code always waits for a yes, even in Full control.

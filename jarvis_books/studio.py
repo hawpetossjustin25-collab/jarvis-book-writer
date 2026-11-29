@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.computer.apikeys import ApiKeys
 from jarvis_books.computer.desktop import Desktop
 from jarvis_books.computer.files import Computer
@@ -232,6 +233,9 @@ class Studio:
         self.trading_clock = TradingClock(self.game)
         self.imagination = self._load_imagination(self.home / "game" / "imagination.json")
         self.tools.imagination = self.war_tools.imagination = self.imagination
+        self.agent_s = AgentSSession(self.home / "agent_s",
+                                     lambda: AgentSConfig.from_pool(self.keypool, self.settings()))
+        self.tools.agent_s = self.war_tools.agent_s = self.agent_s
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None

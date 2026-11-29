@@ -1,0 +1,11 @@
+# Agent S (simular-ai/Agent-S, gui-agents package) for Jarvis. Install the package itself without its own
+# dependency list, which pulls PaddleOCR/PaddlePaddle, Selenium and FastAPI that Agent S3 never imports:
+#   pip install --no-deps https://github.com/simular-ai/Agent-S/archive/<commit>.zip
+# then these, which Agent S3 does import:
+openai>=1.40
+anthropic>=0.34
+backoff>=2.2
+pyautogui>=0.9.54
+pytesseract>=0.3.10
+Pillow>=10
+numpy>=1.26
