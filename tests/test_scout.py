@@ -241,6 +241,8 @@ def test_dot_folders_in_a_part_keep_their_dot(catalog, project):
     s.take("x/y", [".github/ci.yml"], "ci")
     assert "on: push" in s.upgrade_request("ci", "x", [".github/ci.yml"])
     assert "on: push" in s.upgrade_request("ci", "x", ["./.github/ci.yml"])
+    assert "on: push" in s.upgrade_request("ci", "x", ["/.github/ci.yml"])
+    assert "on: push" in s.upgrade_request("ci", "x", ["\\.github\\ci.yml"])
 
 
 def test_the_part_budget_follows_the_upgrade_models_real_window():

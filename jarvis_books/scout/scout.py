@@ -343,11 +343,8 @@ class GitHubScout:
 
 
 def _rel(path: str) -> str:
-    """A catalog path as the author may say it: './a/b.py' is 'a/b.py', but '.github/x.yml' keeps its dot."""
-    p = path.strip().replace("\\", "/")
-    while p.startswith("./"):
-        p = p[2:]
-    return p
+    """A catalog path the way take() stores it: './a/b.py' and '/a/b.py' are 'a/b.py'; '.github/x' keeps its dot."""
+    return str(PurePosixPath(path.strip().replace("\\", "/").strip("/")))
 
 
 def part_budget(engine, share: float = 0.4, fallback: int = 14000) -> int:
