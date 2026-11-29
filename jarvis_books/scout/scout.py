@@ -163,7 +163,7 @@ class GitHubScout:
         needs = [need] if need.strip() else self.wanted(own_requests=not scheduled)
         if not needs:
             raise ScoutError("nothing to look for yet: give the scout a topic, or ask for something Jarvis can't do")
-        found, errors = 0, []
+        found, errors, seen = 0, [], {}
         for n in needs:
             q = query_for(n) or n
             try:
@@ -174,10 +174,15 @@ class GitHubScout:
             for r in results:
                 s, reasons = score_repo(r, n, self.clock())
                 self.catalog.save_candidate({**r, "score": s, "reasons": reasons, "need": n})
+                seen[r["repo"]] = None
                 found += 1
         if self.library is not None:
             self.library.set_meta(LAST_SCAN, str(self.clock()))
-        return {"searched": needs, "found": found, "best": self.best(5, mark=False), **({"errors": errors} if errors else {})}
+        # Only this search's projects (not earlier leaders), best first, skipped ones left out.
+        mine = [c for c in (self.catalog.candidate(repo) for repo in seen) if c and c["status"] != "skipped"]
+        mine.sort(key=lambda c: -c["score"])
+        return {"searched": needs, "found": found, "results": [self._public(c) for c in mine],
+                "best": [self._public(c) for c in mine[:5]], **({"errors": errors} if errors else {})}
 
     def best(self, n: int = 5, mark: bool = True) -> list[dict]:
         out = self.catalog.candidates(n)
@@ -185,8 +190,12 @@ class GitHubScout:
             for c in out:
                 if c["status"] == "new":
                     self.catalog.set_status(c["repo"], "shown")
-        return [{k: c[k] for k in ("repo", "description", "stars", "license", "updated", "score", "reasons", "need")}
-                | {"copyable": c["license"] in PERMISSIVE} for c in out]
+        return [self._public(c) for c in out]
+
+    @staticmethod
+    def _public(c: dict) -> dict:
+        return ({k: c[k] for k in ("repo", "description", "stars", "license", "updated", "score", "reasons", "need")}
+                | {"copyable": c["license"] in PERMISSIVE})
 
     def skip(self, repo: str) -> dict:
         self.catalog.set_status(repo, "skipped")
@@ -368,7 +377,7 @@ class ScoutClock:
             return None
         before = {c["repo"] for c in self.scout.catalog.candidates(1000, ("new", "shown", "taken", "skipped"))}
         result = self.scout.scan(scheduled=True)
-        new = [c for c in result["best"] if c["repo"] not in before and c["copyable"]]
+        new = [c for c in result["results"] if c["repo"] not in before and c["copyable"]]
         if new:
             self.notify("GitHub scout found projects that could make me better:\n" + "\n".join(
                 f"- {c['repo']} ({c['score']}/100): {(c['description'] or '')[:90]}" for c in new[:3])

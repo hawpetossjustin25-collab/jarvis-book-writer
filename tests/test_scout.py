@@ -115,6 +115,30 @@ def test_scan_ranks_and_remembers_the_finds(catalog, library):
         scout_for(catalog, web).scan()  # nothing to look for
 
 
+def test_a_topic_search_shows_its_own_projects_not_earlier_leaders(catalog, library):
+    web = FakeWeb({"epub": [{"repo": f"big/epub{i}", "stars": 50000, "updated": "2026-11-01", "license": "MIT"}
+                            for i in range(6)],
+                   "voice": [{"repo": "v/voice", "stars": 3, "updated": "2025-01-01", "license": "MIT"}]})
+    s = scout_for(catalog, web, library)
+    s.scan("epub")
+    out = s.scan("voice")
+    assert [b["repo"] for b in out["best"]] == ["v/voice"]
+
+
+def test_the_daily_alert_counts_every_new_copyable_find_not_just_the_top_five(catalog, library):
+    web = FakeWeb({"epub": [{"repo": f"old/epub{i}", "stars": 50000, "updated": "2026-11-01", "license": "MIT"}
+                            for i in range(5)]})
+    s = scout_for(catalog, web, library)
+    s.watch("epub")
+    told = []
+    clock = ScoutClock(s, lambda: True, told.append)
+    clock.tick()
+    web.results["epub"].append({"repo": "new/epub", "stars": 2, "updated": "2024-01-01", "license": "MIT"})
+    library.set_meta("scout.last_scan", "0")
+    clock.tick()
+    assert len(told) == 2 and "new/epub" in told[1] and "old/epub0" not in told[1]
+
+
 # ---- taking parts
 @pytest.mark.skipif(not GIT, reason="git isn't installed")
 def test_take_keeps_only_the_asked_files_and_the_licence_then_deletes_the_clone(catalog, project):

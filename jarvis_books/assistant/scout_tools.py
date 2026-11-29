@@ -54,7 +54,9 @@ class ScoutTools:
         return self.scout
 
     def _t_scout_github(self, need: str = "") -> dict:
-        return self._scout().scan(need)
+        out = self._scout().scan(need)
+        out.pop("results", None)  # "best" is what the author sees; the full list is for the daily alert
+        return out
 
     def _t_scout_finds(self, limit: int = 5) -> dict:
         s = self._scout()
