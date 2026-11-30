@@ -38,6 +38,7 @@ class FakeHttp:
         self.kalshi_pages: list[dict] = []
         self.settled: list[dict] = []
         self.fail_kalshi_page: int | None = None
+        self.historical_error = ""
         self.calls: list[tuple[str, dict]] = []
 
     def get_json(self, url, params=None):
@@ -49,6 +50,8 @@ class FakeHttp:
                      if start <= dt.date.fromisoformat(d) <= end]
             return {"dates": dates}, {}
         if "/historical/" in url:
+            if self.historical_error:
+                raise FeedError(self.historical_error)
             return {"timestamp": self.odds_stamp, "data": self.odds_events}, {}
         if url.endswith("/odds"):
             return self.odds_events, {}
@@ -308,6 +311,70 @@ def test_live_mode_closes_betting_at_first_pitch(env):
     assert store_sid
 
 
+def test_a_game_watched_live_stays_closed_after_midnight(env):
+    http, store, sim, key, clock = env
+    day = TODAY.isoformat()
+    http.games = {day: [raw_game(8, day, "Texas Rangers", "Seattle Mariners", hour=23, state="Preview",
+                                 detailed="Scheduled")]}
+    key["value"] = "k"
+    http.odds_events = [odds_event("Texas Rangers", "Seattle Mariners", f"{day}T23:05:00Z")]
+    sim.start()
+    store.db.execute("UPDATE sessions SET sim_date=?", (day,))
+    assert sim.slate()["games"][0]["odds"]  # prices saved at noon, before first pitch
+    http.games[day] = [raw_game(8, day, "Texas Rangers", "Seattle Mariners", hour=23, ar=1, hr=6)]
+    clock["today"] = TODAY + dt.timedelta(days=1)
+    clock["now"] = dt.datetime(2026, 12, 1, 6, tzinfo=dt.timezone.utc)
+    assert sim.status()["mode"] == "replay"
+    with pytest.raises(BettingError, match="started"):
+        sim.bet("Mariners", "moneyline", "Seattle Mariners", "10")
+
+
+def test_a_moved_line_is_no_longer_bettable(env):
+    http, store, sim, key, clock = env
+    slate = _with_odds(env, total=(8.5, -110, -110))
+    game = slate["games"][0]
+    g = sim._find_game(sim.session()["sim_date"], "Mariners")
+    rows = [r for r in sim.feeds.odds.rows([odds_event("Texas Rangers", "Seattle Mariners", g["start_utc"],
+                                                        total=(9.0, -105, -115))])]
+    sim.save_odds(rows, "2022-04-08T23:00:00Z", [g])
+    totals = [o for o in sim.odds_for(g) if o["market"] == "totals"]
+    assert {o["line"] for o in totals} == {9.0} and game
+    with pytest.raises(BettingError, match="no real odds"):
+        sim.bet("Mariners", "total", "over", "10", line=8.5)
+    assert "9" in sim.bet("Mariners", "total", "over", "10")["ticket"]["bet"]
+
+
+def test_a_blank_pick_is_refused(env):
+    http, store, sim, key, clock = env
+    _with_odds(env)
+    with pytest.raises(BettingError, match="say what to bet on"):
+        sim.bet("Mariners", "moneyline", "", "10")
+    assert sim.session()["balance_cents"] == START_CENTS
+
+
+def test_a_refused_archive_request_is_retried_after_a_day(env, monkeypatch):
+    import jarvis_books.betting.simulator as simmod
+    http, store, sim, key, clock = env
+    http.historical_error = "api.the-odds-api.com answered 401: historical data needs a paid plan"
+    first = _with_odds(env)
+    assert "archived odds unavailable" in first["odds_note"]
+    asked = lambda: len([c for c in http.calls if "/historical/" in c[0]])  # noqa: E731
+    sim.slate()
+    assert asked() == 1  # cached for now
+    http.historical_error = ""
+    real = simmod.time.time()
+    monkeypatch.setattr(simmod.time, "time", lambda: real + simmod.ARCHIVE_RETRY_S + 1)
+    assert sim.slate()["games"][0]["odds"] and asked() == 2
+
+
+def test_network_errors_on_the_archive_are_not_cached(env):
+    http, store, sim, key, clock = env
+    http.historical_error = "couldn't reach api.the-odds-api.com (ConnectionError)"
+    _with_odds(env)
+    http.historical_error = ""
+    assert sim.slate()["games"][0]["odds"]
+
+
 def test_lessons_and_odds_explanations_are_fixed_and_exact(env):
     http, store, sim, key, clock = env
     replay_day(http)
@@ -457,9 +524,32 @@ def test_thin_or_bad_evidence_gives_no_candidates(learner):
 
 def test_walk_forward_scores_each_result_from_earlier_ones_only(learner):
     http, store, tr, t = learner
-    _history(store, tr, t, n=150, wins=120)
+    run = tr._run("kalshi")
+    for i in range(150):  # one market a day: seen, then settled before the next one is seen
+        tr._quote(run["id"], source="kalshi", market_id=f"M{i}", family="kalshi:Economics:yes", category="Economics",
+                  title="m", selection="yes", price=0.40, probability=0.40, depth=50, observed_at=t["now"] + i * 100)
+        store.db.execute("UPDATE quotes SET settled_at=?, outcome=? WHERE market_id=?",
+                         (t["now"] + i * 100 + 50, int(i % 5 != 0), f"M{i}"))
+    tr._quote(run["id"], source="kalshi", market_id="M0", family="kalshi:Economics:yes", category="Economics",
+              title="m", selection="yes", price=0.45, probability=0.45, depth=50, observed_at=t["now"] + 20)
     v = tr.walk_forward()
-    assert v["tested"] == 149 and v["learner_brier"] < v["price_brier"]
+    assert v["tested"] == 149 and v["learner_brier"] < v["price_brier"]  # M0's second quote isn't a new result
+
+
+def test_walk_forward_never_uses_results_settled_after_a_quote_was_seen(learner):
+    http, store, tr, t = learner
+    _history(store, tr, t, n=150, wins=120)  # all seen at once, all settled later: nothing was known in advance
+    assert tr.walk_forward()["tested"] == 0
+
+
+def test_ranking_counts_an_outcome_once_however_many_quotes(learner):
+    http, store, tr, t = learner
+    run = tr._run("kalshi")
+    for i in range(40):  # 40 quotes of the same market at the same price
+        tr._quote(run["id"], source="kalshi", market_id="SAME", family="kalshi:Economics:yes", category="Economics",
+                  title="same", selection="yes", price=0.40, probability=0.40, depth=50, observed_at=t["now"])
+    store.db.execute("UPDATE quotes SET settled_at=?, outcome=1", (t["now"] + 10,))
+    assert list(tr.history(t["now"] + 20).values()) == [(1, 1)]
 
 
 def test_mlb_learning_without_a_key_is_unavailable_and_grades_with_a_key(learner, env):
@@ -503,6 +593,7 @@ def test_tools_are_read_or_play_money_only(library, env):
     http, store, sim, key, clock = env
     names = {d["name"] for d in BETTING_DECLARATIONS}
     assert all(level_of(n) in (READ, SAFE) for n in names)
+    assert level_of("kalshi_scan") == SAFE  # it writes learning data and spends the odds quota
     box = ToolBox(library, writer=None, index=None, jobs=JobManager(library, workers=1), gate=PermissionGate(library))
     box.betting_sim = sim
     box.betting_tracker = Tracker(store, sim.feeds, sim)
