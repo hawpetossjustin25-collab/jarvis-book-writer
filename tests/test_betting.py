@@ -618,7 +618,7 @@ def test_mlb_learning_without_a_key_is_unavailable_and_grades_with_a_key(learner
     import jarvis_books.betting.feeds as feeds_mod
     real_iso = feeds_mod.iso
     feeds_mod_now = dt.datetime.fromtimestamp(t["now"], dt.timezone.utc).replace(hour=12)
-    tr.feeds.odds.current = lambda: (tr.feeds.odds.rows(http.odds_events), real_iso(feeds_mod_now))
+    tr.feeds.odds.current = lambda now=None: (tr.feeds.odds.rows(http.odds_events), real_iso(feeds_mod_now))
     assert tr.scan_mlb()["rows"] == 6
     http.games[day] = [raw_game(77, day, "Texas Rangers", "Seattle Mariners", hour=23, ar=2, hr=6)]
     store.db.execute("UPDATE schedule_days SET settled=0")

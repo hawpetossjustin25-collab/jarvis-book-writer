@@ -152,9 +152,10 @@ class OddsAPI:
         return {"apiKey": k, "regions": "us", "markets": ",".join(MARKETS), "oddsFormat": "american",
                 "dateFormat": "iso", **extra}
 
-    def current(self) -> tuple[list[dict], str]:
+    def current(self, now: Optional[dt.datetime] = None) -> tuple[list[dict], str]:
+        """Today's prices, stamped with the caller's clock (the moment they were fetched)."""
         data, _ = self.http.get_json(ODDS_ROOT + "/sports/baseball_mlb/odds", self._params())
-        return self.rows(data), iso(dt.datetime.now(dt.timezone.utc))
+        return self.rows(data), iso(now or dt.datetime.now(dt.timezone.utc))
 
     def historical(self, at: dt.datetime) -> tuple[list[dict], str]:
         """The closest snapshot at or before `at` (the provider's rule); returns its real timestamp."""
