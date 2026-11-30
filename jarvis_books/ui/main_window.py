@@ -330,7 +330,10 @@ class MainWindow(QMainWindow):
             self.talk_btn.setEnabled(True)
 
     def _mute_toggled(self, on: bool) -> None:
-        self.voice.muted = on
+        """One mic switch: the Jarvis and War Room boxes, both voice chats and the tray always agree."""
+        for box in (self.mute_box, self.war_mute):
+            box.setChecked(on)
+        self.voice.muted = self.war_voice.muted = on
         if self.tray is not None:
             self.tray.show_muted(on)
 
@@ -711,7 +714,7 @@ class MainWindow(QMainWindow):
         self.war_talk = QPushButton("Talk to Jarvis")
         self.war_talk.clicked.connect(self._war_toggle_talk)
         self.war_mute = QCheckBox("Mute mic")
-        self.war_mute.toggled.connect(lambda on: setattr(self.war_voice, "muted", on))
+        self.war_mute.toggled.connect(self._mute_toggled)
         self.war_voice.muted_changed.connect(self.war_mute.setChecked)
         top.addWidget(self.war_talk)
         top.addWidget(self.war_mute)

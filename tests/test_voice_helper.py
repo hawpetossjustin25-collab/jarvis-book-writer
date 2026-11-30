@@ -500,6 +500,11 @@ def test_muting_from_the_tray_and_unmuting_by_voice_keep_every_switch_in_step(he
     assert win.mute_box.isChecked() and win.war_mute.isChecked() and win.voice.muted and tray.muted
     win.voice.muted = False  # he said "Hey Jarvis"
     assert not win.mute_box.isChecked() and not tray.muted
+    assert not win.war_mute.isChecked() and not win.war_voice.muted  # the War Room mic is back on too
+    win.war_mute.setChecked(True)
+    assert win.mute_box.isChecked() and win.voice.muted and tray.muted
+    win.war_voice.muted = False
+    assert not win.mute_box.isChecked() and not win.voice.muted and not tray.muted
     win._app_do("action", {"action": "mute_mic"})
     win._app_do("action", {"action": "unmute_mic"})
     assert not win.voice.muted and not tray.muted
