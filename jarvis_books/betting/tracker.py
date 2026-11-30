@@ -265,10 +265,13 @@ class Tracker:
 
     # ---- learning ---------------------------------------------------------------------------
     def history(self, before: float) -> dict:
-        """Wins and counts per (source, family, 5-point price bucket), from results settled before `before`."""
-        rows = self.db.query(f"SELECT source, family, {BUCKET_SQL} AS b, COUNT(*) AS n, SUM(outcome) AS w FROM quotes "
-                             "WHERE outcome IS NOT NULL AND settled_at < ? AND observed_at < ? GROUP BY source, "
-                             "family, b", (before, before))
+        """Wins and counts per (source, family, 5-point price bucket), from results settled before `before`. One
+        outcome counts once per bucket however many books or days quoted it there."""
+        rows = self.db.query(
+            "SELECT source, family, b, COUNT(*) AS n, SUM(o) AS w FROM (SELECT source, family, "
+            f"{BUCKET_SQL} AS b, MAX(outcome) AS o FROM quotes WHERE outcome IS NOT NULL AND settled_at < ? AND "
+            "observed_at < ? GROUP BY source, family, b, market_id, selection, line) GROUP BY source, family, b",
+            (before, before))
         return {(r["source"], r["family"], r["b"]): (r["w"], r["n"]) for r in rows}
 
     @staticmethod
