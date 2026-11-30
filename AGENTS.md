@@ -193,7 +193,7 @@ order or real-money code anywhere, and every number comes from code (no LLM).
 - MLB Betting Simulator (`simulator.py`): $6,000.00, replay from today minus 5 years through real MLB game days
   (MLB Stats API, free), then live. Forecast `forecast.py` (`mlb-elo-v1`) uses only games final before the game's
   day. Odds come only from The Odds API (key saved as `the-odds-api` in Settings > API keys or the tab); past
-  odds need its paid history plan. No key = no prices and no bets, never made-up odds.
+  odds need its paid history plan. No key = no new prices (already-saved real prices stay usable), never made-up odds.
 - Kalshi RSI Scanner (`tracker.py`, from Justin's sports_bet_learning_tracker.py): daily (`TrackerClock`) saves
   every open Kalshi market in every category (resumes a partial scan from its cursor), grades after settlement
   (catch-up from the oldest unsettled quote), ranks with a Wilson lower bound from earlier settled results only.
