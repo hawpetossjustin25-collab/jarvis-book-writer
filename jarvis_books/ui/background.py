@@ -9,7 +9,7 @@ from __future__ import annotations
 import getpass
 import re
 import time
-from typing import Callable
+from typing import Callable, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QAction
@@ -119,10 +119,11 @@ class SingleInstance(QObject):
 
 
 class VoiceTray(QObject):
-    """The Jarvis Voice icon by the clock: open the window, listen on/off, quit Jarvis."""
+    """The Jarvis Voice icon by the clock: open the window, listen on/off, mute the mic, quit Jarvis."""
 
     def __init__(self, open_window: Callable[[], None], quit_app: Callable[[], None],
-                 set_listening: Callable[[bool], bool], parent=None):
+                 set_listening: Callable[[bool], bool], parent=None,
+                 set_muted: Optional[Callable[[bool], None]] = None):
         super().__init__(parent)
         self.icon = QSystemTrayIcon(QApplication.style().standardIcon(QStyle.StandardPixmap.SP_MediaVolume), self)
         self._set_listening = set_listening
@@ -131,9 +132,16 @@ class VoiceTray(QObject):
         self.open_action.triggered.connect(open_window)
         self.listen_action = QAction("Listen for \"Hey Jarvis\"", menu, checkable=True)
         self.listen_action.toggled.connect(self._toggle)
+        self._set_muted = set_muted
+        self.muted = False
+        self.mute_action = QAction("Mute mic", menu, checkable=True)
+        self.mute_action.toggled.connect(self._toggle_mute)
         self.quit_action = QAction("Quit Jarvis", menu)
         self.quit_action.triggered.connect(quit_app)
-        for a in (self.open_action, self.listen_action, self.quit_action):
+        actions = [self.open_action, self.listen_action, self.quit_action]
+        if set_muted is not None:
+            actions.insert(2, self.mute_action)
+        for a in actions:
             menu.addAction(a)
         self.menu = menu
         self.icon.setContextMenu(menu)
@@ -150,7 +158,20 @@ class VoiceTray(QObject):
 
     def set_state(self, state: str) -> None:
         self.state = state
-        self.icon.setToolTip(f"Jarvis Voice: {state}"[:120])
+        muted = " (mic muted: say \"Hey Jarvis\" or right-click to unmute)" if self.muted else ""
+        self.icon.setToolTip(f"Jarvis Voice: {state}"[:120 - len(muted)] + muted)
+
+    def show_muted(self, on: bool) -> None:
+        self.muted = on
+        self.mute_action.blockSignals(True)
+        self.mute_action.setChecked(on)
+        self.mute_action.blockSignals(False)
+        self.set_state(self.state)
+
+    def _toggle_mute(self, on: bool) -> None:
+        if self._set_muted is not None:
+            self._set_muted(on)
+        self.show_muted(on)
 
     def show_listening(self, on: bool) -> None:
         self.listen_action.blockSignals(True)

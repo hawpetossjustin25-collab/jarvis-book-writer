@@ -246,7 +246,10 @@ class MainWindow(QMainWindow):
         self.talk_btn.setMinimumHeight(48)
         self.talk_btn.clicked.connect(self._toggle_talk)
         self.mute_box = QCheckBox("Mute mic")
-        self.mute_box.toggled.connect(lambda on: setattr(self.voice, "muted", on))
+        self.mute_box.setToolTip("Jarvis can't hear you while this is on. Say \"Hey Jarvis\", untick it, or "
+                                 "right-click his icon by the clock to unmute.")
+        self.mute_box.toggled.connect(self._mute_toggled)
+        self.voice.muted_changed.connect(self.mute_box.setChecked)
         self.auto_mute_box = QCheckBox("Auto-mute while Jarvis talks")
         self.auto_mute_box.setToolTip("Keeps Jarvis from hearing himself. Talk over him for about half a sentence "
                                       "and he stops and listens. Turn off if you use a headset.")
@@ -329,6 +332,19 @@ class MainWindow(QMainWindow):
         finally:
             self.talk_btn.setEnabled(True)
 
+    def _mute_toggled(self, on: bool) -> None:
+        """One mic switch: the Jarvis and War Room boxes, both voice chats and the tray always agree."""
+        for box in (self.mute_box, self.war_mute):
+            box.setChecked(on)
+        self.voice.muted = self.war_voice.muted = on
+        if self.tray is not None:
+            self.tray.show_muted(on)
+
+    def set_muted(self, on: bool) -> None:
+        """The tray's Mute mic switch: the same as the window's boxes."""
+        for box in (self.mute_box, self.war_mute):
+            box.setChecked(on)
+
     def _toggle_auto_mute(self, on: bool) -> None:
         self.studio.set_setting("auto_mute", "1" if on else "0")
         for bridge in (getattr(self, "voice", None), getattr(self, "war_voice", None)):
@@ -357,6 +373,7 @@ class MainWindow(QMainWindow):
         self.tray = tray
         self.voice.state.connect(lambda s: tray.set_state(s) if self.tray is tray else None)
         tray.show_listening(self.voice.wake is not None)
+        tray.show_muted(self.mute_box.isChecked())
 
     def keeps_running(self) -> bool:
         """Closing the window leaves Jarvis Voice running instead of quitting."""
@@ -700,7 +717,8 @@ class MainWindow(QMainWindow):
         self.war_talk = QPushButton("Talk to Jarvis")
         self.war_talk.clicked.connect(self._war_toggle_talk)
         self.war_mute = QCheckBox("Mute mic")
-        self.war_mute.toggled.connect(lambda on: setattr(self.war_voice, "muted", on))
+        self.war_mute.toggled.connect(self._mute_toggled)
+        self.war_voice.muted_changed.connect(self.war_mute.setChecked)
         top.addWidget(self.war_talk)
         top.addWidget(self.war_mute)
         lay.addLayout(top)

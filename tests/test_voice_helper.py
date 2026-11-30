@@ -167,13 +167,16 @@ def test_instance_names_are_per_windows_user():
 
 class FakeTray:
     def __init__(self):
-        self.states, self.notes, self.listening, self.hidden = [], [], None, False
+        self.states, self.notes, self.listening, self.hidden, self.muted = [], [], None, False, None
 
     def set_state(self, s):
         self.states.append(s)
 
     def show_listening(self, on):
         self.listening = on
+
+    def show_muted(self, on):
+        self.muted = on
 
     def notify(self, title, text):
         self.notes.append((title, text))
@@ -445,3 +448,117 @@ def test_closing_with_a_connected_copy_leaves_no_sockets_behind(qapp):
         c.abort()
     for _ in range(20):
         qapp.processEvents()
+
+
+# ---- mute and unmute ----------------------------------------------------------------------------
+
+class _Detector:
+    def __init__(self, hits=()):
+        self.hits, self.fed = list(hits), 0
+
+    def feed(self, pcm):
+        self.fed += 1
+        return self.hits.pop(0) if self.hits else False
+
+
+class _TalkSession:
+    def __init__(self):
+        self.audio, self.texts = [], []
+
+    def send_audio(self, pcm):
+        self.audio.append(pcm)
+
+    def send_text(self, text):
+        self.texts.append(text)
+
+
+def _loud(ms=20):
+    import array
+    return array.array("h", [9000, -9000] * (16 * ms // 2)).tobytes()
+
+
+def test_the_tray_menu_mutes_and_unmutes_the_mic(qapp):
+    from jarvis_books.ui.background import VoiceTray
+    calls = []
+    tray = VoiceTray(lambda: None, lambda: None, lambda on: on, set_muted=calls.append)
+    try:
+        assert tray.mute_action in tray.menu.actions()
+        tray.set_state("listening")
+        tray.mute_action.trigger()
+        assert calls == [True] and tray.mute_action.isChecked() and "unmute" in tray.icon.toolTip()
+        tray.mute_action.trigger()
+        assert calls == [True, False] and tray.icon.toolTip() == "Jarvis Voice: listening"
+        tray.show_muted(True)  # the window changed it: no callback loop
+        assert calls == [True, False] and tray.mute_action.isChecked()
+    finally:
+        tray.hide()
+
+
+def test_muting_from_the_tray_and_unmuting_by_voice_keep_every_switch_in_step(helper, qapp):
+    win, studio, tray, _ = helper
+    win.set_muted(True)
+    assert win.mute_box.isChecked() and win.war_mute.isChecked() and win.voice.muted and tray.muted
+    win.voice.muted = False  # he said "Hey Jarvis"
+    assert not win.mute_box.isChecked() and not tray.muted
+    assert not win.war_mute.isChecked() and not win.war_voice.muted  # the War Room mic is back on too
+    win.war_mute.setChecked(True)
+    assert win.mute_box.isChecked() and win.voice.muted and tray.muted
+    win.war_voice.muted = False
+    assert not win.mute_box.isChecked() and not win.voice.muted and not tray.muted
+    win._app_do("action", {"action": "mute_mic"})
+    win._app_do("action", {"action": "unmute_mic"})
+    assert not win.voice.muted and not tray.muted
+
+
+def test_saying_hey_jarvis_while_muted_turns_the_mic_back_on(qapp):
+    from jarvis_books.ui.voice_bridge import VoiceBridge
+    bridge = VoiceBridge(lambda **kw: None)
+    bridge.session = session = _TalkSession()
+    detector = _Detector(hits=[False, False, True])
+    bridge.unmute_detector = lambda: detector
+    seen = []
+    bridge.muted_changed.connect(seen.append)
+    bridge.muted = True
+    for i in range(2):
+        bridge._route_mic(_loud(), i * 0.02)
+    assert bridge.muted and not session.audio and not session.texts  # muted: Jarvis hears nothing
+    bridge._route_mic(_loud(), 0.04)
+    assert not bridge.muted and seen == [True, False] and "back on" in session.texts[0]
+    for i in range(3, 40):
+        bridge._route_mic(_loud(), i * 0.02)
+    assert session.audio  # what he says now reaches Jarvis
+
+
+def test_muted_without_a_detector_stays_muted_and_says_why(qapp):
+    from jarvis_books.ui.voice_bridge import VoiceBridge
+    bridge = VoiceBridge(lambda **kw: None)
+    bridge.session = _TalkSession()
+
+    def broken():
+        raise RuntimeError("no wake model")
+    bridge.unmute_detector = broken
+    bridge.muted = True
+    bridge._route_mic(_loud(), 0.0)
+    bridge._route_mic(_loud(), 0.02)
+    assert bridge.muted and bridge._unmute_error == "no wake model"
+
+
+def test_hey_jarvis_from_waiting_unmutes_before_the_chat_starts(qapp):
+    from jarvis_books.ui.voice_bridge import VoiceBridge
+    bridge = VoiceBridge(lambda **kw: None)
+    bridge.aec = None
+
+    class Mic:
+        def readAll(self):
+            return _loud()
+    bridge.mic_io = Mic()
+    bridge.wake = _Detector(hits=[True])
+    started = []
+
+    def start():
+        started.append(bridge.muted)
+        bridge.session = _TalkSession()
+    bridge.start = start
+    bridge.muted = True
+    bridge._on_mic()
+    assert started == [False] and bridge.session.texts
