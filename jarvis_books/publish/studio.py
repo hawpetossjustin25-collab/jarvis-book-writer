@@ -480,14 +480,16 @@ class StudioUploader:
         Studio only draws the playlists in view, so search for the name first. The search runs on YouTube's
         servers a moment after the last keystroke, so type it once and give the results wait_ms to come back.
         On slow PCs the search box draws late (up to box_ms), so keep looking for it instead of giving up.
+        A busy PC can stall a look at the list for many seconds while Studio redraws it, so the time limits
+        count from before each look: a look that started in time always gets one more look after it.
         """
         start = self.clock()
         results_by = None  # set once the box holds the name
         while True:
+            now = self.clock()
             row = self._shown_row(page, name)
             if row is not None:
                 return row
-            now = self.clock()
             if results_by is None:
                 try:
                     search = page.locator(SEL["playlist_search"] + VISIBLE).first
@@ -506,7 +508,8 @@ class StudioUploader:
     def _shown_row(self, page, name: str):
         for row in page.locator(SEL["playlist_row"] + VISIBLE).all():
             try:
-                if " ".join((row.locator(SEL["playlist_row_name"]).first.text_content() or "").split()) == name:
+                text = row.locator(SEL["playlist_row_name"]).first.text_content(timeout=1000)
+                if " ".join((text or "").split()) == name:
                     return row
             except Exception:
                 continue
