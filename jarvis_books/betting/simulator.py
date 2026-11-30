@@ -181,7 +181,7 @@ class Simulator:
                 return why
         try:
             if live:
-                rows, snap = self.feeds.odds.current(self.now())
+                rows, snap = self.feeds.odds.current(self.now)
             else:
                 first = min(utc(g["start_utc"]) for g in games)
                 rows, snap = self.feeds.odds.historical(first - dt.timedelta(minutes=10))

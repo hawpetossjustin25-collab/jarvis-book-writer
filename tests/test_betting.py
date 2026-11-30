@@ -796,3 +796,16 @@ def test_sports_tab_says_why_there_are_no_odds(qapp, env):
     page.games.selectRow(0)
     assert "Odds: " in page.out.toPlainText() and "Settings > API keys" in page.out.toPlainText()
     tab.shutdown()
+
+
+def test_current_odds_are_stamped_when_the_answer_arrives_not_when_asked():
+    from jarvis_books.betting.feeds import OddsAPI
+    clock = {"now": dt.datetime(2026, 11, 30, 23, 4, 50, tzinfo=dt.timezone.utc)}
+
+    class SlowHttp:  # the request is sent before first pitch and answered after it
+        def get_json(self, url, params=None):
+            clock["now"] += dt.timedelta(seconds=30)
+            return [odds_event("Texas Rangers", "Seattle Mariners", "2026-11-30T23:05:00Z")], {}
+
+    rows, snap = OddsAPI(SlowHttp(), lambda: "k").current(lambda: clock["now"])
+    assert rows and snap == "2026-11-30T23:05:20Z"
