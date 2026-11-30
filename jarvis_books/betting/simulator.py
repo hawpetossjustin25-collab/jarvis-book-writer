@@ -218,12 +218,13 @@ class Simulator:
         return saved
 
     def odds_for(self, game: dict) -> list[dict]:
-        """The newest pregame price per bookmaker/market/selection/line for a game."""
+        """Each bookmaker's newest pregame board per market for a game: a line the book has since moved off
+        (an old total or spread) is gone, not still bettable at its old price."""
         rows = self.db.query(
             "SELECT * FROM odds o WHERE game_pk=? AND snapshot_at < ? AND snapshot_at = (SELECT MAX(snapshot_at) "
             "FROM odds p WHERE p.game_pk=o.game_pk AND p.bookmaker=o.bookmaker AND p.market=o.market AND "
-            "p.selection=o.selection AND p.line IS o.line AND p.snapshot_at < ?) ORDER BY market, selection, "
-            "bookmaker", (game["game_pk"], self._game_start(game), self._game_start(game)))
+            "p.snapshot_at < ?) ORDER BY market, selection, bookmaker",
+            (game["game_pk"], self._game_start(game), self._game_start(game)))
         return [dict(r) for r in rows]
 
     @staticmethod
