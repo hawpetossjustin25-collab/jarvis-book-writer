@@ -20,6 +20,7 @@ from jarvis_books.betting.store import BettingStore
 log = logging.getLogger(__name__)
 START_CENTS = 600_000
 MATCH_HOURS = 6
+ARCHIVE_RETRY_S = 24 * 3600
 UNPLAYED = ("postponed", "cancelled", "canceled")
 MARKET_NAMES = {"moneyline": "h2h", "ml": "h2h", "h2h": "h2h", "run line": "spreads", "runline": "spreads",
                 "spread": "spreads", "spreads": "spreads", "total": "totals", "totals": "totals",
@@ -171,8 +172,13 @@ class Simulator:
     def _load_odds(self, day: str, games: list[dict], live: bool) -> str:
         """Fetch and store real odds for the day's games once. Returns '' or why there are none."""
         tag = f"odds_checked:{day}"
-        if not live and self.store.setting(tag):
-            return self.store.setting(tag) if self.store.setting(tag) != "ok" else ""
+        cached = self.store.setting(tag) if not live else ""
+        if cached == "ok":
+            return ""
+        if cached:
+            when, _, why = cached.partition("|")
+            if when.replace(".", "", 1).isdigit() and time.time() - float(when) < ARCHIVE_RETRY_S:
+                return why
         try:
             if live:
                 rows, snap = self.feeds.odds.current()
@@ -182,8 +188,8 @@ class Simulator:
         except FeedError as exc:
             why = str(exc) if live or "key" in str(exc) else (
                 f"archived odds unavailable for {day} ({exc}); old odds need The Odds API's paid history plan")
-            if "key" not in str(exc):
-                self.store.set_setting(tag, why)
+            if not live and "key" not in str(exc) and " answered " in str(exc):
+                self.store.set_setting(tag, f"{time.time()}|{why}")  # the provider said no: ask again tomorrow
             return why
         self.save_odds(rows, snap, games)
         if not live:
