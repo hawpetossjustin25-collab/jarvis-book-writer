@@ -345,12 +345,13 @@ class Tracker:
             f"SELECT source, family, {BUCKET_SQL} AS b, probability, outcome, settled_at, observed_at FROM quotes q "
             "WHERE outcome IS NOT NULL AND id = (SELECT MIN(id) FROM quotes p WHERE p.source=q.source AND "
             "p.market_id=q.market_id AND p.selection=q.selection AND p.line IS q.line) "
-            "ORDER BY observed_at LIMIT ?", (limit,))]
+            "ORDER BY observed_at")]
+        score_from = max(0, len(rows) - limit)  # every result builds history; the newest `limit` are scored
         settled = sorted(rows, key=lambda r: r["settled_at"])
         seen: dict[tuple, list[int]] = {}
         learned = market = 0.0
         n = i = 0
-        for r in rows:
+        for j, r in enumerate(rows):
             while i < len(settled) and settled[i]["settled_at"] < r["observed_at"]:
                 done = settled[i]
                 k = (done["source"], done["family"], done["b"])
@@ -358,7 +359,7 @@ class Tracker:
                 seen[k] = [w + done["outcome"], c + 1]
                 i += 1
             w, c = seen.get((r["source"], r["family"], r["b"]), [0, 0])
-            if c:
+            if c and j >= score_from:
                 est = (w + 1) / (c + 2)
                 learned += (est - r["outcome"]) ** 2
                 market += (r["probability"] - r["outcome"]) ** 2
