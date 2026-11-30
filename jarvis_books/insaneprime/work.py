@@ -491,9 +491,10 @@ def save_review(project: GameProject, item_id: str, review_text: str, docs: list
             "next": "tell the author what the review added; building may start now"}
 
 
-def require_build(project: GameProject) -> Optional[str]:
+def require_build(project: GameProject, mark: bool = True) -> Optional[str]:
     """Called before Jarvis changes a game file. The active task must have its plan and review saved; the first
-    change moves it to building. Returns the active item's id, or None when no task is being worked on."""
+    change moves it to building (mark=False only checks, for a change still waiting on the author's yes).
+    Returns the active item's id, or None when no task is being worked on."""
     with _lock(project):
         data = _load(project)
         it = _active(data)
@@ -503,7 +504,7 @@ def require_build(project: GameProject) -> Optional[str]:
             raise InsanePrimeError(f"Jarvis is working on {it['id']} ({it['title']}) and hasn't saved its "
                                    + ("plan" if it["phase"] == "planning" else "second-pass review")
                                    + " yet; save it before changing any file")
-        first = it["phase"] == "ready"
+        first = mark and it["phase"] == "ready"
         if first:
             it["phase"] = "building"
             it["updated"] = _now()

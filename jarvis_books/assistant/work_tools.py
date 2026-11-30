@@ -50,9 +50,11 @@ WORK_DECLARATIONS = [
           "and why. Only after this can anything that needs the author's yes run for the task.",
           {"item": ITEM, "review": S, "docs": LIST, "suggestions": LIST, "deferred": LIST}, ["review"]),
 ]
+# a task word, or the kind of big job that goes in the queue (several chapters, an upgrade, research, a scan)
 WORK_WORDS = ("task", "tasks", "queue", "job", "jobs", "work on", "working on", "pause", "resume", "carry on",
               "continue", "plan", "review", "first", "after that", "when you're done", "when you are done",
-              "next", "later", "upgrade", "project", "priority", "cancel")
+              "next", "later", "upgrade", "project", "priority", "cancel", "chapters", "research", "audiobook",
+              " build ", " scan ", "whole")
 
 
 class WorkTools:
@@ -63,12 +65,13 @@ class WorkTools:
             raise InsanePrimeError("Jarvis's work queue isn't running")
         return self.work_desk
 
-    def work_gate(self, name: str) -> Optional[str]:
-        """Before a tool that needs the author's yes: refused while the active task has no plan and review."""
+    def work_gate(self, name: str, mark: bool = False) -> Optional[str]:
+        """Before a tool that needs the author's yes: refused while the active task has no plan and review.
+        mark=True when it really runs (after any yes): the task moves to building, so its plan can't change."""
         if self.work_desk is None or name in GATE_FREE:
             return None
         try:
-            work.require_build(self.work_desk)
+            work.require_build(self.work_desk, mark)
         except InsanePrimeError as exc:
             return f"{exc}. Use jarvis_work_plan and jarvis_work_review first, or pause the task with jarvis_work"
         return None

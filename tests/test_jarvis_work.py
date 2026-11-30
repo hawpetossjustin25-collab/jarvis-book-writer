@@ -91,7 +91,8 @@ def test_nothing_that_needs_a_yes_runs_before_the_plan_and_review(box, tmp_path)
     box.call("jarvis_work_review", {"review": REVIEW, "docs": ["AGENTS.md"]})
     again = box.call("write_file", {"path": str(target), "content": "hi"})
     assert again.get("needs_approval") and not target.exists()  # the plan gate never skips the author's yes
-    assert box.call("jarvis_queue", {})["active"]["phase"] == "building"
+    box.gate.answer(True, box.gate.pending.id)
+    assert target.read_text() == "hi" and box.call("jarvis_queue", {})["active"]["phase"] == "building"
 
 
 def test_a_paused_or_finished_task_lets_the_normal_gate_through(box, tmp_path):
@@ -174,3 +175,45 @@ def test_the_tell_jarvis_panel(qapp, desk):
     panel.ask = lambda title, text: True
     assert panel.cancel_work() and work.queue(desk)["waiting"] == []
     assert not panel.tell("message", "   ")
+
+
+def test_a_declined_action_leaves_the_reviewed_plan_open_to_change(box, tmp_path):
+    box.call("jarvis_tell", {"kind": "task", "text": "Clean up my Downloads folder"})
+    box.call("jarvis_work", {"action": "start"})
+    box.call("jarvis_work_plan", {"plan": "1. delete old installers", "docs": ["AGENTS.md"]})
+    box.call("jarvis_work_review", {"review": REVIEW, "docs": ["AGENTS.md"]})
+    assert box.call("write_file", {"path": str(tmp_path / "x.txt"), "content": "x"}).get("needs_approval")
+    assert box.call("jarvis_queue", {})["active"]["phase"] == "ready"  # nothing ran yet
+    box.gate.answer(False, box.gate.pending.id)
+    assert box.call("jarvis_work_plan", {"plan": "1. only move them", "docs": ["AGENTS.md"]})["phase"] == "reviewing"
+    box.call("jarvis_work_review", {"review": REVIEW, "docs": ["AGENTS.md"]})
+    box.call("write_file", {"path": str(tmp_path / "x.txt"), "content": "x"})
+    box.gate.answer(True, box.gate.pending.id)
+    assert (tmp_path / "x.txt").read_text() == "x"
+    assert box.call("jarvis_queue", {})["active"]["phase"] == "building"
+
+
+def test_an_approved_action_is_refused_if_a_new_task_started_while_it_waited(box, tmp_path):
+    asked = box.call("write_file", {"path": str(tmp_path / "y.txt"), "content": "y"})
+    assert asked.get("needs_approval")
+    box.call("jarvis_tell", {"kind": "task", "text": "Upgrade the reminders"})
+    box.call("jarvis_work", {"action": "start"})
+    outcome = box.gate.answer(True, box.gate.pending.id)
+    assert "plan" in outcome["result"]["error"] and not (tmp_path / "y.txt").exists()
+
+
+def test_a_queue_note_never_answers_an_open_yes_no_question(box, library, tmp_path):
+    from jarvis_books.assistant.chat import Assistant
+    from tests.test_permissions import FakeEngine
+    box.call("write_file", {"path": str(tmp_path / "z.txt"), "content": "z"})
+    pending = box.gate.pending
+    assert pending is not None
+    Assistant(FakeEngine(), library, box).send("(Jarvis's work queue: the author pressed Resume on 'yes do it'.)",
+                                           for_jarvis=True)
+    assert box.gate.pending is pending and not (tmp_path / "z.txt").exists()
+
+
+def test_big_jobs_offer_the_queue_tools_to_small_models(box):
+    for ask in ("Write chapters 4 to 6 of Midnight Rings", "research solar generators for me",
+                "make the audiobook for my book"):
+        assert "jarvis_tell" in {d["name"] for d in box.select(ask)}, ask

@@ -500,13 +500,17 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         error = _check(decl, name, args)
         if error:
             return {"error": error}
-        if level_of(name) in NEEDS_YES:  # a task's plan and second review come before anything that needs a yes
-            blocked = self.work_gate(name)
-            if blocked:
+        planned = level_of(name) in NEEDS_YES  # a task's plan and second review come before anything that needs a yes
+        if planned and (blocked := self.work_gate(name)):
+            return {"error": blocked}
+
+        def run() -> dict:  # checked again when it really runs: the task may have moved while it waited for a yes
+            if planned and (blocked := self.work_gate(name, mark=True)):
                 return {"error": blocked}
+            return self._dispatch(name, args)
         mode = self.gate.decide(name)
         if mode == "free":
-            return self._dispatch(name, args)
+            return run()
         try:
             args = self._pin(decl, args)
             summary = self.describe(name, args)
@@ -514,8 +518,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             return {"error": str(exc)}
         if mode == "auto":
             self.gate.record_auto(name, args, summary, source)
-            return self._dispatch(name, args)
-        req = self.gate.request(name, args, summary, lambda: self._dispatch(name, args), source=source)
+            return run()
+        req = self.gate.request(name, args, summary, run, source=source)
         return {"needs_approval": True, "request_id": req.id, "asking": summary, "note": ASKING_NOTE}
 
     def run(self, name: str, args: Optional[dict] = None) -> dict:
