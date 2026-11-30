@@ -9,7 +9,10 @@ Jarvis closed comes back as "needs resume" and waits for the author instead of r
 
 A task needs a plan before building: Jarvis saves plan.md after reading the project documents, rereads them for
 review.md (what the plan missed, additions, what's deferred, the final plan), and only then may he propose
-changes to the game's files for it."""
+changes to the game's files for it.
+
+The same queue and gate run for all of Jarvis on a Desk (his own folder, documents anywhere on the computer):
+books, upgrades, research and computer jobs. Hints name the tools of whichever one it is."""
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +21,7 @@ import os
 import re
 import threading
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -38,6 +42,21 @@ MAX_DOC_BYTES = 5_000_000
 MAX_TEXT = 100_000
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
+
+
+@dataclass(frozen=True)
+class Desk:
+    """All of Jarvis's own work: the queue lives in root/jarvis, plans can name documents anywhere on the computer
+    (relative paths start at docs_root, the app's own folder), and the hints name the jarvis_* tools."""
+    root: Path
+    docs_root: Path
+    name: str = "Jarvis"
+    tools: str = "jarvis"
+    anywhere: bool = True
+
+
+def _tool(project, action: str) -> str:
+    return f"{getattr(project, 'tools', 'insaneprime')}_{action}"
 
 
 def _lock(project: GameProject) -> threading.Lock:
@@ -120,7 +139,7 @@ def _rank(it: dict) -> tuple:
 def _find(data: dict, item_id: str) -> dict:
     it = next((i for i in data["items"] if i["id"] == str(item_id or "").strip()), None)
     if it is None:
-        raise InsanePrimeError(f"no work item {item_id!r}; insaneprime_queue lists them")
+        raise InsanePrimeError(f"no work item {item_id!r}; the queue lists them")
     return it
 
 
@@ -228,9 +247,10 @@ def start(project: GameProject, item_id: str = "") -> dict:
     _event(project, "resumed" if resumed else "started", it["id"], title=it["title"])
     out = {"item": _public(it)}
     if it["needs_plan"] and it["phase"] in ("planning", "reviewing"):
-        out["next"] = ("read the project's documents in full, then insaneprime_work_plan; reread them and "
-                       "insaneprime_work_review before changing any file" if it["phase"] == "planning" else
-                       "reread the documents and save insaneprime_work_review before changing any file")
+        plan, review = _tool(project, "work_plan"), _tool(project, "work_review")
+        out["next"] = (f"read the documents this needs in full, then {plan}; reread them and {review} before "
+                       "changing anything" if it["phase"] == "planning" else
+                       f"reread the documents and save {review} before changing anything")
     elif resumed:
         cp = it["checkpoint"]
         out["next"] = f"continue from step {cp.get('next_step', 0) + 1}: don't redo the completed steps"
@@ -273,7 +293,8 @@ def checkpoint(project: GameProject, item_id: str = "", goal: str = "", steps: O
                 raise InsanePrimeError(f"next_step is 0 to {len(cp['steps'])}")
             cp["next_step"] = int(next_step)
         for rel in touched or ():
-            rel = str(safe_path(project.root, str(rel)).relative_to(project.root.resolve())).replace("\\", "/")
+            rel = (str(Path(str(rel)).expanduser()) if getattr(project, "anywhere", False) else
+                   str(safe_path(project.root, str(rel)).relative_to(project.root.resolve())).replace("\\", "/"))
             if rel not in cp["touched"]:
                 cp["touched"].append(rel)
         if tool_action:
@@ -362,7 +383,8 @@ def _doc(project: GameProject, path: str) -> dict:
     """A project document: a path inside the game, or a document file elsewhere on this computer."""
     text = (path or "").strip()
     p = Path(text).expanduser()
-    f = p if p.is_absolute() else safe_path(project.root, text)
+    base = Path(getattr(project, "docs_root", project.root)).resolve()
+    f = p if p.is_absolute() else safe_path(base, text)
     f = f.resolve()
     if not f.is_file():
         raise InsanePrimeError(f"there's no document {path!r}")
@@ -371,13 +393,13 @@ def _doc(project: GameProject, path: str) -> dict:
     data = f.read_bytes()
     if len(data) > MAX_DOC_BYTES:
         raise InsanePrimeError(f"{path} is too big to count as a document")
-    shown = str(f.relative_to(project.root.resolve())).replace("\\", "/") if project.root.resolve() in f.parents else str(f)
+    shown = str(f.relative_to(base)).replace("\\", "/") if base in f.parents else str(f)
     return {"path": shown, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
 
 def _docs(project: GameProject, docs: Optional[list]) -> list[dict]:
     if not docs:
-        raise InsanePrimeError("list the documents read in full (the game's design files and the specs)")
+        raise InsanePrimeError("list the documents read in full (the design files, guides and specs it needs)")
     out, seen = [], set()
     for d in docs:
         info = _doc(project, str(d))
@@ -424,7 +446,7 @@ def save_plan(project: GameProject, item_id: str, plan_text: str, docs: list) ->
     _event(project, "planned", it["id"], docs=[d["path"] for d in read])
     return {"item": it["id"], "phase": "reviewing", "plan": f"jarvis/plans/{it['id']}/plan.md",
             "next": "tell the author the plan in a few lines; then reread every document and save "
-                    "insaneprime_work_review before building"}
+                    f"{_tool(project, 'work_review')} before building"}
 
 
 def save_review(project: GameProject, item_id: str, review_text: str, docs: list,
@@ -445,12 +467,13 @@ def save_review(project: GameProject, item_id: str, review_text: str, docs: list
         if it["status"] != "active":
             raise InsanePrimeError(f"{it['id']} is {it['status']}; start it first")
         if it["phase"] != "reviewing" or not it.get("plan_docs"):
-            raise InsanePrimeError(f"{it['id']} needs its first-pass plan saved first (insaneprime_work_plan)")
+            raise InsanePrimeError(f"{it['id']} needs its first-pass plan saved first ({_tool(project, 'work_plan')})")
         have = {d["path"] for d in reread}
         skipped = [d["path"] for d in it["plan_docs"] if d["path"] not in have]
         if skipped:
             raise InsanePrimeError("reread these documents for the review too: " + ", ".join(skipped))
         it["phase"] = "ready"
+        it["review_round"] = it.get("review_round", 0) + 1
         return it
     it = _transition(project, item_id, go)
     before = {d["path"]: d["sha256"] for d in it["plan_docs"]}
@@ -469,9 +492,17 @@ def save_review(project: GameProject, item_id: str, review_text: str, docs: list
             "next": "tell the author what the review added; building may start now"}
 
 
-def require_build(project: GameProject) -> Optional[str]:
+def build_stamp(project: GameProject) -> Optional[tuple]:
+    """Which reviewed plan a change would be made under: (item id, review round) of the active task, else None."""
+    with _lock(project):
+        it = _active(_load(project))
+    return (it["id"], it.get("review_round", 0)) if it and it["needs_plan"] else None
+
+
+def require_build(project: GameProject, mark: bool = True) -> Optional[str]:
     """Called before Jarvis changes a game file. The active task must have its plan and review saved; the first
-    change moves it to building. Returns the active item's id, or None when no task is being worked on."""
+    change moves it to building (mark=False only checks, for a change still waiting on the author's yes).
+    Returns the active item's id, or None when no task is being worked on."""
     with _lock(project):
         data = _load(project)
         it = _active(data)
@@ -481,7 +512,7 @@ def require_build(project: GameProject) -> Optional[str]:
             raise InsanePrimeError(f"Jarvis is working on {it['id']} ({it['title']}) and hasn't saved its "
                                    + ("plan" if it["phase"] == "planning" else "second-pass review")
                                    + " yet; save it before changing any file")
-        first = it["phase"] == "ready"
+        first = mark and it["phase"] == "ready"
         if first:
             it["phase"] = "building"
             it["updated"] = _now()

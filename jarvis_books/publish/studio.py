@@ -475,19 +475,33 @@ class StudioUploader:
         except Exception:
             raise PublishError("Studio's playlist window wouldn't close") from None
 
-    def _playlist_row(self, page, name: str, wait_ms: int = 8000):
+    def _playlist_row(self, page, name: str, wait_ms: int = 8000, box_ms: int = 15000):
         """
         Studio only draws the playlists in view, so search for the name first. The search runs on YouTube's
-        servers a moment after the last keystroke, so type it once and give the results time to come back.
+        servers a moment after the last keystroke, so type it once and give the results wait_ms to come back.
+        On slow PCs the search box draws late (up to box_ms), so keep looking for it instead of giving up.
         """
-        try:
-            search = page.locator(SEL["playlist_search"] + VISIBLE).first
-            search.wait_for(state="visible", timeout=5000)  # the box draws a moment after the window on slow PCs
-            if search.input_value(timeout=5000) != name[:150]:
-                search.fill(name[:150], timeout=5000)
-        except Exception as exc:
-            log.info("Studio playlist search failed: %s", exc)
-        return self._wait_for(lambda: self._shown_row(page, name), wait_ms)
+        start = self.clock()
+        results_by = None  # set once the box holds the name
+        while True:
+            row = self._shown_row(page, name)
+            if row is not None:
+                return row
+            now = self.clock()
+            if results_by is None:
+                try:
+                    search = page.locator(SEL["playlist_search"] + VISIBLE).first
+                    if search.count():
+                        if search.input_value(timeout=2000) != name[:150]:
+                            search.fill(name[:150], timeout=5000)
+                        results_by = self.clock() + wait_ms / 1000
+                except Exception as exc:
+                    log.info("Studio playlist search failed: %s", exc)
+                if results_by is None and now > start + (box_ms + wait_ms) / 1000:
+                    return None
+            elif now > results_by:
+                return None
+            self.sleep(min(self.poll_s, 0.5))
 
     def _shown_row(self, page, name: str):
         for row in page.locator(SEL["playlist_row"] + VISIBLE).all():

@@ -68,7 +68,8 @@ const $ = id => document.getElementById(id), show = (id, on) => $(id).style.disp
 $('file-loader').onchange = e => thumb = e.target.files[0].name;
 $('pl-open').onclick = () => {
   show('pld', true);
-  if (SCENARIO === 'late_search') { $('search-input').style.display = 'none'; setTimeout(() => { $('search-input').style.display = ''; }, 1500); }
+  const late = {late_search: 1500, very_late_search: 7000}[SCENARIO];
+  if (late) { $('search-input').style.display = 'none'; setTimeout(() => { $('search-input').style.display = ''; }, late); }
 };
 document.querySelector('.new-playlist-button').onclick = () => show('plc', true);
 $('plvis').onclick = () => show('plvis-menu', true);
@@ -463,10 +464,11 @@ def test_an_existing_playlist_is_ticked_not_made_again(fake_studio, tmp_path):
     assert form["created"] is None and form["picked"] == ["Old Stories"] and form["thumb"] == ""
 
 
-def test_a_search_box_that_draws_late_still_finds_the_existing_playlist(fake_studio, tmp_path):
+@pytest.mark.parametrize("scenario", ["late_search", "very_late_search"])
+def test_a_search_box_that_draws_late_still_finds_the_existing_playlist(fake_studio, tmp_path, scenario):
     profile = tmp_path / "p"
     sign_in_by_hand(fake_studio, profile)
-    fake_studio.scenario = "late_search"  # slow Windows PCs draw the playlist window before its search box
+    fake_studio.scenario = scenario  # slow Windows PCs draw the playlist window before its search box (CI: >5 s)
     assert make(fake_studio, profile).upload(video(tmp_path), "T", "D", [], "private",
                                              playlist="Old Stories")["notes"] == []
     form = submitted(fake_studio)

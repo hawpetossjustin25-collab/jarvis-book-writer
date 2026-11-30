@@ -101,7 +101,8 @@ class Assistant:
                            for part in turn.get("parts", []) if isinstance(part, dict)), "")
         local_tools = self.tools.select(text + " " + last_asked)
         # "yes"/"no" to an open question is settled by the app itself
-        answered = decided if decided is not None else self.tools.gate.hear(text)
+        # (an app note isn't the author's answer, even when a title in it says "yes")
+        answered = decided if decided is not None else (None if for_jarvis else self.tools.gate.hear(text))
         relay = (self.tools.agent_s_reply(text, answered, self.channel)
                  if hasattr(self.tools, "agent_s_reply") and not for_jarvis else None)
         if relay is not None:  # Agent S is the one being talked to (or the author just switched)
