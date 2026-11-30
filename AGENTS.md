@@ -185,6 +185,21 @@ the download. Symlinked files are never kept. `use_part` (SYSTEM) turns a stored
 into a normal self-upgrade request with whole files (a big part is built a few `files` at a time) and asks for the
 licence as a header comment in the new .py files, since the builder only edits .py. Tests: tests/test_scout.py.
 
+## Sports Betting
+
+`jarvis_books/betting/` + `ui/sports_tab.py` (tab "Sports Betting") + `assistant/betting_tools.py` (`sports_*`,
+`kalshi_*`). Its own `JarvisBooks\betting.db`. Play money and public read-only data only: there is no account,
+order or real-money code anywhere, and every number comes from code (no LLM).
+- MLB Betting Simulator (`simulator.py`): $6,000.00, replay from today minus 5 years through real MLB game days
+  (MLB Stats API, free), then live. Forecast `forecast.py` (`mlb-elo-v1`) uses only games final before the game's
+  day. Odds come only from The Odds API (key saved as `the-odds-api` in Settings > API keys or the tab); past
+  odds need its paid history plan. No key = no new prices (already-saved real prices stay usable), never made-up odds.
+- Kalshi RSI Scanner (`tracker.py`, from Justin's sports_bet_learning_tracker.py): daily (`TrackerClock`) saves
+  every open Kalshi market in every category (resumes a partial scan from its cursor), grades after settlement
+  (catch-up from the oldest unsettled quote), ranks with a Wilson lower bound from earlier settled results only.
+  Kalshi ranking needs Justin's fee estimate (`kalshi_settings`); Kalshi's fee formula isn't in its API docs.
+- Tests: tests/test_betting.py (fake feeds, offline).
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

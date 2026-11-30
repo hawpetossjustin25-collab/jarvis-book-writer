@@ -633,3 +633,40 @@ jarvis_work | [that job is done|mark your task done] | {"action": "complete"}
 jarvis_checkpoint | [save|mark] a checkpoint [on|for] your work [saying|that] {note:text}
 jarvis_work_plan | [save|write down] the plan for your task {plan:text}
 jarvis_work_review | [save|write down] the second review for your task {review:text}
+sports_game_start | start the [baseball|mlb] betting game
+sports_game_start | [let's play|open|carry on with] the [baseball|mlb|sports] betting [game|simulator]
+sports_game_start | start a new [$6,000|] baseball betting game [over|from scratch] | {"reset": true}
+sports_games | show me [today's|the] [baseball|mlb] games and odds
+sports_games | [what games are on|what's on the slate] [today|this game day]
+sports_games | who does jarvis think will win [today|these games] [and why|]
+sports_bet | bet {stake:stake} on the {pick:mlbteam} moneyline | {"market": "moneyline"}
+sports_bet | put {stake:stake} on the {pick:mlbteam} [to win|on the money line] | {"market": "moneyline"}
+sports_bet | bet {stake:stake} on the {pick:mlbteam} run line | {"market": "run line"}
+sports_bet | bet {stake:stake} on the over in the {game:mlbteam} game | {"market": "total", "pick": "over"}
+sports_bet | bet {stake:stake} on the under in the {game:mlbteam} game | {"market": "total", "pick": "under"}
+sports_settle | settle my [baseball|play money|] bets [and explain what i learned|]
+sports_settle | [grade|check] my [baseball|] bets
+sports_advance | [advance|go|move on] to the next game day
+sports_advance | [next|skip to the next] [baseball|mlb] game day
+sports_bankroll | show my bankroll and record
+sports_bankroll | how [much play money do i have|is my betting going]
+sports_tickets | show my [baseball|] bet tickets
+sports_tickets | [list|show] my [open|pending] bets | {"status": "pending"}
+sports_tickets | [list|show] the bets i [won|have won] | {"status": "won"}
+sports_lesson | teach me about {topic:lesson}
+sports_lesson | [give me|start] the next betting lesson
+sports_lesson | pause the [betting|] lesson | {"action": "pause"}
+sports_lesson | teach me that again | {"action": "again"}
+sports_lesson | [resume|carry on with] the betting lesson | {"action": "resume"}
+sports_explain_odds | what does plus 125 mean | {"price": 125}
+sports_explain_odds | explain [the odds|a price of] minus 150 | {"price": -150}
+sports_explain_odds | [what does|explain] plus 200 [mean|] [in betting|] | {"price": 200}
+sports_explain_odds | how much do i win on minus 110 | {"price": -110}
+kalshi_scan | [scan|check] kalshi [now|for today|]
+kalshi_scan | run the [kalshi|rsi] scanner [now|]
+kalshi_candidates | show [today's|the] kalshi candidates
+kalshi_candidates | what does the [kalshi|rsi] scanner rank [today|best]
+kalshi_settings | set the kalshi fee to {fee:fee}
+kalshi_settings | [use|make] the kalshi fee [estimate|] {fee:fee}
+kalshi_learner_status | how is the [betting|kalshi] learner doing
+kalshi_learner_status | [show|what's] the [kalshi|rsi] scanner status
