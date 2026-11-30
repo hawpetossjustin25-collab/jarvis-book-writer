@@ -642,3 +642,26 @@ def test_turning_the_wake_word_off_stops_its_thread(qapp, monkeypatch):
     assert bridge.enable_wake_word(True) and bridge.wake is first
     assert bridge.enable_wake_word(True) and first.closed and bridge.wake is second
     assert bridge.enable_wake_word(False) is False and second.closed and bridge.wake is None
+
+
+def test_a_hey_jarvis_heard_before_a_chat_cannot_restart_it_after_stop(qapp):
+    from jarvis_books.ui.voice_bridge import VoiceBridge, WakeWord
+    model = _SlowWakeModel(hit_on=1)
+    wake = WakeWord(model=model)
+    try:
+        wake.feed(b"\x01\x00" * WakeWord.FRAME)  # the model is still deciding when he clicks Talk
+        assert _wait_for(lambda: model.threads)
+        session = _TalkSession()
+        session.start, session.stop = (lambda wait_s=0: True), (lambda: None)
+        bridge = VoiceBridge(lambda **kw: session)
+        bridge._open_devices = bridge._close_devices = lambda: None
+        bridge.wake = wake
+        bridge.start()  # he clicked Talk
+        model.go.set()  # the old prediction finishes during the chat
+        assert _wait_for(lambda: model.resets == 1)
+        bridge.stop()
+        assert wake.feed(b"") is False  # so the next mic callback after Stop starts nothing
+        bridge.muted = True
+        assert wake.feed(b"") is False
+    finally:
+        wake.close()
