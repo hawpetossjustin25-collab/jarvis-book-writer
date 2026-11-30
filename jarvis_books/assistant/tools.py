@@ -503,10 +503,17 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         planned = level_of(name) in NEEDS_YES  # a task's plan and second review come before anything that needs a yes
         if planned and (blocked := self.work_gate(name)):
             return {"error": blocked}
+        stamp = self.work_stamp() if planned else None
 
-        def run() -> dict:  # checked again when it really runs: the task may have moved while it waited for a yes
-            if planned and (blocked := self.work_gate(name, mark=True)):
-                return {"error": blocked}
+        def run() -> dict:  # checked again when it really runs: the work may have moved while it waited for a yes
+            if planned:
+                if blocked := self.work_gate(name):
+                    return {"error": blocked}
+                if self.work_stamp() != stamp:
+                    return {"error": "Jarvis's work changed while this waited for a yes (another task, or a new "
+                                     "plan and review), so it didn't run; ask again if it's still needed"}
+                if blocked := self.work_gate(name, mark=True):
+                    return {"error": blocked}
             return self._dispatch(name, args)
         mode = self.gate.decide(name)
         if mode == "free":

@@ -473,6 +473,7 @@ def save_review(project: GameProject, item_id: str, review_text: str, docs: list
         if skipped:
             raise InsanePrimeError("reread these documents for the review too: " + ", ".join(skipped))
         it["phase"] = "ready"
+        it["review_round"] = it.get("review_round", 0) + 1
         return it
     it = _transition(project, item_id, go)
     before = {d["path"]: d["sha256"] for d in it["plan_docs"]}
@@ -489,6 +490,13 @@ def save_review(project: GameProject, item_id: str, review_text: str, docs: list
     return {"item": it["id"], "phase": "ready", "review": f"jarvis/plans/{it['id']}/review.md",
             "docs_changed_since_plan": changed, "queued_suggestions": queued,
             "next": "tell the author what the review added; building may start now"}
+
+
+def build_stamp(project: GameProject) -> Optional[tuple]:
+    """Which reviewed plan a change would be made under: (item id, review round) of the active task, else None."""
+    with _lock(project):
+        it = _active(_load(project))
+    return (it["id"], it.get("review_round", 0)) if it and it["needs_plan"] else None
 
 
 def require_build(project: GameProject, mark: bool = True) -> Optional[str]:

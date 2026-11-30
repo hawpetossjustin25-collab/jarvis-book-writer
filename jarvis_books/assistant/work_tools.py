@@ -76,6 +76,9 @@ class WorkTools:
             return f"{exc}. Use jarvis_work_plan and jarvis_work_review first, or pause the task with jarvis_work"
         return None
 
+    def work_stamp(self) -> Optional[tuple]:
+        return None if self.work_desk is None else work.build_stamp(self.work_desk)
+
     def _t_jarvis_tell(self, kind: str, text: str, title: str = "", priority: str = "normal") -> dict:
         return work.enqueue(self._desk(), kind, text, title, priority)
 

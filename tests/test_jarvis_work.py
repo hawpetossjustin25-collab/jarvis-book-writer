@@ -217,3 +217,33 @@ def test_big_jobs_offer_the_queue_tools_to_small_models(box):
     for ask in ("Write chapters 4 to 6 of Midnight Rings", "research solar generators for me",
                 "make the audiobook for my book"):
         assert "jarvis_tell" in {d["name"] for d in box.select(ask)}, ask
+
+
+def _reviewed(box, text):
+    item = box.call("jarvis_tell", {"kind": "task", "text": text, "priority": "do_first"})["item"]["id"]
+    box.call("jarvis_work", {"action": "start", "item": item})
+    box.call("jarvis_work_plan", {"plan": "1. " + text, "docs": ["AGENTS.md"]})
+    box.call("jarvis_work_review", {"review": REVIEW, "docs": ["AGENTS.md"]})
+
+
+def test_an_action_asked_under_one_plan_never_runs_under_another(box, tmp_path):
+    _reviewed(box, "Sort the photos")
+    box.call("write_file", {"path": str(tmp_path / "a.txt"), "content": "a"})
+    waiting = box.gate.pending
+    box.call("jarvis_work_plan", {"plan": "1. sort them by year instead", "docs": ["AGENTS.md"]})
+    box.call("jarvis_work_review", {"review": REVIEW, "docs": ["AGENTS.md"]})  # same task, a replacement plan
+    out = box.gate.answer(True, waiting.id)
+    assert "changed while this waited" in out["result"]["error"] and not (tmp_path / "a.txt").exists()
+    assert box.call("jarvis_queue", {})["active"]["phase"] == "ready"
+
+
+def test_an_action_for_one_task_never_locks_another_tasks_plan(box, tmp_path):
+    _reviewed(box, "Sort the photos")
+    box.call("write_file", {"path": str(tmp_path / "b.txt"), "content": "b"})
+    waiting = box.gate.pending
+    box.call("jarvis_work", {"action": "pause"})
+    _reviewed(box, "Back up the books")
+    out = box.gate.answer(True, waiting.id)
+    assert "changed while this waited" in out["result"]["error"] and not (tmp_path / "b.txt").exists()
+    q = box.call("jarvis_queue", {})
+    assert q["active"]["title"].startswith("Back up") and q["active"]["phase"] == "ready"
