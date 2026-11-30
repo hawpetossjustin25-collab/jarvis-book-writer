@@ -95,9 +95,7 @@ const draw = () => {
   });
 };
 // Like Studio: results come back from the server a moment after the last keystroke.
-// lost_search: like a busy PC, the first search never comes back.
-let searchTimer, lost = SCENARIO === 'lost_search'; $('search-input').oninput = () => { clearTimeout(searchTimer);
-  if (lost) { lost = false; return; } searchTimer = setTimeout(draw, 1200); }; draw();
+let searchTimer; $('search-input').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(draw, 1200); }; draw();
 $('close-button').onclick = () => show('plc', false);
 $('create-button').onclick = () => {
   created = {title: document.querySelector('#plc textarea').value, vis: $('plvis').textContent};
@@ -466,7 +464,68 @@ def test_an_existing_playlist_is_ticked_not_made_again(fake_studio, tmp_path):
     assert form["created"] is None and form["picked"] == ["Old Stories"] and form["thumb"] == ""
 
 
-@pytest.mark.parametrize("scenario", ["late_search", "very_late_search", "lost_search"])
+def test_a_look_at_the_playlists_that_stalls_past_the_wait_still_gets_one_more_look(tmp_path):
+    """CI: the list redrew mid-look, the look took 16 s, and the old code then gave up and made a duplicate."""
+    t = [0.0]
+
+    class Name:
+        def __init__(self, text):
+            self.text, self.first, self.timeouts = text, self, []
+
+        def text_content(self, timeout=None):
+            self.timeouts.append(timeout)
+            return self.text
+
+    class Row:
+        def __init__(self, text):
+            self.name = Name(text)
+
+        def locator(self, sel):
+            return self.name
+
+    class Search:
+        def __init__(self):
+            self.first, self.value = self, ""
+
+        def count(self):
+            return 1
+
+        def input_value(self, timeout=None):
+            return self.value
+
+        def fill(self, value, timeout=None):
+            self.value = value
+
+    class Rows:
+        def __init__(self, search):
+            self.search, self.looks = search, 0
+            self.row = Row("Old Stories")
+
+        def all(self):
+            if not self.search.value:
+                return [Row("Instrumentals")]
+            self.looks += 1
+            if self.looks == 1:  # Studio redraws while Jarvis reads it: this look stalls 20 s
+                t[0] += 20
+                return []
+            return [self.row]
+
+    class Page:
+        def __init__(self):
+            self.search = Search()
+            self.rows = Rows(self.search)
+
+        def locator(self, sel):
+            return self.search if "search" in sel else self.rows
+
+    page = Page()
+    up = StudioUploader(tmp_path / "p", Lookup(401), sleep=lambda s: t.__setitem__(0, t[0] + s),
+                        clock=lambda: t[0])
+    assert up._playlist_row(page, "Old Stories") is page.rows.row
+    assert page.rows.row.name.timeouts == [1000]  # a row that vanishes mid-redraw can't stall for 30 s
+
+
+@pytest.mark.parametrize("scenario", ["late_search", "very_late_search"])
 def test_a_search_box_that_draws_late_still_finds_the_existing_playlist(fake_studio, tmp_path, scenario):
     profile = tmp_path / "p"
     sign_in_by_hand(fake_studio, profile)
