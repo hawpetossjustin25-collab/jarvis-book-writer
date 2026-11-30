@@ -482,7 +482,8 @@ class StudioUploader:
         """
         try:
             search = page.locator(SEL["playlist_search"] + VISIBLE).first
-            if search.count() and search.input_value(timeout=5000) != name[:150]:
+            search.wait_for(state="visible", timeout=5000)  # the box draws a moment after the window on slow PCs
+            if search.input_value(timeout=5000) != name[:150]:
                 search.fill(name[:150], timeout=5000)
         except Exception as exc:
             log.info("Studio playlist search failed: %s", exc)

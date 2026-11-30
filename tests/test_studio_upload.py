@@ -66,7 +66,10 @@ if (SCENARIO === 'no_custom_thumbs') document.body.insertAdjacentHTML('beforeend
 let nexts = 0, file = "", thumb = "", created = null, picked = [];
 const $ = id => document.getElementById(id), show = (id, on) => $(id).style.display = on ? (id === 'pld' ? 'contents' : 'block') : 'none';
 $('file-loader').onchange = e => thumb = e.target.files[0].name;
-$('pl-open').onclick = () => show('pld', true);
+$('pl-open').onclick = () => {
+  show('pld', true);
+  if (SCENARIO === 'late_search') { $('search-input').style.display = 'none'; setTimeout(() => { $('search-input').style.display = ''; }, 1500); }
+};
 document.querySelector('.new-playlist-button').onclick = () => show('plc', true);
 $('plvis').onclick = () => show('plvis-menu', true);
 document.querySelectorAll('#plvis-menu tp-yt-paper-item').forEach(i => i.onclick = () => {
@@ -458,6 +461,16 @@ def test_an_existing_playlist_is_ticked_not_made_again(fake_studio, tmp_path):
                                              playlist="Old Stories")["notes"] == []
     form = submitted(fake_studio)
     assert form["created"] is None and form["picked"] == ["Old Stories"] and form["thumb"] == ""
+
+
+def test_a_search_box_that_draws_late_still_finds_the_existing_playlist(fake_studio, tmp_path):
+    profile = tmp_path / "p"
+    sign_in_by_hand(fake_studio, profile)
+    fake_studio.scenario = "late_search"  # slow Windows PCs draw the playlist window before its search box
+    assert make(fake_studio, profile).upload(video(tmp_path), "T", "D", [], "private",
+                                             playlist="Old Stories")["notes"] == []
+    form = submitted(fake_studio)
+    assert form["created"] is None and form["picked"] == ["Old Stories"]
 
 
 def test_a_playlist_that_would_be_public_is_not_made_and_the_video_still_posts(fake_studio, tmp_path):
