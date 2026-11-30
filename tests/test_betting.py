@@ -11,7 +11,7 @@ from jarvis_books.assistant.betting_tools import BETTING_DECLARATIONS
 from jarvis_books.assistant.permissions import READ, SAFE, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.betting import BettingError, BettingStore, Feeds, Simulator, Tracker, TrackerClock
-from jarvis_books.betting.feeds import FeedError, MLBStats
+from jarvis_books.betting.feeds import FeedError, MLBStats, utc
 from jarvis_books.betting.odds import cents, implied, money, no_vig, profit_cents, wilson_lower
 from jarvis_books.betting.simulator import START_CENTS, five_years_before
 from jarvis_books.jobs import JobManager
@@ -327,6 +327,26 @@ def test_a_game_watched_live_stays_closed_after_midnight(env):
     assert sim.status()["mode"] == "replay"
     with pytest.raises(BettingError, match="started"):
         sim.bet("Mariners", "moneyline", "Seattle Mariners", "10")
+
+
+def test_a_day_priced_by_the_daily_learner_is_still_bettable_in_replay(env):
+    http, store, sim, key, clock = env
+    slate = _with_odds(env)  # replay day 2022-04-08 with pregame prices
+    g = sim._find_game(sim.session()["sim_date"], "Mariners")
+    store.db.execute("UPDATE odds SET fetched_at=?", (utc(g["start_utc"]).timestamp() - 3600,))  # saved pregame
+    assert sim.session()["live_since"] is None and slate["games"][0]["odds"]
+    assert sim.bet("Mariners", "moneyline", "Seattle Mariners", "10")["ticket"]
+
+
+def test_walk_forward_scores_the_newest_results(learner):
+    http, store, tr, t = learner
+    run = tr._run("kalshi")
+    for i in range(150):
+        tr._quote(run["id"], source="kalshi", market_id=f"M{i}", family="kalshi:Economics:yes", category="Economics",
+                  title="m", selection="yes", price=0.40, probability=0.40, depth=50, observed_at=t["now"] + i * 100)
+        store.db.execute("UPDATE quotes SET settled_at=?, outcome=? WHERE market_id=?",
+                         (t["now"] + i * 100 + 50, int(i % 5 != 0), f"M{i}"))
+    assert tr.walk_forward(limit=20)["tested"] == 20
 
 
 def test_a_moved_line_is_no_longer_bettable(env):
