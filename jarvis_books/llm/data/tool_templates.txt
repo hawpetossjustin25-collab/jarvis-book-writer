@@ -619,3 +619,17 @@ insaneprime_checkpoint | [save|mark] a checkpoint [on|for] my game work [saying|
 insaneprime_work_plan | [save|write down] the plan for my game task {plan:text}
 insaneprime_work_review | [save|write down] the second review for my game task {review:text}
 insaneprime_check_updates | is there a new [insaneprime|jarvis] preview [build|]
+jarvis_queue | what are you working on [right now|]
+jarvis_queue | show [me|] your [work|task|jobs] queue
+jarvis_queue | what's [next|left] on your [list|queue]
+jarvis_tell | add a task [to your queue|for you|] {text:text} | {"kind": "task"}
+jarvis_tell | [do this first|this comes first|drop everything and] {text:text} | {"kind": "task", "priority": "do_first"}
+jarvis_tell | [after that|when you're done] {text:text} | {"kind": "task"}
+jarvis_tell | i have a suggestion for you {text:text} | {"kind": "suggestion"}
+jarvis_work | pause [what you're doing|your work|that job] | {"action": "pause"}
+jarvis_work | [resume|carry on with|continue] [your work|that job|the job you paused] | {"action": "resume"}
+jarvis_work | cancel [that job|your current task] | {"action": "cancel"}
+jarvis_work | [that job is done|mark your task done] | {"action": "complete"}
+jarvis_checkpoint | [save|mark] a checkpoint [on|for] your work [saying|that] {note:text}
+jarvis_work_plan | [save|write down] the plan for your task {plan:text}
+jarvis_work_review | [save|write down] the second review for your task {review:text}

@@ -55,7 +55,7 @@ def test_tabs_and_library(window, qapp):
     win, studio, book = window
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == \
         ["Jarvis", "Chat", "Library", "Write", "Listen", "Settings", "War Room", "Publish",
-         "Workshop", "Planner", "Research", "NEXUS", "Game", "InsanePrime"]
+         "Workshop", "Planner", "Research", "NEXUS", "Game", "InsanePrime", "Tell Jarvis"]
     titles = sorted(win.book_list.item(i).text() for i in range(win.book_list.count()))
     assert len(titles) == 2 and any("Imagination" in t for t in titles)  # Jarvis keeps Justin's game's book
     rows = [win.book_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(win.book_list.count())]

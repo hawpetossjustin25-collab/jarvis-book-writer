@@ -12,13 +12,14 @@ from typing import Callable, Optional
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
+from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
                              QSplitter, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from jarvis_books.insaneprime import drafts, plan, updates, work
 from jarvis_books.insaneprime.workspace import PROJECT_FILE, InsanePrimeError, StudioHub
 from jarvis_books.studio_apps.locate import APPS, LABELS
+from jarvis_books.ui.tell_panel import TellPanel
 
 log = logging.getLogger(__name__)
 POLL_MS = 1000
@@ -59,9 +60,6 @@ class NewGameDialog(QDialog):
             self.folder.setText(d)
 
 
-PRIORITY_CHOICES = (("Normal", "normal"), ("High", "high"), ("Do first", "do_first"))
-STATUS_WORDS = {"queued": "waiting", "paused": "paused", "active": "working", "needs_user": "needs you",
-                "needs_resume": "needs resume"}
 
 
 class InsanePrimeTab(QWidget):
@@ -164,46 +162,17 @@ class InsanePrimeTab(QWidget):
         self.refresh()
 
     def _tell_panel(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        self.working = QLabel("Currently working on: nothing")
-        self.working.setWordWrap(True)
-        self.working.setStyleSheet("border: 1px solid #888; padding: 6px;")
-        lay.addWidget(self.working)
-        row = QHBoxLayout()
-        self.pause_btn = QPushButton("Pause")
-        self.pause_btn.clicked.connect(self.pause_work)
-        self.resume_btn = QPushButton("Resume")
-        self.resume_btn.clicked.connect(self.resume_work)
-        self.cancel_btn = QPushButton("Cancel selected")
-        self.cancel_btn.clicked.connect(self.cancel_work)
-        for b in (self.pause_btn, self.resume_btn, self.cancel_btn):
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self.queue_list = QListWidget()
-        self.queue_list.setMaximumHeight(120)
-        lay.addWidget(self.queue_list)
-        self.tell_text = QPlainTextEdit()
-        self.tell_text.setPlaceholderText("Tell Jarvis something about this game: a message, a task or a suggestion")
-        self.tell_text.setMaximumHeight(70)
-        lay.addWidget(self.tell_text)
-        row = QHBoxLayout()
-        self.priority = QComboBox()
-        for label, value in PRIORITY_CHOICES:
-            self.priority.addItem(label, value)
-        row.addWidget(QLabel("Priority"))
-        row.addWidget(self.priority)
-        self.tell_buttons: dict[str, QPushButton] = {}
-        for kind, label in (("message", "Send message"), ("task", "Add task"), ("suggestion", "Add suggestion")):
-            b = QPushButton(label)
-            b.clicked.connect(lambda _=False, k=kind: self.tell(k))
-            row.addWidget(b)
-            self.tell_buttons[kind] = b
-        lay.addLayout(row)
-        self.jarvis_log = QTextBrowser()
-        lay.addWidget(self.jarvis_log, 1)
-        return w
+        panel = TellPanel(lambda: self.project, lambda p: f"InsanePrime, game '{p.name}'",
+                          "Tell Jarvis something about this game: a message, a task or a suggestion",
+                          changed=self.refresh, ask=lambda title, text: self.ask(title, text),
+                          error=lambda text: self.view.setHtml(f"<p style='color:#b00020'>{html.escape(text)}</p>"),
+                          empty="nothing (open a game first)")
+        panel.told.connect(self.told.emit)
+        self.tell_panel = panel
+        for name in ("working", "pause_btn", "resume_btn", "cancel_btn", "queue_list", "tell_text", "priority",
+                     "tell_buttons", "jarvis_log", "tell", "pause_work", "resume_work", "cancel_work"):
+            setattr(self, name, getattr(panel, name))
+        return panel
 
     def _updates_panel(self) -> QWidget:
         w = QWidget()
@@ -322,7 +291,7 @@ class InsanePrimeTab(QWidget):
         self.apply_btn.setEnabled(bool(data["changes"]))
         self.reject_btn.setEnabled(bool(data["changes"]))
         self._plan = data.get("plan")
-        self._show_queue(data.get("queue"), data.get("events", []))
+        self.tell_panel.show_queue(data.get("queue"), data.get("events", []))
         st = data["status"]
         if st is None:
             return
@@ -343,44 +312,6 @@ class InsanePrimeTab(QWidget):
         nxt = f"<p><b>Next steps</b></p><ol>{todo}</ol>" if todo else ""
         self.view.setHtml(f"{nxt}<p><b>What happened</b></p><table cellpadding=3>{rows}</table>")
         self.view.setProperty("activity", True)
-
-    def _show_queue(self, q: Optional[dict], events: list[dict]) -> None:
-        has = self.project is not None
-        for b in self.tell_buttons.values():
-            b.setEnabled(has)
-        keep = self.queue_list.currentItem().data(ROLE) if self.queue_list.currentItem() else None
-        self.queue_list.clear()
-        if q is None:
-            self.working.setText("Currently working on: nothing (open a game first)")
-            for b in (self.pause_btn, self.resume_btn, self.cancel_btn):
-                b.setEnabled(False)
-            self.jarvis_log.clear()
-            return
-        active = q["active"]
-        if active:
-            cp = active.get("checkpoint") or {}
-            step = f" - step {cp.get('next_step', 0) + 1} of {len(cp['steps'])}" if cp.get("steps") else ""
-            phase = f" ({active['phase']})" if active.get("phase") else ""
-            self.working.setText(f"<b>Currently working on:</b> {html.escape(active['title'])}{phase}{step}")
-        else:
-            self.working.setText("Currently working on: nothing")
-        rows = q["needs_resume"] + q["needs_user"] + q["waiting"]
-        for it in rows:
-            label = f"[{STATUS_WORDS.get(it['status'], it['status'])}] {it['priority_label'].replace('_', ' ')} " \
-                    f"{it['kind']}: {it['title']}"
-            item = QListWidgetItem(label)
-            item.setData(ROLE, it["id"])
-            item.setToolTip(it["text"][:500])
-            self.queue_list.addItem(item)
-            if it["id"] == keep:
-                self.queue_list.setCurrentItem(item)
-        self.pause_btn.setEnabled(active is not None)
-        self.resume_btn.setEnabled(active is None and any(i["status"] in ("paused", "needs_resume", "needs_user")
-                                                          for i in rows))
-        self.cancel_btn.setEnabled(bool(rows))
-        self.jarvis_log.setHtml("".join(
-            f"<p><span style='color:#718096'>{html.escape(e['at'])}</span> <b>{html.escape(e['event'])}</b> "
-            f"{html.escape(str(e.get('title') or e.get('detail') or ''))}</p>" for e in reversed(events)))
 
     def _show_updates(self, r: Optional[dict]) -> None:
         if not r:
@@ -409,63 +340,6 @@ class InsanePrimeTab(QWidget):
             lines.append(f"Checked {html.escape(r['checked'])}")
         self.release_btn.setEnabled(bool(self._release_page))
         self.update_view.setText("<br>".join(lines))
-
-    # ---- Tell Jarvis
-    def tell(self, kind: str, text: str = "") -> bool:
-        text = (text or self.tell_text.toPlainText()).strip()
-        if self.project is None or not text:
-            return False
-        try:
-            out = work.enqueue(self.project, kind, text, priority=self.priority.currentData())
-        except InsanePrimeError as exc:
-            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
-            return False
-        self.tell_text.clear()
-        it = out["item"]
-        paused = f" It paused work item {out['paused']} at its checkpoint." if out["paused"] else ""
-        self.told.emit(f"(InsanePrime, game '{self.project.name}': the author added {it['kind']} {it['id']} with "
-                       f"priority {it['priority_label']}; it's already in the queue, don't add it again.{paused} "
-                       f"Acknowledge it in a sentence, then work through insaneprime_queue.) {text}")
-        self.refresh()
-        return True
-
-    def _picked_work(self) -> str:
-        item = self.queue_list.currentItem()
-        return item.data(ROLE) if item is not None else ""
-
-    def pause_work(self) -> bool:
-        return self._work(lambda p: work.pause(p))
-
-    def resume_work(self) -> bool:
-        def go(p):
-            q = work.queue(p)
-            pick = self._picked_work() or next((i["id"] for i in q["needs_resume"] + q["needs_user"] + q["waiting"]
-                                                if i["status"] != "queued"), "")
-            out = work.start(p, pick)
-            it = out["item"]
-            self.told.emit(f"(InsanePrime, game '{p.name}': the author pressed Resume on work item {it['id']}, "
-                           f"'{it['title']}', and it's active again. Carry on with it now: "
-                           f"{out.get('next') or 'continue from its checkpoint'}.)")
-            return out
-        return self._work(go)
-
-    def cancel_work(self) -> bool:
-        pick = self._picked_work()
-        if not pick or not self.ask("Cancel this?", "Cancel the selected request? Jarvis keeps a note of any "
-                                    "partial work."):
-            return False
-        return self._work(lambda p: work.finish(p, pick, "cancelled", "cancelled by the author in the Tell Jarvis panel"))
-
-    def _work(self, change) -> bool:
-        if self.project is None:
-            return False
-        try:
-            change(self.project)
-        except InsanePrimeError as exc:
-            self.view.setHtml(f"<p style='color:#b00020'>{html.escape(str(exc))}</p>")
-            return False
-        self.refresh()
-        return True
 
     # ---- updates
     def check_updates(self) -> bool:

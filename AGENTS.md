@@ -102,6 +102,15 @@ old file kept in notes/backups. `guides/game_making.md` holds the lessons. Tools
 the workspace. Draft paths are judged after resolving `..` and links, and everything under notes/ must stay inside
 the game. `insaneprime_check` is Outside world because Godot's import runs project code. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
 
+## Tell Jarvis queue and plan gate
+
+All of Jarvis's bigger jobs (books, upgrades, research, computer jobs) go through one persistent queue: the
+InsanePrime engine (`insaneprime/work.py`) on a `Desk` rooted at `JarvisBooks` (state in `JarvisBooks\jarvis`),
+tools `jarvis_tell/queue/work/checkpoint/work_plan/work_review` (`assistant/work_tools.py`) and the Tell Jarvis
+tab (`ui/tell_panel.py`, shared with the InsanePrime tab). While a task is active, `ToolBox.call` refuses every
+Change/Outside/System tool until its plan and second review are saved; the yes/no gate still runs after that.
+Tests: tests/test_jarvis_work.py.
+
 ## Phone app
 
 `jarvis_books/phone.py` + `jarvis_books/phone_app/` (PWA). `PhoneServer` listens on 127.0.0.1:8765 and runs phone

@@ -102,6 +102,9 @@ TOOL_LEVELS = MappingProxyType({
     "insaneprime_run": OUTSIDE, "insaneprime_open_art": OUTSIDE,
     "insaneprime_tell": SAFE, "insaneprime_queue": READ, "insaneprime_work": SAFE, "insaneprime_checkpoint": SAFE,
     "insaneprime_work_plan": SAFE, "insaneprime_work_review": SAFE, "insaneprime_check_updates": READ,
+    # Jarvis's own work queue and plan gate (books, upgrades, research, computer jobs)
+    "jarvis_tell": SAFE, "jarvis_queue": READ, "jarvis_work": SAFE, "jarvis_checkpoint": SAFE,
+    "jarvis_work_plan": SAFE, "jarvis_work_review": SAFE,
     "studio_status": READ, "studio_guide": READ, "studio_open": SAFE, "godot_check_script": READ,
     "godot_get_setting": READ, "godot_list": READ, "godot_run_tests": SAFE, "blender_scene_info": READ,
     "finished_books": READ, "godot_write_script": CHANGE, "godot_new_scene": CHANGE, "godot_set_setting": CHANGE,

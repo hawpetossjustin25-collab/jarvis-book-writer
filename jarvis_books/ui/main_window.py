@@ -38,6 +38,7 @@ from jarvis_books.ui.player import AudiobookPlayer
 from jarvis_books.ui.game import GameTab
 from jarvis_books.ui.nexus_tab import NexusTab
 from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
+from jarvis_books.ui.tell_panel import TellPanel
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
 from jarvis_books.ui.workers import Bridge, run_async, wait_for_tasks
@@ -153,6 +154,19 @@ class MainWindow(QMainWindow):
         self.insaneprime_tab = InsanePrimeTab(self.studio.insaneprime)
         self.insaneprime_tab.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.insaneprime_tab, "InsanePrime")
+        self.work_panel = TellPanel(lambda: self.studio.work_desk, lambda d: "Jarvis's work queue",
+                                    "Tell Jarvis something: a message, a task (a book, an upgrade, research, a "
+                                    "computer job) or a suggestion")
+        self.work_panel.told.connect(self._insaneprime_to_jarvis)
+        self.tabs.addTab(self.work_panel, "Tell Jarvis")
+        self.work_timer = QTimer(self)  # Jarvis moves his own work from worker threads; keep the panel current
+        self.work_timer.setInterval(3000)
+        self.work_timer.timeout.connect(lambda: self.work_panel.isVisible() and self.work_panel.refresh())
+        self.work_timer.start()
+        waiting = (self.work_panel.refresh() or {}).get("needs_resume")
+        if waiting:
+            self.statusBar().showMessage(f"Jarvis was working on '{waiting[0]['title']}' when he closed: "
+                                         "press Resume in the Tell Jarvis tab to carry on", 30000)
         self.alarms = AlarmCenter(studio.planner, self, studio.home / "alarm.wav", tell_jarvis=self._alarm_to_jarvis)
         self.job_bar = QProgressBar()
         self.job_bar.setMaximumWidth(380)
@@ -1209,15 +1223,16 @@ class MainWindow(QMainWindow):
         self._alarm_to_jarvis(f"(Game news for the author, tell them briefly in your own words.{ask}) {text}")
 
     def _insaneprime_to_jarvis(self, note: str) -> None:
-        """The author told Jarvis something in the InsanePrime tab: a voice call hears it, otherwise the chat does."""
+        """The author told Jarvis something in a Tell Jarvis panel (a game's or his own): a voice call hears it,
+        otherwise the chat does."""
         for bridge in (self.voice, self.war_voice):
             if bridge.active:
                 bridge.send_text(note)
                 return
         if not self.studio.brain.ready():
-            self.statusBar().showMessage("Saved in the game's queue; Jarvis will see it when a brain is set up", 15000)
+            self.statusBar().showMessage("Saved in the queue; Jarvis will see it when a brain is set up", 15000)
             return
-        self._chat_submit(note, for_jarvis=True)  # Jarvis runs the game queue even while Agent S has the chat
+        self._chat_submit(note, for_jarvis=True)  # Jarvis runs his queues even while Agent S has the chat
 
     def _alarm_to_jarvis(self, note: str) -> None:
         for bridge in (self.voice, self.war_voice):
@@ -2332,6 +2347,7 @@ class MainWindow(QMainWindow):
         self.nexus_tab.shutdown()
         self.game_tab.shutdown()
         self.insaneprime_tab.shutdown()
+        self.work_timer.stop()
         self.alarms.shutdown()
         wait_for_tasks()
         self.studio.close()

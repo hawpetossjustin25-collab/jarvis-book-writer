@@ -11,6 +11,7 @@ from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
 from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
 from jarvis_books.insaneprime import StudioHub
+from jarvis_books.insaneprime.work import Desk
 from jarvis_books.assistant.self_fix import SETTING as SELF_FIX_SETTING, SelfFixer
 from jarvis_books.computer.apikeys import ApiKeys
 from jarvis_books.computer.desktop import Desktop
@@ -244,6 +245,8 @@ class Studio:
         self.tools.studio_apps = self.war_tools.studio_apps = StudioApps()
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
+        self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate
+        self.tools.work_desk = self.war_tools.work_desk = self.work_desk
         self.tools.self_fix = self.war_tools.self_fix = SelfFixer(
             self.library, lambda request: self.tools.call("build_upgrade", {"request": request}),
             lambda: str(self.settings().get(SELF_FIX_SETTING, "1")) != "0")

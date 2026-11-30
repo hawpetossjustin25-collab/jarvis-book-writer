@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from jarvis_books.assistant.permissions import ASKING_NOTE, PermissionGate
+from jarvis_books.assistant.permissions import ASKING_NOTE, NEEDS_YES, PermissionGate, level_of
 from jarvis_books.assistant.game_tools import GAME_DECLARATIONS, GAME_WORDS, GameTools
 from jarvis_books.assistant.imagination_tools import IMAGINATION_DECLARATIONS, IMAGINATION_WORDS, ImaginationTools
 from jarvis_books.assistant.agent_s_tools import AGENT_S_DECLARATIONS, AGENT_S_WORDS, AgentSTools
@@ -21,6 +21,7 @@ from jarvis_books.studio_apps.api import CODE_CALLS as STUDIO_CODE_CALLS
 from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
 from jarvis_books.assistant.scout_tools import SCOUT_DECLARATIONS, SCOUT_WORDS, ScoutTools
 from jarvis_books.assistant.insaneprime_tools import INSANEPRIME_DECLARATIONS, INSANEPRIME_WORDS, InsanePrimeTools
+from jarvis_books.assistant.work_tools import WORK_DECLARATIONS, WORK_WORDS, WorkTools
 from jarvis_books.assistant.desktop_tools import DESKTOP_DECLARATIONS, DESKTOP_WORDS, DesktopTools
 from jarvis_books.assistant.planner_tools import PLANNER_DECLARATIONS, PLANNER_WORDS, PlannerTools
 from jarvis_books.assistant.nexus_tools import NEXUS_DECLARATIONS, NEXUS_WORDS, NexusTools
@@ -72,7 +73,7 @@ def _decl(name: str, description: str, props: Optional[dict] = None, required: O
 
 
 BOOK = {"type": "STRING", "description": "Book title (partial titles are fine). Omit for the open book."}
-TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "game", "insaneprime")
+TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "game", "insaneprime", "tell jarvis")
 SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "narration_speed", "auto_mute",
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
                 "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
@@ -341,7 +342,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + INSANEPRIME_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -353,7 +354,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, InsanePrimeTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -480,6 +481,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             **{d["name"]: STUDIO_WORDS for d in STUDIO_DECLARATIONS},
             **{d["name"]: SCOUT_WORDS for d in SCOUT_DECLARATIONS},
             **{d["name"]: INSANEPRIME_WORDS for d in INSANEPRIME_DECLARATIONS},
+            **{d["name"]: WORK_WORDS for d in WORK_DECLARATIONS},
         }
         if self.war_session_id is not None:  # in the War Room every War Room tool is always available
             core = core + ["war_briefing", "find_gaps", "propose_idea", "list_proposals", "decide_proposal",
@@ -498,6 +500,10 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         error = _check(decl, name, args)
         if error:
             return {"error": error}
+        if level_of(name) in NEEDS_YES:  # a task's plan and second review come before anything that needs a yes
+            blocked = self.work_gate(name)
+            if blocked:
+                return {"error": blocked}
         mode = self.gate.decide(name)
         if mode == "free":
             return self._dispatch(name, args)
