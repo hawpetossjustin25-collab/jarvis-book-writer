@@ -193,7 +193,7 @@ class Simulator:
     def save_odds(self, rows: list[dict], snap: str, games: list[dict]) -> int:
         """Match provider rows to MLB games by both team names and a start time within 6 hours; ambiguous or
         unmatched events are logged as gaps, never guessed."""
-        saved, now = 0, time.time()
+        saved, now = 0, self.now().timestamp()
         by_teams: dict[tuple, list[dict]] = {}
         for g in games:
             by_teams.setdefault((team_key(g["away"]), team_key(g["home"])), []).append(g)
@@ -299,7 +299,11 @@ class Simulator:
             g = self._find_game(s["sim_date"], game)
             if g["detailed_state"].lower().startswith(UNPLAYED):
                 raise BettingError(f"that game was {g['detailed_state'].lower()}")
-            if self.mode(s) == "live" and utc(g["start_utc"]) <= self.now():
+            start = utc(g["start_utc"])
+            # Prices captured before first pitch mean Jarvis watched this game live, so the real clock decides
+            # even after midnight turns its day into a past (replay) day.
+            caught_live = any(p["fetched_at"] < start.timestamp() for p in self.odds_for(g))
+            if (self.mode(s) == "live" or caught_live) and start <= self.now():
                 raise BettingError("that game has started, so betting on it is closed")
             stake_c = cents(stake)
             want = team_key(selection)
