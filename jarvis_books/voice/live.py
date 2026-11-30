@@ -62,6 +62,7 @@ class LiveSession:
         self._stop = threading.Event()
         self._ready = threading.Event()
         self.resume_handle: Optional[str] = None
+        self._closed_ws = None  # the socket a send found closed; later sends skip it
         self.state = "idle"
 
     def setup_message(self) -> dict:
@@ -201,11 +202,16 @@ class LiveSession:
 
     # ---- input -----------------------------------------------------------------------
     def _send(self, msg: dict) -> None:
+        """A socket Google already closed is left to _run to reconnect: the mic must not crash on it."""
         ws = self._ws
-        if ws is None:
+        if ws is None or ws is self._closed_ws:
             return
-        with self._send_lock:
-            ws.send(json.dumps(msg))
+        try:
+            with self._send_lock:
+                ws.send(json.dumps(msg))
+        except Exception as exc:
+            self._closed_ws = ws
+            log.info("live session closed while sending (%s); waiting for the reconnect", exc)
 
     def send_audio(self, pcm16: bytes) -> None:
         if self._ready.is_set() and pcm16:

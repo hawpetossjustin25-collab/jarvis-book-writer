@@ -57,6 +57,30 @@ def server(msg):
     return []
 
 
+def test_mic_audio_to_a_socket_google_closed_is_dropped_not_raised():
+    """Laptop log: 1008 closed the socket and every mic frame after it raised 'unhandled error' (396 times)."""
+
+    class Closed(Exception):
+        pass
+
+    sock = FakeSocket(server)
+    sends = []
+    s = LiveSession("wss://x", {}, "gemini-9.0-live", "You are Jarvis", [], lambda n, a: {},
+                    connect=lambda url, headers: sock, max_reconnects=0)
+    assert s.start(wait_s=5)
+
+    def closed_send(raw):
+        sends.append(raw)
+        raise Closed("received 1008 (policy violation) Requested entity was not found.")
+
+    sock.send = closed_send
+    for _ in range(5):
+        s.send_audio(b"\x00\x00" * 160)  # must not raise into the Qt mic slot
+    s.send_text("hello")
+    assert len(sends) == 1  # one try finds it closed; later frames skip it
+    s.stop()
+
+
 def test_live_session_tools_audio_transcripts_and_barge_in():
     sock = FakeSocket(server)
     audio, transcripts, tools, interrupts = [], [], [], []
