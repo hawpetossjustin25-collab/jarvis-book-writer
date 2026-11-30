@@ -134,7 +134,20 @@ def test_migration_creates_its_own_database(tmp_path):
     store = BettingStore(tmp_path)
     tables = {r["name"] for r in store.db.query("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"sessions", "games", "odds", "forecasts", "tickets", "scan_runs", "quotes", "candidates"} <= tables
-    assert store.db.query_one("PRAGMA user_version")[0] == 1 and (tmp_path / "betting.db").exists()
+    assert store.db.query_one("PRAGMA user_version")[0] == 2 and (tmp_path / "betting.db").exists()
+    store.close()
+
+
+def test_a_version_1_database_is_upgraded_in_place(tmp_path):
+    import jarvis_books.betting.store as store_mod
+    from jarvis_books.storage.db import Database
+    old = Database(tmp_path / "betting.db", migrations={1: store_mod.MIGRATIONS[1]})
+    old.execute("INSERT INTO sessions (created_at, start_date, sim_date, end_date, start_cents, balance_cents, "
+                "model_version) VALUES (1, '2021-11-30', '2022-04-07', '2026-11-30', 600000, 600000, 'v')")
+    old.close()
+    store = BettingStore(tmp_path)
+    row = store.db.query_one("SELECT * FROM sessions")
+    assert store.db.schema_version == 2 and row["live_since"] is None and row["balance_cents"] == 600000
     store.close()
 
 
@@ -325,6 +338,24 @@ def test_a_game_watched_live_stays_closed_after_midnight(env):
     clock["today"] = TODAY + dt.timedelta(days=1)
     clock["now"] = dt.datetime(2026, 12, 1, 6, tzinfo=dt.timezone.utc)
     assert sim.status()["mode"] == "replay"
+    with pytest.raises(BettingError, match="started"):
+        sim.bet("Mariners", "moneyline", "Seattle Mariners", "10")
+
+
+def test_advancing_into_today_closes_at_first_pitch_even_if_never_opened(env):
+    http, store, sim, key, clock = env
+    today, yday = TODAY.isoformat(), (TODAY - dt.timedelta(days=1)).isoformat()
+    http.games = {yday: [raw_game(9, yday, "Houston Astros", "Oakland Athletics", hour=20, ar=2, hr=1)],
+                  today: [raw_game(10, today, "Texas Rangers", "Seattle Mariners", hour=23, state="Preview",
+                                   detailed="Scheduled")]}
+    sim.start()
+    store.db.execute("UPDATE sessions SET sim_date=?", (yday,))
+    assert sim.advance()["advanced"] and sim.session()["sim_date"] == today
+    g = sim._find_game(today, "Mariners")
+    sim.save_odds(sim.feeds.odds.rows([odds_event("Texas Rangers", "Seattle Mariners", g["start_utc"])]),
+                  f"{today}T12:00:00Z", [g])  # the daily learner's pregame prices
+    clock["today"] = TODAY + dt.timedelta(days=1)
+    clock["now"] = dt.datetime(2026, 12, 1, 6, tzinfo=dt.timezone.utc)
     with pytest.raises(BettingError, match="started"):
         sim.bet("Mariners", "moneyline", "Seattle Mariners", "10")
 
