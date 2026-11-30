@@ -289,6 +289,8 @@ class Simulator:
             m = MARKET_NAMES.get(market.strip().lower())
             if not m:
                 raise BettingError("the bets here are moneyline, run line and total")
+            if not team_key(selection):
+                raise BettingError("say what to bet on: a team, or over/under for a total")
             if not str(game).strip():
                 if m == "totals":
                     raise BettingError("say which game the total is for (a team in it)")
