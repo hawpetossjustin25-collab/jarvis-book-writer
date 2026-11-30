@@ -38,6 +38,7 @@ from jarvis_books.ui.player import AudiobookPlayer
 from jarvis_books.ui.game import GameTab
 from jarvis_books.ui.nexus_tab import NexusTab
 from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
+from jarvis_books.ui.sports_tab import SportsTab
 from jarvis_books.ui.tell_panel import TellPanel
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
@@ -154,6 +155,8 @@ class MainWindow(QMainWindow):
         self.insaneprime_tab = InsanePrimeTab(self.studio.insaneprime)
         self.insaneprime_tab.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.insaneprime_tab, "InsanePrime")
+        self.sports_tab = SportsTab(self.studio.betting_sim, self.studio.betting_tracker, self.studio.api_keys)
+        self.tabs.addTab(self.sports_tab, "Sports Betting")
         self.work_panel = TellPanel(lambda: self.studio.work_desk, lambda d: "Jarvis's work queue",
                                     "Tell Jarvis something: a message, a task (a book, an upgrade, research, a "
                                     "computer job) or a suggestion")
@@ -2347,6 +2350,7 @@ class MainWindow(QMainWindow):
         self.nexus_tab.shutdown()
         self.game_tab.shutdown()
         self.insaneprime_tab.shutdown()
+        self.sports_tab.shutdown()
         self.work_timer.stop()
         self.alarms.shutdown()
         wait_for_tasks()

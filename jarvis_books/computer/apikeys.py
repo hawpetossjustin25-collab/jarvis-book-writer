@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from jarvis_books.errors import NotFound
 from jarvis_books.keystore import unseal, write_sealed
@@ -44,6 +44,11 @@ class ApiKeys:
             keys[name] = value
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_sealed(self.path, json.dumps(keys).encode())
+
+    def get(self, name: str) -> Optional[str]:
+        """A saved key for Jarvis's own code (never shown to the brain)."""
+        with self._lock:
+            return self._load().get(name) or None
 
     def remove(self, name: str) -> bool:
         with self._lock:

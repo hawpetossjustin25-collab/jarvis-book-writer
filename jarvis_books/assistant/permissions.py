@@ -112,6 +112,10 @@ TOOL_LEVELS = MappingProxyType({
     "krita_export": CHANGE, "material_maker_export": CHANGE, "send_art_to_game": CHANGE, "book_to_game": CHANGE,
     "book_rights": CHANGE, "godot_run_code": SYSTEM, "blender_run_code": SYSTEM,
     "scout_github": READ, "scout_finds": READ, "find_parts": READ, "read_part": READ, "scout_watch": SAFE,
+    "sports_games": READ, "sports_bankroll": READ, "sports_tickets": READ, "sports_explain_odds": READ,
+    "kalshi_candidates": READ, "kalshi_learner_status": READ, "kalshi_scan": READ,
+    "sports_game_start": SAFE, "sports_bet": SAFE, "sports_settle": SAFE, "sports_advance": SAFE,
+    "sports_lesson": SAFE, "kalshi_settings": SAFE,
     "scout_skip": SAFE, "take_part": CHANGE, "forget_part": CHANGE, "use_part": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })

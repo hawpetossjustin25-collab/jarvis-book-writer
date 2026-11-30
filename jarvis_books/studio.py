@@ -10,6 +10,8 @@ from typing import Optional
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
 from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
+from jarvis_books.betting import BettingStore, Feeds, Simulator, Tracker, TrackerClock
+from jarvis_books.betting.feeds import ODDS_KEY_NAME
 from jarvis_books.insaneprime import StudioHub
 from jarvis_books.insaneprime.work import Desk
 from jarvis_books.assistant.self_fix import SETTING as SELF_FIX_SETTING, SelfFixer
@@ -71,6 +73,7 @@ from jarvis_books.writer import BookWriter
 
 log = logging.getLogger(__name__)
 TOOL_BRAIN_AUTOBUILD = True  # tests turn this off so they don't spend minutes training
+BETTING_AUTOSTART = True  # the Kalshi RSI Scanner's daily learning (waits 15 minutes after start-up)
 SCOUT_AUTOSTART = True  # the GitHub scout's daily scan (it waits 10 minutes after start-up)
 LAB_AUTOSTART = True  # likewise for the Brain Lab's background rounds
 PHONE_AUTOSTART = True  # the phone app's server and secure link start with Jarvis
@@ -255,6 +258,14 @@ class Studio:
         self.scout = GitHubScout(self.tools._web, self.parts, self.library, self._scout_needs)
         self.tools.scout = self.war_tools.scout = self.scout
         self.scout_clock = ScoutClock(self.scout, lambda: self.settings()["scout"] != "0", self.telegram.notify)
+        self.betting = BettingStore(self.home)
+        self.betting_feeds = Feeds(odds_key=lambda: self.api_keys.get(ODDS_KEY_NAME))
+        self.betting_sim = Simulator(self.betting, self.betting_feeds)
+        self.betting_tracker = Tracker(self.betting, self.betting_feeds, self.betting_sim)
+        self.tools.betting_sim = self.war_tools.betting_sim = self.betting_sim
+        self.tools.betting_tracker = self.war_tools.betting_tracker = self.betting_tracker
+        self.betting_clock = TrackerClock(self.betting_tracker, lambda: self.settings()["betting_learner"] != "0",
+                                          self.telegram.notify)
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None
@@ -264,7 +275,7 @@ class Studio:
     DEFAULTS = {"voice": "Charon", "edge_voice": "en-US-AndrewNeural", "jarvis_voice": "Charon", "author": "",
                 "wake_word": "1", "voice_helper": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
-                "full_control": "0", "self_fix": "1", "scout": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
+                "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
                 "rsi": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
@@ -333,6 +344,8 @@ class Studio:
         self.research_clock.start()
         if SCOUT_AUTOSTART:
             self.scout_clock.start()
+        if BETTING_AUTOSTART:
+            self.betting_clock.start()
         if LAB_AUTOSTART:
             self.lab_clock.start()
         self.trading_clock.start()
@@ -597,12 +610,14 @@ class Studio:
         self.phone.stop()
         self.research_clock.stop()
         self.scout_clock.stop()
+        self.betting_clock.stop()
         self.lab_clock.stop()
         self.trading_clock.stop()
         self.reminder_clock.stop()
         self.memory.shutdown()
         self.jobs.shutdown(wait=False)
         self.parts.close()
+        self.betting.close()
         self.mirror.stop()
         try:
             self.mirror.flush()
