@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from typing import Optional
 
@@ -50,35 +51,72 @@ def ensure_wake_model() -> str:
 
 
 class WakeWord:
-    """openWakeWord 'hey_jarvis' detector (runs locally, nothing leaves the laptop)."""
+    """openWakeWord 'hey_jarvis' detector (runs locally, nothing leaves the laptop).
+
+    The model runs on its own thread: on a busy two-core laptop one prediction can take seconds, and running it
+    from the microphone callback froze the window. feed() only hands the sound over and reports a hit the
+    detector has found since the last call."""
 
     FRAME = 1280  # 80 ms at 16 kHz
+    MAX_BACKLOG = FRAME * 2 * 25  # 2 s: when the processor falls behind, the oldest sound is dropped
 
-    def __init__(self, threshold: float = 0.5):
+    def __init__(self, threshold: float = 0.5, model=None):
         import numpy as np
-        ensure_wake_model()
-        from openwakeword.model import Model
         self._np = np
-        try:
-            self.model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
-        except TypeError:
-            self.model = Model(wakeword_models=["hey_jarvis"])
+        if model is None:
+            ensure_wake_model()
+            from openwakeword.model import Model
+            try:
+                model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+            except TypeError:
+                model = Model(wakeword_models=["hey_jarvis"])
+        self.model = model
         self.threshold = threshold
-        self._buf = bytearray()
+        self._lock = threading.Lock()
+        self._pending = bytearray()
+        self._heard = False
+        self._wakeup = threading.Event()
+        self._closed = threading.Event()
+        self._thread = threading.Thread(target=self._listen, name="wake-word", daemon=True)
+        self._thread.start()
 
     def feed(self, pcm: bytes) -> bool:
-        self._buf.extend(pcm)
-        hit = False
-        while len(self._buf) >= self.FRAME * 2:
-            frame = self._np.frombuffer(bytes(self._buf[:self.FRAME * 2]), dtype=self._np.int16)
-            del self._buf[:self.FRAME * 2]
-            scores = self.model.predict(frame)
-            if any(v >= self.threshold for v in scores.values()):
-                hit = True
-        if hit:
-            self.model.reset()
-            self._buf.clear()
+        with self._lock:
+            self._pending.extend(pcm)
+            extra = len(self._pending) - self.MAX_BACKLOG
+            if extra > 0:
+                del self._pending[:extra + extra % 2]
+            hit, self._heard = self._heard, False
+        self._wakeup.set()
         return hit
+
+    def close(self) -> None:
+        self._closed.set()
+        self._wakeup.set()
+
+    def _next_frame(self) -> Optional[bytes]:
+        with self._lock:
+            if len(self._pending) < self.FRAME * 2:
+                return None
+            frame = bytes(self._pending[:self.FRAME * 2])
+            del self._pending[:self.FRAME * 2]
+            return frame
+
+    def _listen(self) -> None:
+        while not self._closed.is_set():
+            self._wakeup.wait(1.0)
+            self._wakeup.clear()
+            while not self._closed.is_set() and (frame := self._next_frame()) is not None:
+                try:
+                    scores = self.model.predict(self._np.frombuffer(frame, dtype=self._np.int16))
+                except Exception:
+                    log.exception("wake word detector failed on a frame")
+                    continue
+                if any(v >= self.threshold for v in scores.values()):
+                    self.model.reset()
+                    with self._lock:
+                        self._pending.clear()
+                        self._heard = True
 
 
 class VoiceBridge(QObject):
@@ -173,20 +211,26 @@ class VoiceBridge(QObject):
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
             return False  # headless tests: never open real microphones or speakers
         if not on:
-            self.wake = None
+            self._drop_wake()
             if self.session is None:
                 self._close_devices()
             return False
         try:
+            self._drop_wake()
             self.wake = WakeWord()
             self._open_devices()
             self.state.emit("waiting for 'Hey Jarvis'")
             return True
         except Exception as exc:
-            self.wake = None
+            self._drop_wake()
             self.wake_error = str(exc)
             log.warning("wake word unavailable: %s", exc)
             return False
+
+    def _drop_wake(self) -> None:
+        if self.wake is not None and hasattr(self.wake, "close"):
+            self.wake.close()
+        self.wake = None
 
     # ---- session ---------------------------------------------------------------------
     @property

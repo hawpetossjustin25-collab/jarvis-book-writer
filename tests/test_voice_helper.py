@@ -3,6 +3,7 @@ opens, starts when Windows starts, and only one Jarvis ever runs."""
 import os
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -562,3 +563,82 @@ def test_hey_jarvis_from_waiting_unmutes_before_the_chat_starts(qapp):
     bridge.muted = True
     bridge._on_mic()
     assert started == [False] and bridge.session.texts
+
+
+class _SlowWakeModel:
+    """Stands in for openWakeWord: each prediction waits for the test, like a starved two-core laptop."""
+
+    def __init__(self, hit_on=None):
+        self.go = threading.Event()
+        self.threads, self.frames, self.resets = [], 0, 0
+        self.hit_on = hit_on
+
+    def predict(self, frame):
+        self.threads.append(threading.current_thread().name)
+        self.go.wait(5)
+        self.frames += 1
+        return {"hey_jarvis": 0.9 if self.frames == self.hit_on else 0.1}
+
+    def reset(self):
+        self.resets += 1
+
+
+def _wait_for(check, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_the_wake_word_model_never_runs_on_the_window_thread():
+    from jarvis_books.ui.voice_bridge import WakeWord
+    model = _SlowWakeModel(hit_on=2)
+    wake = WakeWord(model=model)
+    try:
+        began = time.monotonic()
+        assert wake.feed(b"\x01\x00" * WakeWord.FRAME * 2) is False
+        assert time.monotonic() - began < 0.5  # the mic callback returns while the model is still busy
+        assert _wait_for(lambda: model.threads) and model.threads[0] == "wake-word"
+        model.go.set()
+        assert _wait_for(lambda: model.resets == 1)
+        assert wake.feed(b"") is True  # the hit found in the background reaches the next mic callback
+        assert wake.feed(b"") is False
+    finally:
+        wake.close()
+    assert _wait_for(lambda: not wake._thread.is_alive())
+
+
+def test_a_wake_word_backlog_drops_the_oldest_sound():
+    from jarvis_books.ui.voice_bridge import WakeWord
+    model = _SlowWakeModel()
+    wake = WakeWord(model=model)
+    try:
+        for _ in range(100):  # 8 s of sound arrives while the processor is stuck on one frame
+            wake.feed(b"\x02\x00" * WakeWord.FRAME)
+            assert len(wake._pending) <= WakeWord.MAX_BACKLOG and len(wake._pending) % 2 == 0
+        model.go.set()
+        assert _wait_for(lambda: len(wake._pending) < WakeWord.FRAME * 2)
+        assert model.frames <= 1 + WakeWord.MAX_BACKLOG // (WakeWord.FRAME * 2)
+    finally:
+        wake.close()
+
+
+def test_turning_the_wake_word_off_stops_its_thread(qapp, monkeypatch):
+    from jarvis_books.ui import voice_bridge
+    monkeypatch.setenv("QT_QPA_PLATFORM", "windows")  # let the switch through; devices are faked below
+
+    class Detector:
+        closed = False
+
+        def close(self):
+            self.closed = True
+    first, second = Detector(), Detector()
+    queue = [first, second]
+    monkeypatch.setattr(voice_bridge, "WakeWord", lambda: queue.pop(0))
+    bridge = voice_bridge.VoiceBridge(lambda **kw: None)
+    bridge._open_devices = bridge._close_devices = lambda: None
+    assert bridge.enable_wake_word(True) and bridge.wake is first
+    assert bridge.enable_wake_word(True) and first.closed and bridge.wake is second
+    assert bridge.enable_wake_word(False) is False and second.closed and bridge.wake is None
