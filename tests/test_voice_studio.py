@@ -81,6 +81,32 @@ def test_mic_audio_to_a_socket_google_closed_is_dropped_not_raised():
     s.stop()
 
 
+def test_a_socket_that_closes_before_setup_is_retried(monkeypatch):
+    """A failed setup send must still count as a failed attempt and reconnect with backoff."""
+
+    class Closed(Exception):
+        pass
+
+    connects, waits = [], []
+
+    def connect(url, headers):
+        sock = FakeSocket(server)
+        if len(connects) < 2:
+            def closed_send(raw):
+                raise Closed("received 1000 (OK)")
+            sock.send = closed_send
+        connects.append(sock)
+        return sock
+
+    import jarvis_books.voice.live as live_mod
+    monkeypatch.setattr(live_mod.time, "sleep", waits.append)
+    s = LiveSession("wss://x", {}, "gemini-9.0-live", "You are Jarvis", [], lambda n, a: {},
+                    connect=connect, max_reconnects=3)
+    assert s.start(wait_s=5)
+    assert len(connects) == 3 and waits == [2, 4]
+    s.stop()
+
+
 def test_live_session_tools_audio_transcripts_and_barge_in():
     sock = FakeSocket(server)
     audio, transcripts, tools, interrupts = [], [], [], []

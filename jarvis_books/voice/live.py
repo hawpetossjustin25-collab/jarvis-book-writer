@@ -117,7 +117,8 @@ class LiveSession:
             try:
                 self._set_state("connecting")
                 self._ws = self._connect(self.url, self.headers)
-                self._send(self.setup_message())
+                with self._send_lock:  # a failed setup must reach the retry below, not be skipped like mic audio
+                    self._ws.send(json.dumps(self.setup_message()))
                 reconnect = self._receive_loop()
                 if self._ready.is_set():
                     attempts = 0  # only a session that actually came up counts as a success
