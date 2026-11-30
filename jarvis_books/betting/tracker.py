@@ -339,22 +339,30 @@ class Tracker:
                 "warning": "Ranked from past results only. These can lose; Jarvis never places a bet."}
 
     def walk_forward(self, limit: int = 5000) -> dict:
-        """Score the learner the honest way: each settled quote predicted only from quotes settled before it."""
+        """Score the learner the honest way: each outcome is predicted at its first quote, from outcomes that had
+        already settled when that quote was seen (the same rule rank() uses)."""
         rows = [dict(r) for r in self.db.query(
-            f"SELECT source, family, {BUCKET_SQL} AS b, probability, outcome, settled_at, observed_at FROM quotes "
-            "WHERE outcome IS NOT NULL ORDER BY settled_at LIMIT ?", (limit,))]
+            f"SELECT source, family, {BUCKET_SQL} AS b, probability, outcome, settled_at, observed_at FROM quotes q "
+            "WHERE outcome IS NOT NULL AND id = (SELECT MIN(id) FROM quotes p WHERE p.source=q.source AND "
+            "p.market_id=q.market_id AND p.selection=q.selection AND p.line IS q.line) "
+            "ORDER BY observed_at LIMIT ?", (limit,))]
+        settled = sorted(rows, key=lambda r: r["settled_at"])
         seen: dict[tuple, list[int]] = {}
         learned = market = 0.0
-        n = 0
+        n = i = 0
         for r in rows:
-            k = (r["source"], r["family"], r["b"])
-            w, c = seen.get(k, [0, 0])
+            while i < len(settled) and settled[i]["settled_at"] < r["observed_at"]:
+                done = settled[i]
+                k = (done["source"], done["family"], done["b"])
+                w, c = seen.get(k, [0, 0])
+                seen[k] = [w + done["outcome"], c + 1]
+                i += 1
+            w, c = seen.get((r["source"], r["family"], r["b"]), [0, 0])
             if c:
                 est = (w + 1) / (c + 2)
                 learned += (est - r["outcome"]) ** 2
                 market += (r["probability"] - r["outcome"]) ** 2
                 n += 1
-            seen[k] = [w + r["outcome"], c + 1]
         return {"tested": n, "learner_brier": round(learned / n, 4) if n else None,
                 "price_brier": round(market / n, 4) if n else None,
                 "verdict": "not enough settled results yet" if n < 100 else (
