@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
@@ -169,12 +170,22 @@ def clean_env(scratch: Path) -> dict:
     return env
 
 
+CREATE_NO_WINDOW = 0x08000000
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+# Upgrade test runs take turns: two at once on a 2-core laptop starved the window for 20-30 s at a time.
+_TEST_RUN_LOCK = threading.Lock()
+
+
+def _test_process_flags() -> int:
+    """No console window, and below normal priority so the window, voice and mic keep the processor first."""
+    return CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
+
+
 def _pytest(python: str, root: Path, env: dict, args: list[str], timeout_s: int) -> tuple[int, str]:
     try:
         done = subprocess.run([python, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args], cwd=str(root),
                               env=env, capture_output=True, text=True, timeout=timeout_s,
-                              encoding="utf-8", errors="replace",
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              encoding="utf-8", errors="replace", creationflags=_test_process_flags())
     except subprocess.TimeoutExpired:
         return -1, f"took longer than {timeout_s} seconds"
     return done.returncode, done.stdout + done.stderr
@@ -205,7 +216,7 @@ def run_tests(root: Path, python: str = sys.executable, timeout_s: int = TEST_TI
     if not files:
         return False, "no tests found under tests/"
     passed, failed = [], []
-    with tempfile.TemporaryDirectory(prefix="jb-upgrade-") as scratch:
+    with _TEST_RUN_LOCK, tempfile.TemporaryDirectory(prefix="jb-upgrade-") as scratch:
         env = clean_env(Path(scratch))
         for f in files:
             rel = f.relative_to(root).as_posix()
@@ -263,8 +274,7 @@ def routing_score(root: Path, cases: Path, python: str = sys.executable, timeout
         try:
             done = subprocess.run([python, "-c", ROUTING_PROBE, str(cases)], cwd=str(root),
                                   env=clean_env(Path(scratch)), capture_output=True, text=True, timeout=timeout_s,
-                                  encoding="utf-8", errors="replace",
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                  encoding="utf-8", errors="replace", creationflags=_test_process_flags())
         except subprocess.TimeoutExpired:
             return {"error": f"the tool test took longer than {timeout_s} seconds"}
     lines = done.stdout.strip().splitlines()

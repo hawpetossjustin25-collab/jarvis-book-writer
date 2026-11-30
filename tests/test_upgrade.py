@@ -595,7 +595,37 @@ def test_upgrade_tests_run_without_opening_a_console_window(monkeypatch, tmp_pat
         return SimpleNamespace(returncode=0, stdout="1 passed", stderr="")
     monkeypatch.setattr(upgrade.subprocess, "run", fake_run)
     assert upgrade._pytest(sys.executable, tmp_path, {}, [], 5) == (0, "1 passed")
-    assert seen["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    assert seen["creationflags"] == (0 if sys.platform != "win32" else
+                                     subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+    monkeypatch.setattr(upgrade.sys, "platform", "win32")
+    upgrade._pytest(sys.executable, tmp_path, {}, [], 5)
+    assert seen["creationflags"] == 0x08000000 | 0x00004000  # no console, below normal priority
+
+
+def test_two_upgrades_run_their_tests_one_after_the_other(monkeypatch, tmp_path):
+    """Laptop log: two upgrade jobs ran full test suites at once and the window froze for 20-33 s."""
+    from jarvis_books import upgrade
+    for name in ("a", "b"):
+        (tmp_path / name / "tests").mkdir(parents=True)
+        (tmp_path / name / "tests" / "test_x.py").write_text("def test_x():\n    pass\n")
+    running, overlap = [], []
+
+    def fake_pytest(python, root, env, args, timeout_s):
+        running.append(root)
+        if len(running) > 1:
+            overlap.append(list(running))
+        threading.Event().wait(0.2)
+        running.remove(root)
+        return 0, "1 passed"
+    monkeypatch.setattr(upgrade, "_pytest", fake_pytest)
+    results = []
+    threads = [threading.Thread(target=lambda r=tmp_path / n: results.append(run_tests(r))) for n in ("a", "b")]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(10)
+    assert [ok for ok, _ in results] == [True, True]
+    assert overlap == []
 
 
 def test_an_excerpt_keeps_the_head_and_the_lines_around_each_change_and_marks_the_cuts():
