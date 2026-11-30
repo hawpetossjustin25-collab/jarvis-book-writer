@@ -449,6 +449,8 @@ class Simulator:
             if not nxt:
                 return {"advanced": False, "why": "MLB hasn't scheduled any more games yet", **self.status()}
             self.db.execute("UPDATE sessions SET sim_date=? WHERE id=?", (nxt, s["id"]))
+            if nxt >= self.today().isoformat():
+                self._mark_live({**s, "sim_date": nxt})
             return {"advanced": True, "settled": settled["settled"], **self.status()}
 
     # ---- numbers ----------------------------------------------------------------------------
