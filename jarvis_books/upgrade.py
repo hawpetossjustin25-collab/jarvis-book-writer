@@ -465,6 +465,10 @@ class Upgrader:
                 continue
             progress(busy + 0.03, f"Running every test on the copy (try {tries})")
             ok, output = self.runner(copy)
+            if self._stopped(cancel):  # stopped while waiting its turn or testing: never saved as ready
+                return self.library.update_upgrade(upgrade_id, status="stopped", summary=summary, files=changed,
+                                                   test_output=f"stopped by the author after {tries} tries\n"
+                                                               + output[-3000:])
             if ok:
                 ok, verdict = self.compare(self.root, copy)
                 output = output + "\n" + verdict if ok else verdict + "\n" + output

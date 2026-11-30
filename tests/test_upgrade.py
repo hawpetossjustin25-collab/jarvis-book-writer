@@ -294,6 +294,14 @@ def test_a_build_pauses_between_tries_while_the_brain_lab_has_its_turn(library, 
     assert u["status"] == "ready" and resting == [(30, 1)] and up.resting == 0 and up.tries_done == 1
 
 
+def test_an_upgrade_stopped_while_its_tests_ran_is_not_saved_as_ready(library, app, tmp_path):
+    cancel = threading.Event()
+    up = make(library, app, tmp_path, ScriptedEngine(GOOD))
+    up.runner = lambda root: (cancel.set(), (True, "1 passed"))[1]  # stopped while waiting for its turn
+    u = up.build(up.start("hello")["id"], cancel=cancel)
+    assert u["status"] == "stopped" and "stopped by the author after 1 tries" in u["test_output"]
+
+
 def test_the_author_can_stop_a_build(library, app, tmp_path):
     cancel = threading.Event()
     up = make(library, app, tmp_path, ScriptedEngine(*numbered(3)))
