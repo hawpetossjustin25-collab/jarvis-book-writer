@@ -480,9 +480,13 @@ class StudioUploader:
         Studio only draws the playlists in view, so search for the name first. The search runs on YouTube's
         servers a moment after the last keystroke, so type it once and give the results wait_ms to come back.
         On slow PCs the search box draws late (up to box_ms), so keep looking for it instead of giving up.
+        If the list still shows playlists that don't match the name when the wait is over, the search never
+        ran (a busy PC can lose it), so type it once more before deciding the playlist doesn't exist.
         """
         start = self.clock()
+        query = name[:150]
         results_by = None  # set once the box holds the name
+        retyped = False
         while True:
             row = self._shown_row(page, name)
             if row is not None:
@@ -492,16 +496,38 @@ class StudioUploader:
                 try:
                     search = page.locator(SEL["playlist_search"] + VISIBLE).first
                     if search.count():
-                        if search.input_value(timeout=2000) != name[:150]:
-                            search.fill(name[:150], timeout=5000)
+                        if search.input_value(timeout=2000) != query:
+                            search.fill(query, timeout=5000)
                         results_by = self.clock() + wait_ms / 1000
                 except Exception as exc:
                     log.info("Studio playlist search failed: %s", exc)
                 if results_by is None and now > start + (box_ms + wait_ms) / 1000:
                     return None
             elif now > results_by:
-                return None
+                if retyped or not self._unsearched(page, query):
+                    return None
+                log.info("Studio's playlist list didn't change after the search; typing it again")
+                retyped = True
+                try:
+                    search = page.locator(SEL["playlist_search"] + VISIBLE).first
+                    search.fill("", timeout=5000)
+                    search.fill(query, timeout=5000)
+                except Exception as exc:
+                    log.info("Studio playlist search failed: %s", exc)
+                results_by = self.clock() + wait_ms / 1000
             self.sleep(min(self.poll_s, 0.5))
+
+    def _unsearched(self, page, query: str) -> bool:
+        """True when the list still shows a playlist whose name doesn't contain the search words."""
+        words = query.lower().split()
+        for row in page.locator(SEL["playlist_row"] + VISIBLE).all():
+            try:
+                shown = (row.locator(SEL["playlist_row_name"]).first.text_content() or "").lower()
+            except Exception:
+                continue
+            if any(w not in shown for w in words):
+                return True
+        return False
 
     def _shown_row(self, page, name: str):
         for row in page.locator(SEL["playlist_row"] + VISIBLE).all():

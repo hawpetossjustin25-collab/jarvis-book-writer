@@ -95,7 +95,9 @@ const draw = () => {
   });
 };
 // Like Studio: results come back from the server a moment after the last keystroke.
-let searchTimer; $('search-input').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(draw, 1200); }; draw();
+// lost_search: like a busy PC, the first search never comes back.
+let searchTimer, lost = SCENARIO === 'lost_search'; $('search-input').oninput = () => { clearTimeout(searchTimer);
+  if (lost) { lost = false; return; } searchTimer = setTimeout(draw, 1200); }; draw();
 $('close-button').onclick = () => show('plc', false);
 $('create-button').onclick = () => {
   created = {title: document.querySelector('#plc textarea').value, vis: $('plvis').textContent};
@@ -464,7 +466,7 @@ def test_an_existing_playlist_is_ticked_not_made_again(fake_studio, tmp_path):
     assert form["created"] is None and form["picked"] == ["Old Stories"] and form["thumb"] == ""
 
 
-@pytest.mark.parametrize("scenario", ["late_search", "very_late_search"])
+@pytest.mark.parametrize("scenario", ["late_search", "very_late_search", "lost_search"])
 def test_a_search_box_that_draws_late_still_finds_the_existing_playlist(fake_studio, tmp_path, scenario):
     profile = tmp_path / "p"
     sign_in_by_hand(fake_studio, profile)
