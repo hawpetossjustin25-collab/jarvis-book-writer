@@ -237,10 +237,20 @@ class Simulator:
     def _game_start(game: dict) -> str:
         return iso(utc(game["start_utc"]))
 
+    def _mark_live(self, s: dict) -> None:
+        """Remember the first game day this game was played live: from then on the real clock closes betting,
+        even after midnight turns a live day into a past one."""
+        if not s.get("live_since"):
+            self.db.execute("UPDATE sessions SET live_since=? WHERE id=? AND live_since IS NULL",
+                            (s["sim_date"], s["id"]))
+            s["live_since"] = s["sim_date"]
+
     def slate(self) -> dict:
         s = self._need_session()
         day = s["sim_date"]
         live = self.mode(s) == "live"
+        if live:
+            self._mark_live(s)
         self._history_for(day)
         self.ensure_days(dt.date.fromisoformat(day), dt.date.fromisoformat(day))
         games = self._games_on(day)
@@ -305,11 +315,10 @@ class Simulator:
             g = self._find_game(s["sim_date"], game)
             if g["detailed_state"].lower().startswith(UNPLAYED):
                 raise BettingError(f"that game was {g['detailed_state'].lower()}")
+            if self.mode(s) == "live":
+                self._mark_live(s)
             start = utc(g["start_utc"])
-            # Prices captured before first pitch mean Jarvis watched this game live, so the real clock decides
-            # even after midnight turns its day into a past (replay) day.
-            caught_live = any(p["fetched_at"] < start.timestamp() for p in self.odds_for(g))
-            if (self.mode(s) == "live" or caught_live) and start <= self.now():
+            if s.get("live_since") and s["sim_date"] >= s["live_since"] and start <= self.now():
                 raise BettingError("that game has started, so betting on it is closed")
             stake_c = cents(stake)
             want = team_key(selection)

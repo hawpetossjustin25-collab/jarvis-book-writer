@@ -20,7 +20,8 @@ MIGRATIONS = {1: """
         balance_cents INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'active',
         model_version TEXT NOT NULL,
-        lessons_on INTEGER NOT NULL DEFAULT 1
+        lessons_on INTEGER NOT NULL DEFAULT 1,
+        live_since TEXT
     );
     CREATE TABLE games (
         game_pk INTEGER PRIMARY KEY,
