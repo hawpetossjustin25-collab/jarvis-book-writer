@@ -20,8 +20,7 @@ MIGRATIONS = {1: """
         balance_cents INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'active',
         model_version TEXT NOT NULL,
-        lessons_on INTEGER NOT NULL DEFAULT 1,
-        live_since TEXT
+        lessons_on INTEGER NOT NULL DEFAULT 1
     );
     CREATE TABLE games (
         game_pk INTEGER PRIMARY KEY,
@@ -178,7 +177,10 @@ MIGRATIONS = {1: """
         UNIQUE (day, quote_id, model_version)
     );
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-"""}
+""",
+    2: """
+    ALTER TABLE sessions ADD COLUMN live_since TEXT;
+    """}
 
 
 class BettingStore:
