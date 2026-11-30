@@ -77,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         from jarvis_books import autostart
         from jarvis_books.ui.background import VoiceTray
         if VoiceTray.available():
-            tray = VoiceTray(window.show_from_background, window.quit_app, window.set_listening, window)
+            tray = VoiceTray(window.show_from_background, window.quit_app, window.set_listening, window,
+                             set_muted=window.set_muted)
             window.attach_tray(tray)
             window.autostart_sync = autostart.sync
             app.setQuitOnLastWindowClosed(False)

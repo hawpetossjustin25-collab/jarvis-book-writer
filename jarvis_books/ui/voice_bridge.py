@@ -87,6 +87,7 @@ class VoiceBridge(QObject):
     tool_used = pyqtSignal(str, str)
     level = pyqtSignal(float)
     external_barge = pyqtSignal()  # the user talked over the audiobook: the window pauses it
+    muted_changed = pyqtSignal(bool)
     _audio_in = pyqtSignal(bytes)
     _interrupt = pyqtSignal()
     _state_in = pyqtSignal(str)
@@ -102,7 +103,10 @@ class VoiceBridge(QObject):
         self._out = bytearray()
         self.wake: Optional[WakeWord] = None
         self.wake_error = ""
-        self.muted = False
+        self._muted = False
+        self.unmute_detector = WakeWord  # while muted only this on-device detector hears the mic
+        self._unmute_wake = None
+        self._unmute_error = ""
         self.external_playing = lambda: False  # other app audio (the audiobook) is playing out loud
         self.gate = DuplexGate(IN_RATE)
         self.aec = EchoCanceller.create(IN_RATE, OUT_RATE)
@@ -140,6 +144,29 @@ class VoiceBridge(QObject):
         self.source = self.sink = None
         self.mic_io = self.sink_io = None
         self._out.clear()
+
+    # ---- mute ----------------------------------------------------------------------
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    @muted.setter
+    def muted(self, on: bool) -> None:
+        on = bool(on)
+        if on != self._muted:
+            self._muted = on
+            self.muted_changed.emit(on)
+
+    def _heard_unmute(self, pcm: bytes) -> bool:
+        """'Hey Jarvis' while muted turns the mic back on. Only the local detector listens; nothing is sent."""
+        detector = self.wake or self._unmute_wake
+        if detector is None and not self._unmute_error:
+            try:
+                detector = self._unmute_wake = self.unmute_detector()
+            except Exception as exc:
+                self._unmute_error = str(exc)
+                log.warning("can't listen for 'Hey Jarvis' while muted: %s", exc)
+        return detector is not None and detector.feed(pcm)
 
     # ---- wake word -----------------------------------------------------------------
     def enable_wake_word(self, on: bool) -> bool:
@@ -246,6 +273,7 @@ class VoiceBridge(QObject):
         if self.session is not None:
             self._route_mic(data, time.monotonic())
         elif self.wake is not None and self.wake.feed(data):
+            self.muted = False  # he called Jarvis, so he wants to be heard
             try:
                 self.start()
                 self.session.send_text("(The user just said 'Hey Jarvis'. Greet them briefly.)")
@@ -258,6 +286,10 @@ class VoiceBridge(QObject):
         book = not jarvis and bool(self.external_playing())
         self.gate.set_playing(jarvis or book, now)
         if self.muted:
+            if not jarvis and self._heard_unmute(data):
+                self.muted = False
+                self.session.send_text("(The user said 'Hey Jarvis' to turn the microphone back on. Say briefly "
+                                       "that you can hear them again.)")
             return
         out, barged = self.gate.feed(data)
         if barged:
