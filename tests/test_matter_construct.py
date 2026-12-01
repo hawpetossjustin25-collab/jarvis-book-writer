@@ -79,7 +79,8 @@ def test_a_default_building_is_made_of_real_parts_and_is_geometry_valid():
     grid = (spec.bays_x + 1) * (spec.bays_y + 1)
     c = r["by_class"]
     assert c["footing"] == grid and c["column"] == grid * spec.storeys and c["beam"] == (spec.bays_y + 1) * 3
-    assert c["stair"] == spec.storeys - 1 and c["door"] == 1 and c["roof"] == 1 and c["floor slab"] == 2
+    assert c["stair"] == spec.storeys - 1 and c["door"] == 1 and c["roof"] == 1
+    assert c["floor slab"] == 8  # 2 floors, each in 4 pieces around its stair opening
     assert r["extent_m"][:2] == [20.0, 12.0] and r["mass_kg"] > 0 and "not a structural safety" in r["note"]
     for o in _part(d, "window") + _part(d, "door"):
         assert d.part(o.host).box.contains(o.box)
@@ -330,3 +331,29 @@ def test_jarvis_designs_checks_and_exports_behind_the_right_permissions(library,
 def test_quantities_work_as_settings():
     d = K.compile_building(K.BuildingSpec.of({"width": Quantity(20, "m")}))
     assert K.check(d)["extent_m"][0] == 20.0
+
+
+def test_stairs_come_up_through_an_opening_in_the_floor_above():
+    d = K.compile_building(K.BuildingSpec(storeys=3))
+    assert K.check(d)["status"] == "geometry valid"
+    for st in _part(d, "stair"):
+        above = [p for p in d.parts if p.cls == "floor slab" and p.storey == st.storey + 1]
+        assert any(abs(p.box.hi[2] - st.box.hi[2]) <= TOL for p in above)  # it reaches the floor level
+        assert all(p.box.overlap(st.box) == 0 for p in above)  # through the opening, not into the slab
+    solid = K.compile_building(K.BuildingSpec(storeys=2))
+    pieces = [p for p in solid.parts if p.key.startswith("S1:")]
+    solid.parts = [p for p in solid.parts if p not in pieces]
+    solid.parts.append(K.Part("S1", "floor slab", Box(pieces[0].box.lo, (20.0, 12.0, pieces[0].box.hi[2])),
+                              "reinforced concrete", 1))
+    assert any("ST0 (stair) and S1 (floor slab) overlap" in p for p in K.check(solid)["problems"])
+    st = _part(solid, "stair")[0]
+    st.box = Box(st.box.lo, (st.box.hi[0], st.box.hi[1], pieces[0].box.lo[2]))  # stops under a solid floor
+    assert "stair ST0 doesn't come up through an opening to the floor above" in K.check(solid)["problems"]
+
+
+def test_capitalised_materials_get_their_span_limits():
+    assert any("steel girders are limited to 60 m" in p
+               for p in K.check(K.compile_bridge(K.BridgeSpec(spans=1, material="Steel")))["problems"])
+    d = K.compile_building(K.BuildingSpec(width="40 m", bays_x=2, frame="Timber", walls=" Masonry "))
+    assert d.spec["frame"] == "timber" and d.spec["walls"] == "masonry"
+    assert any("timber is limited to 15 m" in p for p in K.check(d)["problems"])

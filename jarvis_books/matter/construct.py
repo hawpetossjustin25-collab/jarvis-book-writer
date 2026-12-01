@@ -134,7 +134,7 @@ def compile_building(spec: BuildingSpec) -> Design:
         raise ValidationError(f"a {H:g} m storey leaves no room under the slab and beams for a 2.1 m door")
     xs = [min(max(i * W / bx - c / 2, 0.0), W - c) for i in range(bx + 1)]  # column lo x on each grid line
     ys = [min(max(j * D / by - c / 2, 0.0), D - c) for j in range(by + 1)]
-    d = Design("building", asdict(spec))
+    d = Design("building", {**asdict(spec), "frame": frame, "walls": walls})
     add = d.parts.append
     f = 3 * c
     for i, x in enumerate(xs):
@@ -153,7 +153,17 @@ def compile_building(spec: BuildingSpec) -> Design:
                 add(Part(f"C{s}.{i}.{j}", "column", _box(x, y, base, x + c, y + c, top - bd), frame, s))
         for j, y in enumerate(ys):
             add(Part(f"B{s}.{j}", "beam", _box(xs[0], y, top - bd, xs[-1] + c, y + c, top), frame, s))
-        add(Part(f"S{s + 1}", "roof" if s == n - 1 else "floor slab", _box(0, 0, top, W, D, top + sl), frame, s + 1))
+        run = 0.28 * round(H / 0.175)  # 175 mm risers, 280 mm treads
+        sx0, sy0 = xs[0] + c + 0.2, ys[0] + c + 0.3
+        stair = spec.stairs and s < n - 1
+        if stair:  # the slab above gets an opening the stair comes up through
+            hx, hy = (sx0, sx0 + run), (sy0, sy0 + 1.2)
+            pieces = [(0, 0, W, hy[0]), (0, hy[1], W, D), (0, hy[0], hx[0], hy[1]), (hx[1], hy[0], W, hy[1])]
+            for k, (x0, y0, x1, y1) in enumerate(pieces):
+                add(Part(f"S{s + 1}:{k}", "floor slab", _box(x0, y0, top, x1, y1, top + sl), frame, s + 1))
+        else:
+            add(Part(f"S{s + 1}", "roof" if s == n - 1 else "floor slab", _box(0, 0, top, W, D, top + sl), frame,
+                     s + 1))
         for side, (y0, y1) in (("front", (ys[0], ys[0] + t)), ("back", (ys[-1] + c - t, ys[-1] + c))):
             for i in range(bx):
                 x0, x1 = xs[i] + c, xs[i + 1]
@@ -174,10 +184,8 @@ def compile_building(spec: BuildingSpec) -> Design:
         for side, (x0, x1) in (("left", (xs[0], xs[0] + t)), ("right", (xs[-1] + c - t, xs[-1] + c))):
             for j in range(by):
                 add(Part(f"W{s}.{side}.{j}", "wall", _box(x0, ys[j] + c, base, x1, ys[j + 1], top), walls, s))
-        if spec.stairs and s < n - 1:
-            run = 0.28 * round(H / 0.175)  # 175 mm risers, 280 mm treads
-            x0, y0 = xs[0] + c + 0.2, ys[0] + c + 0.3
-            add(Part(f"ST{s}", "stair", _box(x0, y0, base, x0 + run, y0 + 1.2, top), frame, s))  # runs along x
+        if stair:  # runs along x, up through the opening to the next floor
+            add(Part(f"ST{s}", "stair", _box(sx0, sy0, base, sx0 + run, sy0 + 1.2, top + sl), frame, s))
     return d
 
 
@@ -221,7 +229,7 @@ def compile_bridge(spec: BridgeSpec) -> Design:
         _material(spec.support_material, "support material")
     if g * gw > W:
         raise ValidationError(f"{g} girders {gw:g} m wide don't fit under a {W:g} m deck")
-    d = Design("bridge", asdict(spec))
+    d = Design("bridge", {**asdict(spec), "material": gm, "deck_material": dm, "support_material": sm})
     add = d.parts.append
     ys = [W * (k + 0.5) / g - gw / 2 for k in range(g)]
     support_top = cl - br
@@ -245,9 +253,22 @@ def compile_bridge(spec: BridgeSpec) -> Design:
 
 
 # ---- validation -------------------------------------------------------------------------------------------
+def _slab(p: Part) -> str:
+    """The slab a piece belongs to ('S2' for 'S2:0'); a slab split around an opening is one slab."""
+    return p.key.split(":")[0] if p.cls in ("floor slab", "roof") and ":" in p.key else ""
+
+
+def _same_slab(p: Part, q: Part) -> bool:
+    return q is not p and _slab(p) == _slab(q) != ""
+
+
 def _supported(parts: list[Part]) -> set[str]:
     """Keys with a path down to the ground through parts they rest on (openings hang on their wall)."""
     ok = {p.key for p in parts if CLASSES[p.cls][2]}
+    pieces: dict[str, list[Part]] = {}
+    for p in parts:
+        if _slab(p):
+            pieces.setdefault(_slab(p), []).append(p)
     hosts = {p.key: p.host for p in parts if p.host}
     by_z: dict[int, list[Part]] = {}
     for p in parts:
@@ -265,7 +286,8 @@ def _supported(parts: list[Part]) -> set[str]:
                 continue
             z = round(p.box.lo[2] / TOL)
             below = by_z.get(z, []) + by_z.get(z - 1, []) + by_z.get(z + 1, [])
-            if any(q.key in ok and p.box.rests_on(q.box) for q in below):
+            if any(q.key in ok and p.box.rests_on(q.box) for q in below) or any(
+                    q.key in ok and _same_slab(p, q) and p.box.joins(q.box) for q in pieces.get(_slab(p), ())):
                 ok.add(p.key)
                 changed = True
     return ok
@@ -282,6 +304,10 @@ def supports_of(parts: list[Part]) -> list[tuple[str, str]]:
         for q in tops.get(z, []) + tops.get(z - 1, []) + tops.get(z + 1, []):
             if q is not p and not p.host and p.box.rests_on(q.box):
                 out.append((q.key, p.key))
+    for a in parts:
+        for b in parts:
+            if a.key < b.key and _same_slab(a, b) and a.box.joins(b.box):
+                out.append((a.key, b.key))
     return sorted(set(out))
 
 
@@ -341,6 +367,10 @@ def _rules(d: Design) -> list[str]:
             out.append(f"slabs span {bay_y:.1f} m between beam lines; the limit is {SLAB_SPAN:g} m")
         if not any(p.cls == "door" for p in d.parts):
             out.append("the building has no door")
+        floors = [p for p in d.parts if p.cls in ("floor slab", "roof")]
+        for st in (p for p in d.parts if p.cls == "stair"):
+            if not any(abs(f.box.hi[2] - st.box.hi[2]) <= TOL and f.box.joins(st.box) for f in floors):
+                out.append(f"stair {st.key} doesn't come up through an opening to the floor above")
         if s["storeys"] > 1 and sum(p.cls == "stair" for p in d.parts) < s["storeys"] - 1:
             out.append("not every storey has a stair up to the next")
     else:

@@ -60,6 +60,17 @@ class Box:
         dy = min(self.hi[1], other.hi[1]) - max(self.lo[1], other.lo[1])
         return dx > 0 and dy > 0 and dx * dy >= MIN_AREA
 
+    def joins(self, other: "Box") -> bool:
+        """Side by side: one face against one of `other`'s over a real area (not just an edge)."""
+        for a in range(3):
+            if abs(self.hi[a] - other.lo[a]) <= TOL or abs(other.hi[a] - self.lo[a]) <= TOL:
+                b, c = [k for k in range(3) if k != a]
+                db = min(self.hi[b], other.hi[b]) - max(self.lo[b], other.lo[b])
+                dc = min(self.hi[c], other.hi[c]) - max(self.lo[c], other.lo[c])
+                if db > TOL and dc > TOL and db * dc >= MIN_AREA:
+                    return True
+        return False
+
     def corners(self) -> list[tuple[float, float, float]]:
         return [(x, y, z) for z in (self.lo[2], self.hi[2]) for y in (self.lo[1], self.hi[1])
                 for x in (self.lo[0], self.hi[0])]
