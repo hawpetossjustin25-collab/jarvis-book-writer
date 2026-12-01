@@ -11,7 +11,7 @@ from jarvis_books.assistant.permissions import CHANGE, READ, SAFE, PermissionGat
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.jobs import JobManager
-from jarvis_books.matter import MatterGame
+from jarvis_books.matter import MatterClock, MatterGame
 from jarvis_books.matter import data as D
 from jarvis_books.matter.model import SCHEMA_VERSION
 from jarvis_books.matter.store import MatterStore
@@ -203,6 +203,26 @@ def test_worlds_saved_before_the_model_get_their_regions_on_resume(tmp_path, clo
     g2.close()
 
 
+def test_the_background_clock_backs_up_and_upgrades_an_old_save_before_catching_up(tmp_path, clock):
+    path = tmp_path / "matter.db"
+    g = MatterGame(path, clock=lambda: clock["now"], seed=2)
+    g.start()
+    with g.store.db.transaction() as con:
+        con.execute("DELETE FROM entities")
+        con.execute("DELETE FROM entity_history")
+    g.close()
+    clock["now"] += DAY * 3
+    g2 = MatterGame(path, clock=lambda: clock["now"], seed=2)  # Jarvis opens: only the clock runs, no start()
+    MatterClock(g2).tick()
+    autos = [b["backup"] for b in g2.backups()]
+    assert autos == ["auto-day0-" + autos[0].split("-", 2)[2]]  # saved before the 3 days were applied
+    assert g2.state["day"] == 3 and len(g2.model.find(type="region", limit=100)) == len(D.REGIONS)
+    MatterClock(g2).tick()
+    g2.start()
+    assert len(g2.backups()) == 1  # once per run
+    g2.close()
+
+
 def test_the_integrity_test_finds_damage_and_sends_it_for_review(tmp_path, game, clock):
     q = QualityEngine(QualityStore(tmp_path / "quality.db"), game, clock=lambda: clock["now"])
     assert q.run("world model")["complete"]
@@ -238,6 +258,22 @@ def test_backups_are_checked_before_they_replace_the_world(game, clock, tmp_path
         game.restore_backup("empty.db")
     with pytest.raises(ValidationError, match="no backup file"):
         game.restore_backup("missing.db")
+    partial = game.backup_dir / "partial.db"
+    game.store.backup(partial)
+    con = sqlite3.connect(partial)
+    con.execute("DROP TABLE businesses")
+    con.commit()
+    con.close()
+    with pytest.raises(ValidationError, match="missing part of the save: businesses"):
+        game.restore_backup("partial.db")
+    hollow = game.backup_dir / "hollow.db"
+    game.store.backup(hollow)
+    con = sqlite3.connect(hollow)
+    con.execute("UPDATE world SET state='{\"day\": 0}'")
+    con.commit()
+    con.close()
+    with pytest.raises(ValidationError, match="no complete world"):
+        game.restore_backup("hollow.db")
     assert game.state["day"] == 0 and game.model.get(biz) is not None  # failed restores changed nothing
     with pytest.raises(ValidationError, match="newer Jarvis"):
         newer = game.backup_dir / "newer.db"
@@ -250,13 +286,21 @@ def test_backups_are_checked_before_they_replace_the_world(game, clock, tmp_path
 
 def test_each_resume_keeps_a_few_automatic_backups(tmp_path, clock):
     path = tmp_path / "matter.db"
-    g = MatterGame(path, clock=lambda: clock["now"], seed=2)
-    g.start()
+    MatterGame(path, clock=lambda: clock["now"], seed=2).start()
     for _ in range(7):
         clock["now"] += DAY
+        g = MatterGame(path, clock=lambda: clock["now"], seed=2)
         g.start()
+        g.close()
     autos = [b for b in g.backups() if b["backup"].startswith("auto-")]
     assert len(autos) == 5 and autos[0]["backup"].startswith("auto-day")
+
+
+def test_backups_work_in_folders_with_a_hash_in_the_name(tmp_path, clock):
+    g = MatterGame(tmp_path / "C# & more" / "matter.db", clock=lambda: clock["now"], seed=2)
+    g.start()
+    made = g.backup()
+    assert g.restore_backup(made["backup"])["day"] == 0
     g.close()
 
 

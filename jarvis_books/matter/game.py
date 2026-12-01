@@ -44,6 +44,7 @@ class MatterGame:
         self.model = WorldModel(self.store.db)
         self.backup_dir = self.path.parent / "matter_backups"
         self.lock = threading.RLock()
+        self._resumed = False
         self.state: Optional[dict] = self.store.load()
         self.listeners: list[Callable[[list], None]] = []
 
@@ -62,9 +63,7 @@ class MatterGame:
 
     def start(self, reset: bool = False) -> dict:
         if self.state is not None and not reset:
-            self.backup(auto=True)  # the save as it was before the time away is applied
-            with self.lock:
-                self._ensure_regions()  # worlds saved before the world model get their region entities
+            self.resume()
             self.catch_up()  # takes the lock a batch at a time, so the window can read the world meanwhile
             return {"started": False, "resumed": True, **self.status()}
         with self.lock:
@@ -74,10 +73,21 @@ class MatterGame:
             self.state = new_state(seed, dt.date.fromtimestamp(now), now)
             self.store.save(self.state, [], now)
             self._ensure_regions()
+            self._resumed = True
             self.store.snapshot(self.state, now)
             self.store.set_setting("seen_day", 0)
             self.store.set_setting("seen", json.dumps(self._marks()))
             return {"started": True, **self.status()}
+
+    def resume(self) -> None:
+        """Once per run, before the time away is applied: an automatic backup of the save as it was, and region
+        entities for worlds saved before the world model. The background clock and start() both come here."""
+        with self.lock:
+            if self._resumed or self.state is None:
+                return
+            self.backup(auto=True)
+            self._ensure_regions()
+            self._resumed = True
 
     def _ensure_regions(self) -> None:
         have = {e["attrs"].get("key") for e in self.model.find(type="region", limit=1000)}
@@ -125,6 +135,7 @@ class MatterGame:
             state["start_real"] = self.clock() - state["day"] * D.REAL_SECONDS_PER_DAY
             self.state = state
             self.store.save(state, [], self.clock())
+            self._ensure_regions()  # a backup from before the world model
             problems = self.model.audit()
             return {"restored": path.name, "day": info["day"], "date": date_of(state).isoformat(),
                     "world_model_problems": problems[:10]}
@@ -498,6 +509,7 @@ class MatterClock:
     def tick(self) -> Optional[dict]:
         if not self.enabled() or not self.game.started:
             return None
+        self.game.resume()
         return self.game.catch_up(stop=self._stop, pause=lambda: time.sleep(0.05))
 
     def _loop(self) -> None:
