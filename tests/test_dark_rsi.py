@@ -243,3 +243,23 @@ def test_tests_that_failed_before_the_library_existed_are_protected(tmp_path, ga
     q.run("structures", repair=False)
     assert {t["test"]: t for t in q.library() if t["type"] == "building"}["structure.geometry"]["category"] \
         == "validation"  # the next run fills in the real owner and category
+
+
+def test_a_world_edited_during_the_proof_is_not_overwritten_by_it(tmp_path, game, clock, monkeypatch):
+    sid = _hall(game)
+    _float_a_column(game, sid)
+    real = STRATEGIES["rebuild"]
+
+    def apply_while_the_player_builds(q, sids):
+        if q.game is not game:
+            _hall(game, "Built meanwhile")
+        return real.apply(q, sids)
+
+    monkeypatch.setitem(STRATEGIES, "rebuild", dataclasses.replace(real, apply=apply_while_the_player_builds))
+    q = engine(tmp_path, game, clock)
+    assert q.run("structures")["repairs"][0]["outcome"] == "world changed"
+    assert "Built meanwhile" in {st["name"] for st in game.structures()}
+    assert game.check_structure(sid)["status"] == "geometry invalid"  # nothing applied
+    assert q.followups()[0]["object"] == "matter.buildings"
+    monkeypatch.setitem(STRATEGIES, "rebuild", real)
+    assert q.run("structures")["repairs"][0]["outcome"] == "rebuilt" and q.followups() == []

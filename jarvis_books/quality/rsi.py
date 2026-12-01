@@ -129,6 +129,11 @@ register(Strategy("rebuild", "construction", frozenset({"structure.geometry"}), 
                   _structure_trial, _structure_apply, done="rebuilt", stuck="can't rebuild", promoted="PASSED"))
 
 
+def _last_edit(game) -> int:
+    rows = game.store.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM entity_history")
+    return int(rows[0]["seq"])
+
+
 class DarkRSI:
     def __init__(self, engine):
         self.q = engine
@@ -182,11 +187,11 @@ class DarkRSI:
               "regression tests")
         stage("plan", True, diag["plan"])
         with tempfile.TemporaryDirectory(prefix="jarvis-rsi-", ignore_cleanup_errors=True) as tmp:
-            proven, outcome, detail, data = self._prove(run_id, s, diag, original, integration, regression, before,
-                                                        pool, Path(tmp), stage)
+            proven, outcome, detail, data, mark = self._prove(run_id, s, diag, original, integration, regression,
+                                                              before, pool, Path(tmp), stage)
         checkpoint, kept = "", False
         if proven:
-            checkpoint, kept, outcome, detail = self._promote(run_id, s, data, original, pool, stage)
+            checkpoint, kept, outcome, detail = self._promote(run_id, s, data, original, pool, mark, stage)
         status = s.promoted if kept else "REQUIRES HUMAN REVIEW"
         for r in failed:
             q.store.add_repair(r["result_id"], r["object_id"], s.name, outcome,
@@ -210,11 +215,12 @@ class DarkRSI:
         try:
             with q.game.lock:
                 q.game.store.backup(tmp / "matter.db")
+                mark = _last_edit(q.game)
             copy = MatterGame(tmp / "matter.db", clock=q.game.clock)
         except Exception as exc:  # noqa: BLE001 - without a copy nothing is tried or changed
             log.exception("Dark RSI couldn't copy the world")
             stage("isolated repair", False, f"no copy of the world could be made, so nothing was changed: {exc}")
-            return False, "no copy", str(exc), None
+            return False, "no copy", str(exc), None, 0
         cq = type(q)(QualityStore(tmp / "quality.db"), copy, clock=q.clock, version=q.version)
         run_id = cq.store.start_run("dark rsi proof", "copy", q.clock())  # the copy keeps its own evidence
         try:
@@ -224,13 +230,13 @@ class DarkRSI:
             ok, detail, data = s.trial(cq, diag)
             if not ok:
                 stage("isolated repair", False, detail)
-                return False, s.stuck, detail, None
+                return False, s.stuck, detail, None, mark
             try:
                 applied = s.apply(cq, data)
             except Exception as exc:  # noqa: BLE001 - a repair that crashes is never kept
                 log.exception("Dark RSI repair %s crashed on the copy", s.name)
                 stage("isolated repair", False, f"{detail}, but the repair crashed on the copy: {exc}")
-                return False, "not kept", f"the repair crashed on a copy: {exc}", None
+                return False, "not kept", f"the repair crashed on a copy: {exc}", None, mark
             stage("isolated repair", True, f"{detail}; {applied} on the copy")
 
             def retest(pairs):
@@ -250,20 +256,25 @@ class DarkRSI:
             stage("compare", good, "the failure is gone and nothing that passed before fails" if good
                   else f"still failing: {not fixed}; got worse: {', '.join(worse) or 'nothing'}")
             if good:
-                return True, s.done, applied, data
+                return True, s.done, applied, data, mark
             return False, "not kept", (f"{applied} on a copy, but "
                                        + ("the failure stayed" if not fixed else "it broke " + ", ".join(worse))
-                                       + "; your world was left as it was"), None
+                                       + "; your world was left as it was"), None, mark
         finally:
             cq.store.close()
             copy.close()
 
-    def _promote(self, run_id, s, data, original, pool, stage):
+    def _promote(self, run_id, s, data, original, pool, mark, stage):
         """Apply the proven repair to the live world behind a checkpoint, check the original failure is gone, and
         go back to the checkpoint if not. The world lock is held throughout, so nothing else edits the save in
         between and closing Jarvis waits for it."""
         q = self.q
         with q.game.lock:
+            if _last_edit(q.game) != mark:  # the proof no longer matches the world, and may undo the new edits
+                why = ("the world was edited while the repair was being proven, so nothing was applied; the next "
+                       "test run tries again")
+                stage("checkpoint", False, why)
+                return "", False, "world changed", why
             try:
                 checkpoint = q.game.backup(label="rsi")["backup"]
             except Exception as exc:  # noqa: BLE001 - without a checkpoint the live world isn't changed
