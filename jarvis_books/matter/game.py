@@ -1,0 +1,452 @@
+"""The Matter Compiler game: owns the save, keeps the world moving at 40 s of real time per simulated day
+(the world is caught up from the real clock whenever Jarvis runs, so it keeps its pace while he is closed), and
+answers everything the tab and Jarvis ask. Every number comes from the simulation, never from a language model."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import random
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from jarvis_books.errors import NotFound, ValidationError
+from jarvis_books.matter import data as D
+from jarvis_books.matter.store import MatterStore
+from jarvis_books.matter.world import World, date_of, lines_ready, new_state, world_adoption
+
+log = logging.getLogger(__name__)
+BATCH_DAYS = 50  # saved after this many days, so a long catch-up never loses much and the UI sees progress
+SNAPSHOT_EVERY = 30  # simulated days between rollback snapshots
+EVIDENCE_WEIGHT = {"theoretical": 0.5, "simulated": 1.0, "prototype-tested": 2.0, "independently validated": 3.0}
+SIMULATE_DAYS = 30
+
+
+def usd(x: float) -> str:
+    a = abs(x)
+    for unit, size in (("trillion", 1e12), ("billion", 1e9), ("million", 1e6)):
+        if a >= size:
+            return f"{'-' if x < 0 else ''}${a / size:,.2f} {unit}"
+    return f"{'-' if x < 0 else ''}${a:,.0f}"
+
+
+class MatterGame:
+    def __init__(self, path: Path | str, clock: Callable[[], float] = time.time, seed: Optional[int] = None):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.clock = clock
+        self.seed = seed
+        self.store = MatterStore(self.path)
+        self.lock = threading.RLock()
+        self.state: Optional[dict] = self.store.load()
+        self.listeners: list[Callable[[list], None]] = []
+
+    def close(self) -> None:
+        self.store.close()
+
+    # ---- life of a game ----------------------------------------------------------------------------
+    @property
+    def started(self) -> bool:
+        return self.state is not None
+
+    def _need(self) -> dict:
+        if self.state is None:
+            raise ValidationError("The Matter Compiler hasn't started yet: start a game first")
+        return self.state
+
+    def start(self, reset: bool = False) -> dict:
+        if self.state is not None and not reset:
+            self.catch_up()  # takes the lock a batch at a time, so the window can read the world meanwhile
+            return {"started": False, "resumed": True, **self.status()}
+        with self.lock:
+            seed = self.seed if self.seed is not None else random.SystemRandom().randrange(1, 2 ** 31)
+            now = self.clock()
+            self.store.reset()
+            self.state = new_state(seed, dt.date.fromtimestamp(now), now)
+            self.store.save(self.state, [], now)
+            self.store.snapshot(self.state, now)
+            self.store.set_setting("seen_day", 0)
+            self.store.set_setting("seen", json.dumps(self._marks()))
+            return {"started": True, **self.status()}
+
+    def due_day(self, now: Optional[float] = None) -> int:
+        s = self._need()
+        return max(0, int(((self.clock() if now is None else now) - s["start_real"]) // D.REAL_SECONDS_PER_DAY))
+
+    def catch_up(self, until_day: Optional[int] = None, stop: Optional[threading.Event] = None,
+                 pause: Callable[[], None] = lambda: None) -> dict:
+        """Steps the world to the real clock (or `until_day`), saving every batch. Returns how far it went."""
+        with self.lock:
+            s = self._need()
+            target = self.due_day() if until_day is None else until_day
+            start = s["day"]
+            first = s
+        moved = 0
+        while True:
+            with self.lock:
+                s = self._need()
+                if s is not first:  # a new world or a rollback replaced this one: its target no longer applies
+                    break
+                if s["day"] >= target or (stop is not None and stop.is_set()):
+                    break
+                world, records, before = World(s), [], s["day"]
+                for _ in range(min(BATCH_DAYS, target - s["day"])):
+                    records += world.step()
+                    if s["day"] % SNAPSHOT_EVERY == 0:
+                        self.store.save(s, records, self.clock())
+                        self.store.snapshot(s, self.clock())
+                        records = []
+                self.store.save(s, records, self.clock())
+                if s["day"] // D.PRUNE_EVERY != before // D.PRUNE_EVERY:
+                    self.store.prune(s["day"], [i["id"] for i in s["inventions"]])
+                moved = s["day"] - start
+            for fn in list(self.listeners):
+                try:
+                    fn(records)
+                except Exception:  # noqa: BLE001 - a listener must not stop the world
+                    log.exception("matter listener failed")
+            pause()
+        return {"from_day": start, "to_day": start + moved, "days": moved}
+
+    def restore(self, day: int) -> dict:
+        """Roll the world back to a saved snapshot (used by the repair loop when a check fails)."""
+        with self.lock:
+            state = self.store.snapshot_state(day)
+            if state is None:
+                raise NotFound(f"no saved snapshot for day {day}")
+            self.store.forget_after(day)
+            # the real clock keeps running: restart it from the snapshot's day so the world doesn't skip ahead
+            state["start_real"] = self.clock() - day * D.REAL_SECONDS_PER_DAY
+            self.state = state
+            self.store.save(state, [], self.clock())
+            return {"restored_day": day, "date": date_of(state).isoformat()}
+
+    # ---- what the world looks like -----------------------------------------------------------------------
+    def _marks(self) -> dict:
+        s = self._need()
+        r = s["regions"].values()
+        return {"day": s["day"], "gdp": sum(x["nominal_gdp"] for x in r) * 365, "pop": sum(x["pop"] for x in r),
+                "compilers": sum(x["compilers"] for x in r), "cash": s["company"]["cash"],
+                "inventions": s["totals"]["inventions"], "approved": s["totals"]["approved"],
+                "businesses": s["totals"]["businesses_founded"], "improvements": s["totals"]["improvements"]}
+
+    def status(self) -> dict:
+        with self.lock:
+            s = self._need()
+            c, m = s["company"], self._marks()
+            regions = s["regions"].values()
+            lf = sum(x["labour_force"] for x in regions)
+            unemployed = sum(x["labour_force"] - x["employed"] for x in regions)
+            elapsed = self.clock() - s["start_real"] - s["day"] * D.REAL_SECONDS_PER_DAY
+            return {
+                "day": s["day"], "date": date_of(s).isoformat(), "start_date": s["start_date"],
+                "seconds_per_day": D.REAL_SECONDS_PER_DAY,
+                "next_day_in_s": max(0, round(D.REAL_SECONDS_PER_DAY - elapsed)),
+                "days_behind": max(0, self.due_day() - s["day"]),
+                "world": {"population": m["pop"], "gdp_per_year": round(m["gdp"], 2),
+                          "gdp_text": usd(m["gdp"]) + " a year",
+                          "with_compilers": m["compilers"], "share_with_compilers": round(world_adoption(s), 4),
+                          "unemployment": round(unemployed / lf, 4) if lf else 0.0,
+                          "tallest_building_m": s["tallest_m"], "businesses_now": len(s["businesses"]),
+                          "research_now": len(s["research"]), "health_factor": round(s["health"], 4)},
+                "company": {"name": c["name"], "cash": round(c["cash"], 2), "cash_text": usd(c["cash"]),
+                            "lines_running": lines_ready(c, s["day"]),
+                            "lines_building": sum(f["lines"] for f in c["factories"] if f["ready_day"] > s["day"]),
+                            "ships_per_day": lines_ready(c, s["day"]) * D.LINE_CAPACITY,
+                            "shipped_total": c["shipped_total"], "compiler_cost": round(c["unit_cost"], 2),
+                            "line_cost": round(c["line_cost"], 2), "rd_budget_per_day": c["rd_budget"],
+                            "self_evolution": c["self_evolution"], "paused": c["paused"],
+                            "improvement_projects": len(s["projects"]), "queued": len(c["queue"]),
+                            "known_processes": sum(len(v) for v in c["knowledge"].values())},
+                "totals": dict(s["totals"]),
+                "tech": {k: round(v, 4) for k, v in s["tech"].items()},
+            }
+
+    def regions(self) -> list[dict]:
+        with self.lock:
+            s = self._need()
+            us = s["regions"]["United States"]["price"]
+            return [{"region": n, "population": r["pop"], "households": r["households"],
+                     "with_compilers": r["compilers"], "share_with_compilers": round(r["compilers"] / r["pop"], 4),
+                     "gdp_per_year": round(r["nominal_gdp"] * 365, 2), "gdp_text": usd(r["nominal_gdp"] * 365),
+                     "unemployment": round(r["u"], 4), "price_index": round(r["price"], 4),
+                     "currency_vs_us": round(us / r["price"], 4), "wage_per_year": round(r["wage"] * 365, 2),
+                     "exports_per_year": round(r["X"] * 365, 2), "imports_per_year": round(r["M"] * 365, 2),
+                     "government_debt": round(r["gov_debt"], 2), "buildings_built": r["buildings"],
+                     "roads_km": round(r["roads_km"], 1), "bridges_built": r["bridges"]}
+                    for n, r in s["regions"].items()]
+
+    def events(self, since_day: int = 0, min_importance: int = 1, limit: int = 50) -> list[dict]:
+        return self.store.query("SELECT * FROM events WHERE day > ? AND importance >= ? ORDER BY importance DESC, "
+                                "day DESC LIMIT ?", (since_day, min_importance, limit))
+
+    def briefing(self, mark_seen: bool = True) -> dict:
+        """What happened since the player last asked: the numbers that changed and the biggest events."""
+        with self.lock:
+            s = self._need()
+            seen = json.loads(self.store.setting("seen", "{}") or "{}") or self._marks()
+            now = self._marks()
+            top = self.events(seen["day"], 3, 12)
+            out = {"from_day": seen["day"], "to_day": s["day"], "days": s["day"] - seen["day"],
+                   "from_date": date_of(s, seen["day"]).isoformat(), "to_date": date_of(s).isoformat(),
+                   "changes": {k: {"was": seen.get(k, 0), "now": v} for k, v in now.items() if k != "day"},
+                   "events": [{"day": e["day"], "date": date_of(s, e["day"]).isoformat(), "text": e["text"]}
+                              for e in sorted(top, key=lambda e: e["day"])],
+                   "note": "Read these numbers and events exactly as given; they come from the simulation."}
+            if mark_seen:
+                self.store.set_setting("seen", json.dumps(now))
+            return out
+
+    def businesses(self, limit: int = 20) -> list[dict]:
+        with self.lock:
+            s = self._need()
+            rows = sorted(s["businesses"], key=lambda b: -b["revenue"])[:limit]
+            return [{"id": b["id"], "name": b["name"], "region": b["region"], "sector": b["sector"],
+                     "founded": date_of(s, b["founded"]).isoformat(), "sales_per_year": round(b["revenue"] * 365, 2),
+                     "employees": b["employees"], "cash": round(b["cash"], 2)} for b in rows]
+
+    def inventions(self, limit: int = 20) -> list[dict]:
+        with self.lock:
+            s = self._need()
+            return [self._inv(i) for i in sorted(s["inventions"], key=lambda i: -i["day"])[:limit]]
+
+    def _inv(self, i: dict) -> dict:
+        s = self._need()
+        return {"id": i["id"], "name": i["name"], "category": i["category"], "inventor": i["inventor"],
+                "region": i["region"], "date": date_of(s, i["day"]).isoformat(), "performance": i["performance"],
+                "share_using": round(i["adoption"], 4), "score": i["score"], "evidence": i["evidence"],
+                "submitted_by": i["submitted_by"]}
+
+    def leaderboard(self, category: str = "", limit: int = 10) -> dict:
+        category = category.strip().lower()
+        if category and category not in D.LEADERBOARD:
+            raise ValidationError(f"no leaderboard called {category}; choose from {', '.join(D.LEADERBOARD)}")
+        with self.lock:
+            s = self._need()
+            self.store.save(s, [], self.clock())  # the live inventions' latest scores
+            cats = [category] if category else list(D.LEADERBOARD)
+            board = {c: [self._inv(json.loads(r["data"])) for r in self.store.query(
+                "SELECT data FROM inventions WHERE category=? ORDER BY score DESC, day LIMIT ?", (c, limit))]
+                for c in cats}
+            return {"scoring": "score = performance (1-100) x (1 + 9 x share of the world using it)",
+                    "leaderboard": board}
+
+    def research(self, status: str = "active", limit: int = 30) -> list[dict]:
+        with self.lock:
+            s = self._need()
+            if status == "active":
+                rows = s["research"]
+            else:
+                rows = [json.loads(r["data"]) for r in self.store.query(
+                    "SELECT data FROM research WHERE status=? ORDER BY ended DESC LIMIT ?", (status, limit))]
+            return [{"id": p["id"], "field": p["field"], "aim": p["aim"], "org": p["org"], "region": p["region"],
+                     "stage": D.STAGES[p["stage"]], "status": p["status"],
+                     "history": [[date_of(s, d).isoformat(), st] for d, st in p["history"]]} for p in rows[:limit]]
+
+    def knowledge(self, limit: int = 30) -> dict:
+        with self.lock:
+            s = self._need()
+            rows = self.store.query("SELECT * FROM knowledge ORDER BY day DESC LIMIT ?", (limit,))
+            return {"known": {k: dict(v) for k, v in s["company"]["knowledge"].items()},
+                    "entries": [{**r, "date": date_of(s, r["day"]).isoformat(), "asked": bool(r["asked"])}
+                                for r in rows],
+                    "projects": [{"id": p["id"], "sector": p["sector"], "process": p["process"],
+                                  "generation": p["level"], "step": D.IMPROVEMENT_STEPS[p["step"]],
+                                  "asked_by_you": p["asked"]} for p in s["projects"]]}
+
+    # ---- the player's moves -------------------------------------------------------------------------------
+    def improve(self, sector: str, process: str = "") -> dict:
+        sector, process = sector.strip().lower(), process.strip().lower()
+        if sector not in D.GOODS:
+            raise ValidationError(f"the compiler can improve: {', '.join(D.GOODS)}")
+        if process and process not in D.PROCESSES:
+            raise ValidationError(f"processes: {', '.join(D.PROCESSES)}")
+        with self.lock:
+            c = self._need()["company"]
+            c["queue"].append({"sector": sector, "process": process})
+            self.store.save(self.state, [], self.clock())
+            return {"queued": True, "sector": sector, "process": process or World(self.state).next_process(sector),
+                    "position": len(c["queue"]), "steps": list(D.IMPROVEMENT_STEPS)}
+
+    def build_lines(self, region: str, lines: int) -> dict:
+        lines = int(lines)
+        region = {n.lower(): n for n in D.REGION_ORDER}.get(str(region).strip().lower(), "")
+        if not region:
+            raise ValidationError(f"regions: {', '.join(D.REGION_ORDER)}")
+        if not 1 <= lines <= 500:
+            raise ValidationError("build between 1 and 500 production lines at a time")
+        with self.lock:
+            s = self._need()
+            c = s["company"]
+            total = sum(f["lines"] for f in c["factories"])
+            if total + lines > 5000:
+                raise ValidationError(f"the company can run at most 5,000 lines; it has {total}")
+            cost = c["line_cost"] * lines
+            if c["cash"] - cost < -D.COMPANY_CREDIT:
+                raise ValidationError(f"that costs {usd(cost)}, more than the company's cash and credit")
+            build_days = max(5, round(30 / min(D.TECH_CAP, s["tech"]["robotics"])))
+            c["cash"] -= cost
+            c["cost_total"] += cost
+            c["factories"].append({"region": region, "lines": lines, "ready_day": s["day"] + build_days})
+            self.store.save(s, [], self.clock())
+            return {"built": True, "region": region, "lines": lines, "cost": round(cost, 2), "cost_text": usd(cost),
+                    "ready": date_of(s, s["day"] + build_days).isoformat(), "cash_text": usd(c["cash"])}
+
+    def configure(self, rd_budget: Optional[float] = None, self_evolution: Optional[bool] = None,
+                  name: str = "") -> dict:
+        with self.lock:
+            c = self._need()["company"]
+            if rd_budget is not None:
+                if not 0 <= float(rd_budget) <= 1e10:
+                    raise ValidationError("the research budget is between $0 and $10 billion a day")
+                c["rd_budget"] = float(rd_budget)
+            if self_evolution is not None:
+                c["self_evolution"] = bool(self_evolution)
+            if name.strip():
+                c["name"] = name.strip()[:80]
+            self.store.save(self.state, [], self.clock())
+            return {"name": c["name"], "rd_budget_per_day": c["rd_budget"], "self_evolution": c["self_evolution"]}
+
+    def submit(self, name: str, category: str, description: str = "", by: str = "you") -> dict:
+        category = category.strip().lower()
+        if category not in D.LEADERBOARD:
+            raise ValidationError(f"categories: {', '.join(D.LEADERBOARD)}")
+        if not name.strip():
+            raise ValidationError("give the creation a name")
+        with self.lock:
+            s = self._need()
+            rng = random.Random(f"{s['seed']}:submit:{s['day']}:{name.strip().lower()}")
+            inv = World(s).invent(rng, [], category, name.strip()[:80], s["company"]["name"],
+                                  max(s["company"]["factories"], key=lambda f: f["lines"])["region"],
+                                  description.strip()[:500], "Jarvis" if by.strip().lower() == "jarvis" else "you")
+            self.store.save(s, [], self.clock())
+            return {"submitted": True, **self._inv(inv),
+                    "note": "Its rank grows as people adopt it; ask for the leaderboard later."}
+
+    # ---- the Real-World Acceleration Program -------------------------------------------------------------
+    def _source(self, source: str) -> dict:
+        s = self._need()
+        for i in s["inventions"]:
+            if i["id"] == source:
+                return {"name": i["name"], "performance": i["performance"], "adoption": i["adoption"],
+                        "sector": i["sector"]}
+        row = self.store.query("SELECT data FROM inventions WHERE id=?", (source,))
+        if row:
+            i = json.loads(row[0]["data"])
+            return {"name": i["name"], "performance": i["performance"], "adoption": i["adoption"],
+                    "sector": i["sector"]}
+        row = self.store.query("SELECT * FROM knowledge WHERE id=? AND result='incorporated'", (source,))
+        if row:
+            k = row[0]
+            return {"name": f"{k['process']} for {k['sector']} (generation {k['level']})",
+                    "performance": min(100.0, 40 + k["gain"] * 2000), "adoption": 1.0, "sector": k["sector"]}
+        raise NotFound(f"no invention or knowledge entry {source}")
+
+    @staticmethod
+    def _scores(src: dict) -> dict:
+        perf, a = src["performance"], src["adoption"]
+        return {"feasibility": round(10 * perf / 100 * (0.5 + 0.5 * a), 1),
+                "impact": round(min(10.0, 2 + 6 * a ** 0.5 + perf / 50), 1),
+                "cost_musd": round(5 + (100 - perf) * 2 + D.SECTORS[src["sector"]][1] * 50, 1),
+                "dev_months": round(6 + (100 - perf) / 4),
+                "basis": "game estimates from the simulation, not real engineering data"}
+
+    def _project(self, row: dict) -> dict:
+        scores = json.loads(row["scores"])
+        rank = (scores["feasibility"] * scores["impact"] * EVIDENCE_WEIGHT[row["evidence"]]
+                / (1 + scores["cost_musd"] / 200 + scores["dev_months"] / 24))
+        return {"id": row["id"], "source": row["source"], "name": row["name"], "evidence": row["evidence"],
+                "scores": scores, "rank_score": round(rank, 2), "history": json.loads(row["history"]),
+                "proven": row["evidence"] == "independently validated"}
+
+    def acceleration(self) -> dict:
+        rows = [self._project(r) for r in self.store.query("SELECT * FROM acceleration")]
+        return {"projects": sorted(rows, key=lambda p: -p["rank_score"]),
+                "levels": list(D.EVIDENCE),
+                "rule": "A simulated result is never a proven invention. Only real prototype tests and independent "
+                        "validation, recorded by you, move a project past 'simulated'."}
+
+    def investigate(self, source: str) -> dict:
+        with self.lock:
+            s = self._need()
+            src = self._source(source.strip())
+            day = s["day"]
+            self.store.db.execute("INSERT OR IGNORE INTO acceleration(source, name, created_day, evidence, scores, "
+                                  "history) VALUES (?, ?, ?, 'theoretical', ?, ?)",
+                                  (source.strip(), src["name"], day, json.dumps(self._scores(src)),
+                                   json.dumps([[date_of(s).isoformat(), "theoretical", "investigation opened"]])))
+            row = self.store.query("SELECT * FROM acceleration WHERE source=?", (source.strip(),))[0]
+            return self._project(row)
+
+    def simulate(self, project_id: int) -> dict:
+        """Explore the project in the game world: after SIMULATE_DAYS simulated days it is 'simulated'."""
+        with self.lock:
+            s = self._need()
+            row = self._row(project_id)
+            if row["evidence"] != "theoretical":
+                return {**self._project(row), "note": "already past the theoretical stage"}
+            if s["day"] - row["created_day"] < SIMULATE_DAYS:
+                left = SIMULATE_DAYS - (s["day"] - row["created_day"])
+                return {**self._project(row), "note": f"the simulation needs {left} more game days "
+                        f"(about {left * D.REAL_SECONDS_PER_DAY // 60} minutes)"}
+            return self._move(row, "simulated", f"explored in the game for {SIMULATE_DAYS} days")
+
+    def set_evidence(self, project_id: int, level: str, notes: str) -> dict:
+        """Only Justin can record real-world evidence, one level at a time, with what was actually tested."""
+        level = level.strip().lower()
+        if level not in ("prototype-tested", "independently validated"):
+            raise ValidationError("you can record 'prototype-tested' or 'independently validated'")
+        if len(notes.strip()) < 15:
+            raise ValidationError("say what was built and tested, and by whom (at least a sentence)")
+        with self.lock:
+            row = self._row(project_id)
+            need = D.EVIDENCE[D.EVIDENCE.index(level) - 1]
+            if row["evidence"] != need:
+                raise ValidationError(f"this project is {row['evidence']}; it must be {need} first")
+            return self._move(row, level, notes.strip()[:1000])
+
+    def _row(self, project_id: int) -> dict:
+        rows = self.store.query("SELECT * FROM acceleration WHERE id=?", (int(project_id),))
+        if not rows:
+            raise NotFound(f"no Real-World Acceleration project {project_id}")
+        return rows[0]
+
+    def _move(self, row: dict, level: str, why: str) -> dict:
+        history = json.loads(row["history"]) + [[date_of(self._need()).isoformat(), level, why]]
+        self.store.db.execute("UPDATE acceleration SET evidence=?, history=? WHERE id=?",
+                              (level, json.dumps(history), row["id"]))
+        return self._project(self._row(row["id"]))
+
+
+class MatterClock:
+    """Keeps the world at the real clock's pace in the background, a batch at a time."""
+
+    def __init__(self, game: MatterGame, enabled: Callable[[], bool] = lambda: True, check_every: float = 30.0,
+                 notify: Callable[[str], object] = lambda t: None):
+        self.game, self.enabled, self.check_every, self.notify = game, enabled, check_every, notify
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="matter-compiler", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def tick(self) -> Optional[dict]:
+        if not self.enabled() or not self.game.started:
+            return None
+        return self.game.catch_up(stop=self._stop, pause=lambda: time.sleep(0.05))
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - one bad batch must not stop the world clock
+                log.exception("Matter Compiler world step failed")
+            if self._stop.wait(self.check_every):
+                return

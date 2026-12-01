@@ -12,6 +12,9 @@ from jarvis_books.studio_apps import StudioApps
 from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
 from jarvis_books.betting import BettingStore, Feeds, Simulator, Tracker, TrackerClock
 from jarvis_books.betting.feeds import ODDS_KEY_NAME
+from jarvis_books import __version__
+from jarvis_books.matter import MatterClock, MatterGame
+from jarvis_books.quality import QualityEngine, QualityStore
 from jarvis_books.insaneprime import StudioHub
 from jarvis_books.insaneprime.work import Desk
 from jarvis_books.assistant.self_fix import SETTING as SELF_FIX_SETTING, SelfFixer
@@ -67,7 +70,7 @@ from jarvis_books.storage.capacity import CapacityMonitor
 from jarvis_books.storage.db import Database
 from jarvis_books.storage.library import Library
 from jarvis_books.storage.mirror import BackupManager, BookMirror
-from jarvis_books.upgrade import UPGRADE_ANSWER_CAP_S, UPGRADE_LOCAL_CTX, Upgrader, app_root
+from jarvis_books.upgrade import UPGRADE_ANSWER_CAP_S, UPGRADE_LOCAL_CTX, Upgrader, app_root, run_tests
 from jarvis_books.warroom import WAR_ROOM_GUIDE, WarRoom
 from jarvis_books.writer import BookWriter
 
@@ -76,6 +79,7 @@ TOOL_BRAIN_AUTOBUILD = True  # tests turn this off so they don't spend minutes t
 BETTING_AUTOSTART = True  # the Kalshi RSI Scanner's daily learning (waits 15 minutes after start-up)
 SCOUT_AUTOSTART = True  # the GitHub scout's daily scan (it waits 10 minutes after start-up)
 LAB_AUTOSTART = True  # likewise for the Brain Lab's background rounds
+MATTER_AUTOSTART = True  # The Matter Compiler's world keeps the real clock's pace (4 min 30 s a game day)
 PHONE_AUTOSTART = True  # the phone app's server and secure link start with Jarvis
 NEXUS_API_AUTOSTART = True  # the NEXUS API listens on 127.0.0.1 only, behind bearer tokens
 COLLECTIVE_AUTOSTART = True  # this computer joins its own NEXUS Collective as a worker, within the owner's limits
@@ -266,6 +270,13 @@ class Studio:
         self.tools.betting_tracker = self.war_tools.betting_tracker = self.betting_tracker
         self.betting_clock = TrackerClock(self.betting_tracker, lambda: self.settings()["betting_learner"] != "0",
                                           self.telegram.notify)
+        self.matter = MatterGame(self.home / "game" / "matter.db")
+        self.matter_clock = MatterClock(self.matter)
+        self.quality = QualityEngine(QualityStore(self.home / "game" / "quality.db"), self.matter, app_root(),
+                                     run_suite=run_tests, start_upgrade=self._quality_upgrade,
+                                     version=lambda: (self.releases.current() or {}).get("commit") or __version__)
+        self.tools.matter = self.war_tools.matter = self.matter
+        self.tools.quality = self.war_tools.quality = self.quality
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None
@@ -348,6 +359,8 @@ class Studio:
             self.betting_clock.start()
         if LAB_AUTOSTART:
             self.lab_clock.start()
+        if MATTER_AUTOSTART:
+            self.matter_clock.start()
         self.trading_clock.start()
         if self.settings()["telegram"] != "0":
             self.telegram.start()
@@ -485,6 +498,13 @@ class Studio:
                 note += f"\nSo I can keep using your Android, paste this into Termux: jarvis-link {host}"
             self.telegram.notify(note)
 
+    def _quality_upgrade(self, request: str) -> dict:
+        """A failing Jarvis test found by the games' test suite goes to the self-upgrade loop, which keeps fixing
+        and re-running the full suite until it passes; the install itself still waits for Justin's yes."""
+        if str(self.settings().get(SELF_FIX_SETTING, "1")) == "0":
+            return {"started": False, "why": "self-fix is turned off in Settings"}
+        return self.tools.call("build_upgrade", {"request": request})
+
     def _scout_needs(self) -> list[str]:
         """What Jarvis said he couldn't do, or kept being stopped by: the scout looks for projects that help."""
         return [e["request"] for e in self.tools.self_fix.report()
@@ -611,6 +631,7 @@ class Studio:
         self.research_clock.stop()
         self.scout_clock.stop()
         self.betting_clock.stop()
+        self.matter_clock.stop()
         self.lab_clock.stop()
         self.trading_clock.stop()
         self.reminder_clock.stop()
@@ -618,6 +639,8 @@ class Studio:
         self.jobs.shutdown(wait=False)
         self.parts.close()
         self.betting.close()
+        self.matter.close()
+        self.quality.store.close()
         self.mirror.stop()
         try:
             self.mirror.flush()

@@ -55,7 +55,7 @@ def test_tabs_and_library(window, qapp):
     win, studio, book = window
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == \
         ["Jarvis", "Chat", "Library", "Write", "Listen", "Settings", "War Room", "Publish",
-         "Workshop", "Planner", "Research", "NEXUS", "Game", "InsanePrime", "Sports Betting", "Tell Jarvis"]
+         "Workshop", "Planner", "Research", "NEXUS", "Games", "InsanePrime", "Sports Betting", "Tell Jarvis"]
     titles = sorted(win.book_list.item(i).text() for i in range(win.book_list.count()))
     assert len(titles) == 2 and any("Imagination" in t for t in titles)  # Jarvis keeps Justin's game's book
     rows = [win.book_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(win.book_list.count())]
@@ -761,7 +761,7 @@ def test_closing_hides_the_window_at_once_and_stops_the_freeze_watchdog(qapp, tm
 def test_game_tab_shows_the_money_meter_and_moves_time(window, qapp):
     win, studio, _ = window
     tab = win.game_tab
-    assert "game" in [win.tabs.tabText(i).lower() for i in range(win.tabs.count())]
+    assert "games" in [win.tabs.tabText(i).lower() for i in range(win.tabs.count())]
     assert "Cash $8,000" in tab.meter.text() and "Net worth $8,000" in tab.meter.text()
     before = studio.game.state["today"]
     tab._advance(7)
@@ -850,3 +850,31 @@ def test_the_insaneprime_tab_is_in_the_window_and_jarvis_can_open_it(window, qap
     assert win.insaneprime_tab.hub is studio.insaneprime is studio.tools.insaneprime
     assert win._app_do("tab", {"tab": "insaneprime"})["ok"]
     assert win.tabs.tabText(win.tabs.currentIndex()) == "InsanePrime"
+
+
+def test_games_tab_has_atlanta_the_matter_compiler_and_game_tests(window, qapp):
+    win, studio, _ = window
+    games = win.games_tab
+    assert [games.pages.tabText(i) for i in range(games.pages.count())] == [
+        "Atlanta Real Estate", "Matter Compiler", "Game Tests"]
+    assert games.atlanta is win.game_tab
+    assert win._app_do("tab", {"tab": "game"}).get("error") is None  # the old name still opens it
+    assert win.tabs.tabText(win.tabs.currentIndex()) == "Games"
+    games.pages.setCurrentWidget(games.matter)
+    m = games.matter
+    assert "Press Start" in m.when.text()
+    assert m.start()
+    assert pump(qapp, lambda: studio.matter.started and "Day 0" in m.when.text(), timeout=10)
+    assert "people have compilers" in m.header.text()
+    m.views.setCurrentWidget(m.pages["regions"])
+    m.refresh()
+    assert "India" in m.pages["regions"].toHtml()
+    shown = m.pages["regions"].toHtml()
+    m.refresh()
+    assert m.pages["regions"].toHtml() == shown  # unchanged: not redrawn
+    games.pages.setCurrentWidget(games.tests)
+    t = games.tests
+    assert t.run("economy")
+    assert not t.run("economy")  # one run at a time
+    assert pump(qapp, lambda: "Everything passed" in t.status.text(), timeout=30)
+    assert "PASSED" in t.header.text() or "passed" in t.header.text().lower()

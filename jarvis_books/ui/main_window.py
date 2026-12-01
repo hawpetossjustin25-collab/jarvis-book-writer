@@ -36,6 +36,7 @@ from jarvis_books.upgrade import describe as describe_upgrade
 from jarvis_books.ui.planner import AlarmCenter, PlannerTab
 from jarvis_books.ui.player import AudiobookPlayer
 from jarvis_books.ui.game import GameTab
+from jarvis_books.ui.games_tab import GamesTab
 from jarvis_books.ui.nexus_tab import NexusTab
 from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
 from jarvis_books.ui.sports_tab import SportsTab
@@ -151,7 +152,8 @@ class MainWindow(QMainWindow):
         self.nexus_tab = NexusTab(self.studio)
         self.tabs.addTab(self.nexus_tab, "NEXUS")
         self.game_tab = GameTab(self.studio, announce=self._game_news)
-        self.tabs.addTab(self.game_tab, "Game")
+        self.games_tab = GamesTab(self.studio, self.game_tab)
+        self.tabs.addTab(self.games_tab, "Games")
         self.insaneprime_tab = InsanePrimeTab(self.studio.insaneprime)
         self.insaneprime_tab.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.insaneprime_tab, "InsanePrime")
@@ -538,6 +540,7 @@ class MainWindow(QMainWindow):
                     "audiobook_playing": playing}
         if action == "tab":
             names = [self.tabs.tabText(i).lower() for i in range(self.tabs.count())]
+            args = {**args, "tab": {"game": "games"}.get(args["tab"], args["tab"])}  # the Game tab became Games
             if args["tab"] not in names:
                 return {"error": f"no tab called {args['tab']}"}
             if not self.isVisible():
@@ -2367,6 +2370,7 @@ class MainWindow(QMainWindow):
         self.research_tab.shutdown()
         self.nexus_tab.shutdown()
         self.game_tab.shutdown()
+        self.games_tab.shutdown()
         self.insaneprime_tab.shutdown()
         self.sports_tab.shutdown()
         self.work_timer.stop()

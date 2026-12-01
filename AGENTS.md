@@ -38,6 +38,9 @@ jarvis_books/
                 facts), OS3 (tool registry), the local NEXUS API and the Collective (coordinator,
                 task queue, scheduler, workers; collective.db), Model Hub + DeepRAM (models.db) and the
                 Release Center (releases.db, app\version.json), see jarvis_books/nexus/README.md
+  matter/       The Matter Compiler game (Games tab): world.py daily simulation, game.py save + real-clock
+                pace (40 s a game day) + Real-World Acceleration, store.py matter.db
+  quality/      the games' test suite (UQIE step 1): profiles by object type, 9 states, checks, repair, quality.db
   research.py   24/7 background researcher (topics, interest detection, sourced findings, ResearchClock)
   upgrade.py    self-upgrade: edits a copy, runs the full test suite, retries until it passes
   writer/ craft/ memory/ storage/ audio/ voice/ publish/ export/ ui/   books, memory, narration, UI tabs
