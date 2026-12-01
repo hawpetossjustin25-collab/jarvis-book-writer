@@ -430,6 +430,18 @@ def test_resuming_lets_the_window_read_the_world_while_it_catches_up(game, clock
     assert game.start()["resumed"] and got == [True]
 
 
+def test_a_new_world_started_during_a_catch_up_is_not_moved_by_it(game, clock):
+    clock["now"] += DAY * 200
+    fresh = []
+
+    def pause():
+        if not fresh:
+            fresh.append(game.start(reset=True))
+    out = game.catch_up(pause=pause)
+    assert fresh and out["days"] == 50
+    assert game.state["day"] == 0 and game.due_day() == 0
+
+
 # ---- Real-World Acceleration ------------------------------------------------------------------------------
 def test_acceleration_only_a_person_moves_past_simulated(game, clock):
     clock["now"] += DAY * 60

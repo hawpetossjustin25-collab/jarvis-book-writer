@@ -82,10 +82,13 @@ class MatterGame:
             s = self._need()
             target = self.due_day() if until_day is None else until_day
             start = s["day"]
+            first = s
         moved = 0
         while True:
             with self.lock:
                 s = self._need()
+                if s is not first:  # a new world or a rollback replaced this one: its target no longer applies
+                    break
                 if s["day"] >= target or (stop is not None and stop.is_set()):
                     break
                 world, records, before = World(s), [], s["day"]
