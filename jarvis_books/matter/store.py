@@ -4,6 +4,7 @@ events, leaderboard submissions, Real-World Acceleration projects and rollback s
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Optional
@@ -12,6 +13,19 @@ from jarvis_books.errors import ValidationError
 from jarvis_books.matter import data as D
 from jarvis_books.matter.model import MODEL_SQL, SEQ_KEY, rewind
 from jarvis_books.storage.db import Database
+
+STATE_KEYS = ("version", "seed", "day", "start_date", "start_real", "regions", "company", "businesses",
+              "inventions", "research", "next", "totals")
+
+
+def _tables(version: int) -> set[str]:
+    """The tables a save at `version` must have."""
+    return {t for v, sql in MIGRATIONS.items() if v <= version for t in re.findall(r"CREATE TABLE (\w+)", sql)}
+
+
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)  # as_uri escapes "#" in folder names
+
 
 MIGRATIONS = {1: """
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -179,7 +193,7 @@ class MatterStore:
         if not source.is_file():
             raise ValidationError(f"no backup file at {source}")
         try:
-            con = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+            con = _read_only(source)
         except sqlite3.Error as exc:
             raise ValidationError(f"{source.name} can't be opened: {exc}") from exc
         try:
@@ -188,11 +202,16 @@ class MatterStore:
             version = con.execute("PRAGMA user_version").fetchone()[0]
             if version > max(MIGRATIONS):
                 raise ValidationError(f"{source.name} was saved by a newer Jarvis (save version {version})")
+            have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if missing := sorted(_tables(version) - have):
+                raise ValidationError(f"{source.name} is missing part of the save: {', '.join(missing)}")
             row = con.execute("SELECT day, state FROM world WHERE id=1").fetchone()
-            if row is None or json.loads(row[1]).get("day") != row[0]:
+            state = json.loads(row[1]) if row else None
+            if not isinstance(state, dict) or state.get("day") != row[0] \
+                    or any(k not in state for k in STATE_KEYS) or not state["regions"]:
                 raise ValidationError(f"{source.name} has no complete world in it")
             return {"day": row[0], "version": version}
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, ValueError) as exc:  # ValueError: the state isn't JSON
             raise ValidationError(f"{source.name} is not a Matter Compiler save: {exc}") from exc
         finally:
             con.close()
@@ -200,7 +219,7 @@ class MatterStore:
     def restore_from(self, source: Path) -> dict:
         """Replace this save with a checked backup in one step; older saves are brought up to date after."""
         info = self.check_backup(source)
-        src = sqlite3.connect(f"file:{Path(source).as_posix()}?mode=ro", uri=True)
+        src = _read_only(Path(source))
         try:
             with self.db._lock:
                 src.backup(self.db._conn)
