@@ -88,18 +88,19 @@ def test_a_repair_that_breaks_something_else_is_rolled_back_to_its_checkpoint(tm
 
     def rebuild_and_break_the_bridge(q, sids):
         done = real.apply(q, sids)
-        _float_a_column_of_bridge(game, bridge)
+        _float_a_column_of_bridge(q.game, bridge)
         return done
 
     monkeypatch.setitem(STRATEGIES, "rebuild", dataclasses.replace(real, apply=rebuild_and_break_the_bridge))
     q = engine(tmp_path, game, clock)
     r = q.run("structures")
-    assert r["repairs"][0]["outcome"] == "rolled back"
-    assert game.check_structure(bridge)["status"] == "geometry valid"  # the checkpoint undid the damage
-    assert game.check_structure(sid)["status"] == "geometry invalid"  # and the repair: nothing half-kept
+    assert r["repairs"][0]["outcome"] == "not kept"
+    assert game.check_structure(bridge)["status"] == "geometry valid"  # the damage only ever hit the copy
+    assert game.check_structure(sid)["status"] == "geometry invalid"  # and so did the repair: nothing half-kept
     stages = {st["stage"]: st for st in q.store.rsi_repairs(1)[0]["stages"]}
-    assert stages["retest original"]["ok"] and not stages["regression"]["ok"] and not stages["promote"]["ok"]
+    assert stages["retest original"]["ok"] and not stages["regression"]["ok"] and not stages["compare"]["ok"]
     assert "matter.bridges structure.geometry FAILED" in stages["regression"]["detail"]
+    assert "checkpoint" not in stages and "promote" not in stages
     assert q.human_review()[0]["object"] == "matter.buildings"
     assert q.followups()[0]["test"] == "structure.geometry" and not q.report()["complete"]
 
@@ -205,20 +206,26 @@ def test_jarvis_reads_dark_rsi_and_runs_a_drill(library, tmp_path, game, clock):
     assert box.call("game_tests_library", {})["tests"][0]["test"] == "structure.geometry"
 
 
-def test_nothing_else_can_change_the_world_while_a_repair_is_being_proven(tmp_path, game, clock, monkeypatch):
+def test_the_world_stays_free_while_a_repair_is_proven_and_locked_while_applied(tmp_path, game, clock, monkeypatch):
     sid = _hall(game)
     _float_a_column(game, sid)
     real, blocked = STRATEGIES["rebuild"], []
 
     def apply_while_someone_tries_to_edit(q, sids):
-        other = threading.Thread(target=lambda: blocked.append(not game.lock.acquire(timeout=0.2)))
-        other.start()
-        other.join()
+        def other():
+            got = game.lock.acquire(timeout=0.2)
+            blocked.append((q.game is game, not got))
+            if got:
+                game.lock.release()
+        t = threading.Thread(target=other)
+        t.start()
+        t.join()
         return real.apply(q, sids)
 
     monkeypatch.setitem(STRATEGIES, "rebuild", dataclasses.replace(real, apply=apply_while_someone_tries_to_edit))
     assert engine(tmp_path, game, clock).run("structures")["repairs"][0]["outcome"] == "rebuilt"
-    assert blocked == [True]
+    # proving on the copy leaves the world free for the window; applying it to the world locks everyone else out
+    assert blocked == [(False, False), (True, True)]
     assert game.lock.acquire(timeout=1)  # and it is released afterwards
     game.lock.release()
 

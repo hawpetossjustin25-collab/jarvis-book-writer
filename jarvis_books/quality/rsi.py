@@ -1,30 +1,34 @@
 """Dark RSI for the games: the repair half of the Universal Super Test Suite (Deep Doc 2, sections 11-14).
 
 A failing test goes through one recorded pipeline: detect it, find the component, keep the evidence, find the root
-cause, list what depends on it, plan, make a checkpoint (a checked backup of the save), try the repair in isolation
-(on copies; nothing is written), apply it, re-run the original failing test, the other tests of the same objects and
-the regression tests (everything that passed this run plus every test that ever caught a defect), compare with the
-results from before, and keep the repair only if the failure is gone and nothing got worse. Otherwise the checkpoint
-is restored. Every stage is recorded, the test that caught the defect stays in the library for good, and whatever
-can't be repaired safely gets a follow-up task and waits for Justin.
+cause, list what depends on it and plan. Then the repair is made on a copy of the save, where the original failing
+test, the other tests of the same objects and the regression tests (everything that passed this run plus every test
+that ever caught a defect) are re-run and compared with the results from before. Only a repair that fixes the failure
+and makes nothing worse reaches the player's world, behind a checkpoint (a checked backup of the save) that is
+restored if the original failure is still there. Every stage is recorded, the test that caught the defect stays in
+the library for good, and whatever can't be repaired safely gets a follow-up task and waits for Justin.
 
 Dark RSI only changes the evolvable capability plane (the world simulation and saved designs). The control plane
 (identity, permissions, audit logs, safety rules, backups, rollback and promotion) is never a repair target."""
 from __future__ import annotations
 
 import logging
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from jarvis_books.matter import construct as K
+from jarvis_books.matter.game import MatterGame
 from jarvis_books.quality import checks as C
+from jarvis_books.quality.store import QualityStore
 
 log = logging.getLogger(__name__)
 
 PROTECTED = frozenset({"identity", "permissions", "audit logs", "safety policies", "backups", "rollback",
                        "promotion"})
-STAGES = ("detect", "component", "evidence", "root cause", "dependents", "plan", "checkpoint", "isolated repair",
-          "retest original", "integration", "regression", "compare", "promote", "record", "library")
+STAGES = ("detect", "component", "evidence", "root cause", "dependents", "plan", "isolated repair", "retest original",
+          "integration", "regression", "compare", "checkpoint", "promote", "record", "library")
 KINDS = {"matter.buildings": "building", "matter.bridges": "bridge"}
 
 
@@ -147,14 +151,6 @@ class DarkRSI:
 
     # ---- the pipeline ------------------------------------------------------------------------------------------
     def _pipeline(self, run_id: int, s: Strategy, failed: list[dict], results: list[dict], profiles: dict) -> dict:
-        # The world lock is held from the checkpoint until the repair is kept or undone, so nothing else changes
-        # the save in between (restoring the checkpoint can't erase a player's edit) and closing Jarvis waits for
-        # the proof instead of leaving an unproven repair in the save.
-        with self.q.game.lock:
-            return self._locked_pipeline(run_id, s, failed, results, profiles)
-
-    def _locked_pipeline(self, run_id: int, s: Strategy, failed: list[dict], results: list[dict],
-                         profiles: dict) -> dict:
         q, now, stages = self.q, self.q.clock, []
         started = now()
 
@@ -185,24 +181,12 @@ class DarkRSI:
         stage("dependents", True, f"{len(integration)} other tests of the same objects, {len(regression)} "
               "regression tests")
         stage("plan", True, diag["plan"])
-        checkpoint, kept, detail = "", False, ""
-        try:
-            checkpoint = q.game.backup(label="rsi")["backup"]
-            stage("checkpoint", True, f"{checkpoint} in matter_backups")
-        except Exception as exc:  # noqa: BLE001 - without a checkpoint nothing is changed
-            log.exception("Dark RSI couldn't make a checkpoint")
-            stage("checkpoint", False, f"no checkpoint could be made, so nothing was changed: {exc}")
-            outcome, detail = "no checkpoint", str(exc)
-        if checkpoint:
-            for k in regression:
-                if k not in before:  # a baseline from before the repair to compare against
-                    before[k] = q._one(run_id, pool[k[0]], k[1])[1].state
-            ok, detail, data = s.trial(q, diag)
-            stage("isolated repair", ok, detail)
-            outcome = s.stuck
-            if ok:
-                outcome, detail, kept = self._apply_and_prove(run_id, s, data, original, integration, regression,
-                                                              before, pool, checkpoint, stage)
+        with tempfile.TemporaryDirectory(prefix="jarvis-rsi-", ignore_cleanup_errors=True) as tmp:
+            proven, outcome, detail, data = self._prove(run_id, s, diag, original, integration, regression, before,
+                                                        pool, Path(tmp), stage)
+        checkpoint, kept = "", False
+        if proven:
+            checkpoint, kept, outcome, detail = self._promote(run_id, s, data, original, pool, stage)
         status = s.promoted if kept else "REQUIRES HUMAN REVIEW"
         for r in failed:
             q.store.add_repair(r["result_id"], r["object_id"], s.name, outcome,
@@ -219,40 +203,90 @@ class DarkRSI:
                                      f"{diag['cause']}\n{detail}", now())
         return {"action": s.name, "outcome": outcome, "repair_id": rid, "detail": detail}
 
-    def _apply_and_prove(self, run_id, s, data, original, integration, regression, before, profiles, checkpoint,
-                         stage):
+    def _prove(self, run_id, s, diag, original, integration, regression, before, pool, tmp: Path, stage):
+        """Try the repair on a copy of the save and run every retest there. The live world is only locked for
+        the moment the copy is taken, so Jarvis's window and the world clock carry on meanwhile."""
         q = self.q
         try:
-            applied = s.apply(q, data)
-        except Exception as exc:  # noqa: BLE001 - a repair that crashes is undone
-            log.exception("Dark RSI repair %s crashed", s.name)
-            stage("retest original", False, f"the repair crashed: {exc}")
-            stage("promote", False, self._restore(checkpoint))
-            return "rolled back", f"the repair crashed: {exc}", False
+            with q.game.lock:
+                q.game.store.backup(tmp / "matter.db")
+            copy = MatterGame(tmp / "matter.db", clock=q.game.clock)
+        except Exception as exc:  # noqa: BLE001 - without a copy nothing is tried or changed
+            log.exception("Dark RSI couldn't copy the world")
+            stage("isolated repair", False, f"no copy of the world could be made, so nothing was changed: {exc}")
+            return False, "no copy", str(exc), None
+        cq = type(q)(QualityStore(tmp / "quality.db"), copy, clock=q.clock, version=q.version)
+        run_id = cq.store.start_run("dark rsi proof", "copy", q.clock())  # the copy keeps its own evidence
+        try:
+            for k in regression:
+                if k not in before:  # a baseline from before the repair to compare against
+                    before[k] = cq._one(run_id, pool[k[0]], k[1])[1].state
+            ok, detail, data = s.trial(cq, diag)
+            if not ok:
+                stage("isolated repair", False, detail)
+                return False, s.stuck, detail, None
+            try:
+                applied = s.apply(cq, data)
+            except Exception as exc:  # noqa: BLE001 - a repair that crashes is never kept
+                log.exception("Dark RSI repair %s crashed on the copy", s.name)
+                stage("isolated repair", False, f"{detail}, but the repair crashed on the copy: {exc}")
+                return False, "not kept", f"the repair crashed on a copy: {exc}", None
+            stage("isolated repair", True, f"{detail}; {applied} on the copy")
 
-        def retest(pairs):
-            return {k: q._one(run_id, profiles[k[0]], k[1])[1] for k in pairs}
+            def retest(pairs):
+                return {k: cq._one(run_id, pool[k[0]], k[1])[1] for k in pairs}
 
-        def says(checks):
-            return ", ".join(f"{o} {t} {c.state}" for (o, t), c in checks.items()) or "none to run"
+            def says(checks):
+                return ", ".join(f"{o} {t} {c.state}" for (o, t), c in checks.items()) or "none to run"
 
-        orig, integ, regr = retest(original), retest(integration), retest(regression)
-        fixed = all(c.state == "PASSED" for c in orig.values())
-        stage("retest original", fixed, says(orig))
-        worse = [f"{o} {t}" for (o, t), c in {**integ, **regr}.items()
-                 if c.state != "PASSED" and before.get((o, t)) == "PASSED"]
-        stage("integration", not any(f"{o} {t}" in worse for o, t in integ), says(integ))
-        stage("regression", not any(f"{o} {t}" in worse for o, t in regr), says(regr))
-        stage("compare", fixed and not worse, "the failure is gone and nothing that passed before fails" if
-              fixed and not worse else f"still failing: {not fixed}; got worse: {', '.join(worse) or 'nothing'}")
-        if fixed and not worse:
-            if s.after is not None:
-                s.after(q, data)
-            stage("promote", True, f"kept: {applied}")
-            return s.done, applied, True
-        stage("promote", False, f"not kept ({applied}); " + self._restore(checkpoint))
-        return "rolled back", f"{applied}, but {'the failure stayed' if not fixed else 'it broke ' + ', '.join(worse)}"\
-            "; the checkpoint was restored", False
+            orig, integ, regr = retest(original), retest(integration), retest(regression)
+            fixed = all(c.state == "PASSED" for c in orig.values())
+            stage("retest original", fixed, says(orig))
+            worse = [f"{o} {t}" for (o, t), c in {**integ, **regr}.items()
+                     if c.state != "PASSED" and before.get((o, t)) == "PASSED"]
+            stage("integration", not any(f"{o} {t}" in worse for o, t in integ), says(integ))
+            stage("regression", not any(f"{o} {t}" in worse for o, t in regr), says(regr))
+            good = fixed and not worse
+            stage("compare", good, "the failure is gone and nothing that passed before fails" if good
+                  else f"still failing: {not fixed}; got worse: {', '.join(worse) or 'nothing'}")
+            if good:
+                return True, s.done, applied, data
+            return False, "not kept", (f"{applied} on a copy, but "
+                                       + ("the failure stayed" if not fixed else "it broke " + ", ".join(worse))
+                                       + "; your world was left as it was"), None
+        finally:
+            cq.store.close()
+            copy.close()
+
+    def _promote(self, run_id, s, data, original, pool, stage):
+        """Apply the proven repair to the live world behind a checkpoint, check the original failure is gone, and
+        go back to the checkpoint if not. The world lock is held throughout, so nothing else edits the save in
+        between and closing Jarvis waits for it."""
+        q = self.q
+        with q.game.lock:
+            try:
+                checkpoint = q.game.backup(label="rsi")["backup"]
+            except Exception as exc:  # noqa: BLE001 - without a checkpoint the live world isn't changed
+                log.exception("Dark RSI couldn't make a checkpoint")
+                stage("checkpoint", False, f"no checkpoint could be made, so your world wasn't changed: {exc}")
+                return "", False, "no checkpoint", str(exc)
+            stage("checkpoint", True, f"{checkpoint} in matter_backups")
+            try:
+                applied = s.apply(q, data)
+                live = {k: q._one(run_id, pool[k[0]], k[1])[1] for k in original}
+            except Exception as exc:  # noqa: BLE001 - undone, never half-kept
+                log.exception("Dark RSI repair %s crashed on the world", s.name)
+                stage("promote", False, f"the repair crashed: {exc}; " + self._restore(checkpoint))
+                return checkpoint, False, "rolled back", f"the repair crashed: {exc}"
+            says = ", ".join(f"{o} {t} {c.state}" for (o, t), c in live.items())
+            if all(c.state == "PASSED" for c in live.values()):
+                if s.after is not None:
+                    s.after(q, data)
+                stage("promote", True, f"kept: {applied}; on your world {says}")
+                return checkpoint, True, s.done, applied
+            stage("promote", False, f"{applied}, but on your world {says}; " + self._restore(checkpoint))
+            return checkpoint, False, "rolled back", f"{applied}, but it didn't fix your world; the checkpoint was " \
+                "restored"
 
     def _restore(self, checkpoint: str) -> str:
         try:
@@ -276,12 +310,15 @@ class DarkRSI:
             ("detect", f"{r['object_id']} {r['test']} failed"), ("component", "jarvis software"),
             ("evidence", f"kept in result {r['result_id']}"), ("root cause", r["actual"] or "see the test log"),
             ("dependents", "the whole program"),
-            ("plan", "the self-upgrade edits a copy, re-runs the failing tests and the full suite, and keeps fixing"),
-            ("checkpoint", "the installed program stays as it is until a fixed copy passes everything"))]
+            ("plan", "the self-upgrade edits a copy, re-runs the failing tests and the full suite, and keeps fixing"))]
         stages.append({"stage": "isolated repair", "ok": ok, "detail": f"self-upgrade {outcome}: {out}"[:2000]})
         stages += [{"stage": n, "ok": ok, "detail": "done by the self-upgrade loop, which only installs a copy that "
                     "passes the full suite" if ok else "not done: the self-upgrade didn't start"}
-                   for n in ("retest original", "integration", "regression", "compare", "promote")]
+                   for n in ("retest original", "integration", "regression", "compare")]
+        stages += [{"stage": "checkpoint", "ok": True,
+                    "detail": "the installed program stays as it is until a fixed copy passes everything"},
+                   {"stage": "promote", "ok": ok, "detail": "the self-upgrade installs only a copy that passes the "
+                    "full suite" if ok else "not done: the self-upgrade didn't start"}]
         stages += [{"stage": "record", "ok": True, "detail": f"outcome {outcome}"},
                    {"stage": "library", "ok": True, "detail": f"kept for good: {r['test']}"}]
         rid = q.store.add_rsi(run_id, "self-upgrade", "jarvis software", [r["object_id"]], [r["test"]],
