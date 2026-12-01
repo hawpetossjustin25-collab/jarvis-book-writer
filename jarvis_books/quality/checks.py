@@ -241,3 +241,14 @@ WORLD_TESTS: dict[str, Callable[[dict], Check]] = {
     "time.catch_up_matches": catch_up_matches, "time.no_duplicate_events": no_duplicate_events,
     "time.long_run": long_run,
 }
+
+
+def structure_geometry(kind: str, reports: list[dict]) -> Check:
+    bad = [r for r in reports if r["problems"]]
+    return _ok(
+        not bad,
+        f"every saved {kind}'s geometry is valid (parts fit, connect and rest on each other; not a safety check)",
+        "; ".join(f"{r['id']} {r['name']}: {r['problems'][0]}" for r in bad[:5]) or f"{len(reports)} checked",
+        repair="",
+        structures=len(reports), invalid=len(bad),
+    )

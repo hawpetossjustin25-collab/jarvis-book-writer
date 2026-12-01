@@ -64,6 +64,21 @@ MATTER_DECLARATIONS = [
     _decl("matter_lookup", "Look up something in The Matter Compiler's world model by id (like reg-000003 or "
           "bld-000120) or name: its type, parent, size in meters, connections and edit history." + EXACT,
           {"key": S}, ["key"]),
+    _decl("matter_design_building", "Design a building in The Matter Compiler from real parts (footings, columns, "
+          "beams, slabs, walls, doors, windows, stairs, roof) and save it if its geometry is valid. Sizes need units "
+          "('20 m', '60 ft'). Optional: width, depth, storeys, storey_height, bays_x, bays_y, frame, walls.",
+          {"region": S, "name": S, "width": S, "depth": S, "storeys": INT, "storey_height": S, "bays_x": INT,
+           "bays_y": INT, "frame": S, "walls": S}, ["region", "name"]),
+    _decl("matter_design_bridge", "Design a bridge (abutments, piers, bearings, girders, deck, railings) connected "
+          "to a road at each end, saved if its geometry is valid. Optional: length, width, spans, clearance, "
+          "material.", {"region": S, "name": S, "length": S, "width": S, "spans": INT, "clearance": S,
+                        "material": S}, ["region", "name"]),
+    _decl("matter_structures", "List the buildings and bridges in The Matter Compiler's world model."),
+    _decl("matter_check_structure", "Check a building or bridge's geometry (by id): collisions, openings, load "
+          "path, spans, stairs, clearance, road links. Geometry valid is never a safety approval.", {"id": S},
+          ["id"]),
+    _decl("matter_export_structure", "Export a building or bridge (by id) as IFC 4.3 (ifc) or a glTF mesh for "
+          "Godot (gltf).", {"id": S, "format": S}, ["id"]),
     _decl("matter_backup", "Make a full backup of The Matter Compiler save now."),
     _decl("matter_backups", "List The Matter Compiler's backups, newest first (Jarvis also makes one each time the "
           "world resumes)."),
@@ -81,7 +96,8 @@ MATTER_WORDS = ("matter", "compiler", "civilization", "civilisation", "leaderboa
                 "world economy", "gdp", "factory", "factories", "production line", "acceleration", "prototype",
                 "knowledge memory", "while i was away", "while i was gone", "briefing", "test everything",
                 "test suite", "what failed", "human approval", "needs review", "test the", "check all",
-                "broke anything", "repair everything", "game tests", "world model", "backup", "look up")
+                "broke anything", "repair everything", "game tests", "world model", "backup", "look up",
+                "building", "bridge", "structure", "storey", "ifc", "gltf", "bld-", "brg-")
 
 
 class MatterTools:
@@ -164,6 +180,21 @@ class MatterTools:
 
     def _t_matter_lookup(self, key: str) -> dict:
         return self._mgame().model.lookup(key)
+
+    def _t_matter_design_building(self, region: str, name: str, **spec) -> dict:
+        return self._mgame().design_building(region, name, actor="Jarvis", **spec)
+
+    def _t_matter_design_bridge(self, region: str, name: str, **spec) -> dict:
+        return self._mgame().design_bridge(region, name, actor="Jarvis", **spec)
+
+    def _t_matter_structures(self) -> dict:
+        return {"structures": self._mgame().structures()}
+
+    def _t_matter_check_structure(self, id: str) -> dict:
+        return self._mgame().check_structure(id)
+
+    def _t_matter_export_structure(self, id: str, format: str = "ifc") -> dict:
+        return self._mgame().export_structure(id, format or "ifc")
 
     def _t_matter_backup(self) -> dict:
         return self._mgame().backup()

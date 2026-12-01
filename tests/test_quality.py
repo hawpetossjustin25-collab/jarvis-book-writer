@@ -43,13 +43,13 @@ def test_the_nine_official_states_and_type_templates():
     assert p.tests == TEMPLATES["economy"] and p.criteria == list(TEMPLATES["economy"])
     assert "time.long_run" not in TEMPLATES["invention"]  # an invention doesn't get world tests
     with pytest.raises(ValueError):
-        TestProfile("x", "bridge", "test", "Jarvis", "1", "no template yet")
+        TestProfile("x", "vehicle", "test", "Jarvis", "1", "no template yet")
     with pytest.raises(ValueError):
         TestProfile("x", "economy", "t", "J", "1", "p", status="DONE")
     every = {t for ts in TEMPLATES.values() for t in ts}
     handled = set(C.WORLD_TESTS) | {"software.suite", "compiler.knowledge_memory", "compiler.failures_kept",
                                     "compiler.evidence_levels", "compiler.bounded_gains", "research.stage_order",
-                                    "invention.fields", "invention.evidence", "model.integrity"}
+                                    "invention.fields", "invention.evidence", "model.integrity", "structure.geometry"}
     assert every <= handled
 
 

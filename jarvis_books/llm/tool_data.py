@@ -287,6 +287,9 @@ POOLS = {
     "msource": _list(["I12", "I128", "I7", "K3", "K21"]),
     "mscope": _list(["civilization", "economy", "compiler", "research", "inventions", "software", "world model"]),
     "mentity": _list(["reg-000003", "bld-000120", "brg-000007", "India", "Harbor Bridge"]),
+    "mstructure": _list(["Harbor Bridge", "North Depot", "Ridge Tower", "Old Mill Crossing", "Science Hall"]),
+    "mstructid": _list(["bld-000120", "brg-000007", "bld-000031", "brg-000210"]),
+    "mstoreys": _num(1, 30, words=False),
     "mbackup": _list(["auto-day2160-20261201-001500.db", "matter-day400-20261130-090000.db"]),
 }
 

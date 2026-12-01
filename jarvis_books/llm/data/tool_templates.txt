@@ -706,6 +706,14 @@ matter_record_evidence | project {project:id} was prototype tested, notes: {note
 matter_record_evidence | record that project {project:id} was independently validated, notes: {notes:text} | {"level": "independently validated"}
 matter_lookup | look up {key:mentity} in the [world model|matter compiler]
 matter_lookup | what is {key:mentity} in the matter compiler
+matter_design_building | design a building [in|for] {region:mregion} called {name:mstructure}
+matter_design_building | build a {storeys:mstoreys} storey building named {name:mstructure} in {region:mregion}
+matter_design_bridge | design a bridge [in|across] {region:mregion} called {name:mstructure}
+matter_design_bridge | build a bridge named {name:mstructure} in {region:mregion}
+matter_structures | [list|show] the [buildings|bridges|structures] in the matter compiler
+matter_check_structure | check the geometry of {id:mstructid}
+matter_check_structure | is [building|bridge] {id:mstructid} valid
+matter_export_structure | export {id:mstructid} [to|as] [ifc|gltf]
 matter_backup | back up the matter compiler [world|save]
 matter_backup | make a matter compiler backup
 matter_backups | [list|show] the matter compiler backups

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from jarvis_books.matter import construct as K
 from jarvis_books.quality import checks as C
 from jarvis_books.quality.profiles import NEEDS_ATTENTION, STATES, TestProfile
 from jarvis_books.quality.store import QualityStore
@@ -18,7 +19,7 @@ from jarvis_books.quality.store import QualityStore
 log = logging.getLogger(__name__)
 SUITE_VERSION = "uqie-1"
 SCOPES = ("everything", "today", "software", "civilization", "economy", "compiler", "research", "inventions",
-          "long run", "world model")
+          "long run", "world model", "structures")
 
 
 class QualityEngine:
@@ -48,6 +49,10 @@ class QualityEngine:
                         **base),
             TestProfile("matter.world_model", "world model", purpose="every entity's id, parent, connections, "
                         "units and edit history", **base),
+            TestProfile("matter.buildings", "building", purpose="every saved building's parts fit, connect and rest "
+                        "on each other", safety=[K.SAFETY_NOTE], **base),
+            TestProfile("matter.bridges", "bridge", purpose="every saved bridge's spans, supports, deck, clearance "
+                        "and road connections", safety=[K.SAFETY_NOTE], **base),
         ]
 
     def profiles_for(self, scope: str) -> list[TestProfile]:
@@ -60,8 +65,10 @@ class QualityEngine:
             out.append(TestProfile("jarvis", "jarvis software", "Jarvis Book Writer source", "Jarvis Book Writer",
                                    self.version(), "the whole program: books, voice, tools, games",
                                    dependencies=["Python 3.12", "PyQt6"]))
-        picks = {"everything": ("civilization", "economy", "matter compiler", "world model", "long run"),
-                 "today": ("civilization", "economy", "matter compiler", "world model"),
+        picks = {"everything": ("civilization", "economy", "matter compiler", "world model", "building", "bridge",
+                                "long run"),
+                 "today": ("civilization", "economy", "matter compiler", "world model", "building", "bridge"),
+                 "structures": ("building", "bridge"),
                  "world model": ("world model",), "civilization": ("civilization",),
                  "economy": ("economy",), "compiler": ("matter compiler",), "long run": ("long run",)}
         out += [world[t] for t in picks.get(scope, ()) if t in world]
@@ -136,6 +143,10 @@ class QualityEngine:
                            report.splitlines()[0] if report else "", logs=report, repair="" if ok else "upgrade")
         if test_id == "model.integrity":
             return C.model_integrity(self.game.model.audit())
+        if test_id == "structure.geometry":
+            kind = p.object_type
+            return C.structure_geometry(kind, [self.game.check_structure(e["id"])
+                                               for e in self.game.model.find(type=kind, limit=100_000)])
         with self.game.lock:
             state = self.game.state
             if test_id in C.WORLD_TESTS:
