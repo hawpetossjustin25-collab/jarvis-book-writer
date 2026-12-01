@@ -247,7 +247,7 @@ POOLS = {
     "id": _num(1, 60, words=False), "xy": _num(10, 1900, words=False), "minutes": _num(5, 60),
     "speedword": _list(["faster", "slower", "a little faster", "a bit slower", "normal speed"]),
     "format": _list(["docx", "epub", "markdown", "mp3", "m4b"]),
-    "tab": _list(["planner", "research", "game", "library", "settings", "write", "listen", "publish", "workshop",
+    "tab": _list(["planner", "research", "games", "library", "settings", "write", "listen", "publish", "workshop",
                   "war room", "chat"]),
     "brainname": _pairs([("Gemini", "gemini"), ("Groq", "groq"), ("LFM3", "lfm3"), ("the local model", "lfm3")]),
     "brainuse": _pairs([("Gemini", "gemini"), ("Groq", "groq"), ("LFM3", "lfm3"), ("the local model", "lfm3")]),
@@ -278,6 +278,14 @@ POOLS = {
     "itopic": _list(["the tidewraith", "pelagoria", "the deep cave wand", "noah", "vex", "the hour gate",
                      "the abyssal threshold", "the lantern spellstone", "the whispering wells"]),
     "money": _money(1000, 9000), "price": _money(50000, 400000), "budget": _money(10000, 100000),
+    "msector": _list(["vehicles", "robotics", "electronics", "machines", "construction", "computing",
+                      "consumer goods", "pharma and biotech", "energy", "ships"]),
+    "mregion": _list(["India", "China", "Brazil", "United States", "Nigeria", "European Union", "Japan", "Mexico"]),
+    "mcategory": _list(["software", "phones and communications", "machines", "vehicles", "electronics",
+                        "artificial intelligence", "consumer products", "businesses"]),
+    "mthing": _list(["Hawpetoss Phone", "Atlas Drive", "Nova Brain", "Jarvis Router", "Ember Engine"]),
+    "msource": _list(["I12", "I128", "I7", "K3", "K21"]),
+    "mscope": _list(["civilization", "economy", "compiler", "research", "inventions", "software"]),
 }
 
 _SLOT = re.compile(r"\{(\w+):(\w+)\}")

@@ -116,6 +116,12 @@ TOOL_LEVELS = MappingProxyType({
     "kalshi_candidates": READ, "kalshi_learner_status": READ, "kalshi_scan": SAFE,
     "sports_game_start": SAFE, "sports_bet": SAFE, "sports_settle": SAFE, "sports_advance": SAFE,
     "sports_lesson": SAFE, "kalshi_settings": SAFE,
+    "matter_status": READ, "matter_briefing": READ, "matter_regions": READ, "matter_businesses": READ,
+    "matter_inventions": READ, "matter_leaderboard": READ, "matter_research": READ, "matter_knowledge": READ,
+    "matter_acceleration": READ, "matter_start": SAFE, "matter_submit": SAFE, "matter_improve": SAFE,
+    "matter_build_lines": SAFE, "matter_company": SAFE, "matter_investigate": SAFE, "matter_simulate": SAFE,
+    "matter_new_game": CHANGE, "matter_record_evidence": CHANGE,
+    "game_tests_report": READ, "game_tests_failures": READ, "game_tests_review": READ, "game_tests_run": SAFE,
     "scout_skip": SAFE, "take_part": CHANGE, "forget_part": CHANGE, "use_part": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })

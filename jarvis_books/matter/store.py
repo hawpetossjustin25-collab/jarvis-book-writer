@@ -1,0 +1,166 @@
+"""matter.db: The Matter Compiler's own SQLite file beside library.db. The living world is one JSON row (saved
+after every catch-up batch); finished businesses, inventions, research, Manufacturing Knowledge Memory entries,
+events, leaderboard submissions, Real-World Acceleration projects and rollback snapshots are kept in tables."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional
+
+from jarvis_books.matter import data as D
+from jarvis_books.storage.db import Database
+
+MIGRATIONS = {1: """
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE world (id INTEGER PRIMARY KEY CHECK (id = 1), day INTEGER NOT NULL, state TEXT NOT NULL,
+                        saved_at REAL NOT NULL);
+    CREATE TABLE snapshots (day INTEGER PRIMARY KEY, state TEXT NOT NULL, saved_at REAL NOT NULL,
+                            checked TEXT NOT NULL DEFAULT '');
+    CREATE TABLE events (id TEXT PRIMARY KEY, day INTEGER NOT NULL, kind TEXT NOT NULL, region TEXT NOT NULL,
+                         text TEXT NOT NULL, importance INTEGER NOT NULL, ref TEXT NOT NULL DEFAULT '');
+    CREATE INDEX idx_events_day ON events(day, importance);
+    CREATE TABLE inventions (id TEXT PRIMARY KEY, day INTEGER NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL,
+                             sector TEXT NOT NULL, region TEXT NOT NULL, inventor TEXT NOT NULL,
+                             performance REAL NOT NULL, adoption REAL NOT NULL, score REAL NOT NULL,
+                             evidence TEXT NOT NULL, submitted_by TEXT NOT NULL DEFAULT '',
+                             description TEXT NOT NULL DEFAULT '', data TEXT NOT NULL);
+    CREATE INDEX idx_inventions_board ON inventions(category, score);
+    CREATE TABLE businesses (id TEXT PRIMARY KEY, name TEXT NOT NULL, region TEXT NOT NULL, sector TEXT NOT NULL,
+                             founded INTEGER NOT NULL, status TEXT NOT NULL, closed INTEGER, revenue REAL NOT NULL,
+                             data TEXT NOT NULL);
+    CREATE TABLE research (id TEXT PRIMARY KEY, field TEXT NOT NULL, aim TEXT NOT NULL, org TEXT NOT NULL,
+                           region TEXT NOT NULL, stage INTEGER NOT NULL, status TEXT NOT NULL, ended INTEGER,
+                           data TEXT NOT NULL);
+    CREATE TABLE knowledge (id TEXT PRIMARY KEY, day INTEGER NOT NULL, sector TEXT NOT NULL, process TEXT NOT NULL,
+                            level INTEGER NOT NULL, gain REAL NOT NULL, result TEXT NOT NULL, note TEXT NOT NULL,
+                            asked INTEGER NOT NULL);
+    CREATE TABLE acceleration (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL UNIQUE,
+                               name TEXT NOT NULL, created_day INTEGER NOT NULL, evidence TEXT NOT NULL,
+                               scores TEXT NOT NULL, history TEXT NOT NULL);
+"""}
+
+
+class MatterStore:
+    def __init__(self, path: Path | str):
+        self.db = Database(Path(path), migrations=MIGRATIONS)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def setting(self, key: str, default: str = "") -> str:
+        row = self.db.query_one("SELECT value FROM settings WHERE key=?", (key,))
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: Any) -> None:
+        self.db.execute("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET "
+                        "value=excluded.value", (key, str(value)))
+
+    def load(self) -> Optional[dict]:
+        row = self.db.query_one("SELECT state FROM world WHERE id=1")
+        return json.loads(row["state"]) if row else None
+
+    def save(self, state: dict, records: list, now: float) -> None:
+        """The world and everything that happened since the last save, in one transaction."""
+        with self.db.transaction() as con:
+            con.execute("INSERT INTO world(id, day, state, saved_at) VALUES(1, ?, ?, ?) ON CONFLICT(id) DO UPDATE "
+                        "SET day=excluded.day, state=excluded.state, saved_at=excluded.saved_at",
+                        (state["day"], json.dumps(state), now))
+            for kind, rec in records:
+                self._write(con, kind, rec)
+            for inv in state["inventions"]:
+                self._write(con, "invention", inv)
+            for b in state["businesses"]:
+                self._write(con, "business", b)
+            for p in state["research"]:
+                self._write(con, "research", p)
+
+    @staticmethod
+    def _write(con, kind: str, r: dict) -> None:
+        if kind == "event":
+            con.execute("INSERT OR IGNORE INTO events(id, day, kind, region, text, importance, ref) VALUES "
+                        "(?, ?, ?, ?, ?, ?, ?)", (r["id"], r["day"], r["kind"], r["region"], r["text"],
+                                                  r["importance"], r["ref"]))
+        elif kind == "invention":
+            con.execute("INSERT INTO inventions(id, day, name, category, sector, region, inventor, performance, "
+                        "adoption, score, evidence, submitted_by, description, data) VALUES "
+                        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                        "adoption=excluded.adoption, score=excluded.score, data=excluded.data",
+                        (r["id"], r["day"], r["name"], r["category"], r["sector"], r["region"], r["inventor"],
+                         r["performance"], r["adoption"], r["score"], r["evidence"], r["submitted_by"],
+                         r["description"], json.dumps(r)))
+        elif kind == "business":
+            con.execute("INSERT INTO businesses(id, name, region, sector, founded, status, closed, revenue, data) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, "
+                        "closed=excluded.closed, revenue=excluded.revenue, data=excluded.data",
+                        (r["id"], r["name"], r["region"], r["sector"], r["founded"], r["status"], r["closed"],
+                         r["revenue"], json.dumps(r)))
+        elif kind == "research":
+            con.execute("INSERT INTO research(id, field, aim, org, region, stage, status, ended, data) VALUES "
+                        "(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET stage=excluded.stage, "
+                        "status=excluded.status, ended=excluded.ended, data=excluded.data",
+                        (r["id"], r["field"], r["aim"], r["org"], r["region"], r["stage"], r["status"],
+                         r["ended"], json.dumps(r)))
+        elif kind == "knowledge":
+            con.execute("INSERT OR IGNORE INTO knowledge(id, day, sector, process, level, gain, result, note, asked) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (r["id"], r["day"], r["sector"], r["process"],
+                                                               r["level"], r["gain"], r["result"], r["note"],
+                                                               int(r["asked"])))
+        else:
+            raise ValueError(f"unknown record kind {kind}")
+
+    def prune(self, day: int, active: list[str]) -> dict:
+        """Thin old history so matter.db stays small while the world runs for centuries. Kept forever: the
+        Manufacturing Knowledge Memory, each leaderboard category's best KEEP_BOARD, the player's submissions,
+        anything a Real-World Acceleration project points at, and the live inventions."""
+        recent, major = day - D.KEEP_HISTORY_DAYS, day - D.KEEP_MAJOR_DAYS
+        if recent <= 0:
+            return {}
+        marks = ",".join("?" * len(active)) or "''"
+        with self.db.transaction() as con:
+            gone = {
+                "events": con.execute("DELETE FROM events WHERE (day < ? AND importance < 3) OR day < ?",
+                                      (recent, major)).rowcount,
+                "inventions": con.execute(
+                    f"DELETE FROM inventions WHERE day < ? AND submitted_by = '' AND id NOT IN ({marks}) "
+                    "AND id NOT IN (SELECT source FROM acceleration) AND id NOT IN (SELECT id FROM (SELECT id, "
+                    "ROW_NUMBER() OVER (PARTITION BY category ORDER BY score DESC, day) AS place FROM inventions) "
+                    "WHERE place <= ?)", (recent, *active, D.KEEP_BOARD)).rowcount,
+                "research": con.execute("DELETE FROM research WHERE ended IS NOT NULL AND ended < ?",
+                                        (recent,)).rowcount,
+            }
+        return gone
+
+    def snapshot(self, state: dict, now: float, keep: int = 24) -> None:
+        with self.db.transaction() as con:
+            con.execute("INSERT OR REPLACE INTO snapshots(day, state, saved_at) VALUES (?, ?, ?)",
+                        (state["day"], json.dumps(state), now))
+            con.execute("DELETE FROM snapshots WHERE day NOT IN (SELECT day FROM snapshots ORDER BY day DESC "
+                        "LIMIT ?)", (keep,))
+
+    def snapshots(self) -> list[dict]:
+        return [dict(r) for r in self.db.query("SELECT day, saved_at, checked FROM snapshots ORDER BY day")]
+
+    def snapshot_state(self, day: int) -> Optional[dict]:
+        row = self.db.query_one("SELECT state FROM snapshots WHERE day=?", (day,))
+        return json.loads(row["state"]) if row else None
+
+    def mark_snapshot(self, day: int, result: str) -> None:
+        self.db.execute("UPDATE snapshots SET checked=? WHERE day=?", (result, day))
+
+    def forget_after(self, day: int) -> None:
+        """A rollback to `day`: what happened after it never happened."""
+        with self.db.transaction() as con:
+            for table, col in (("events", "day"), ("inventions", "day"), ("knowledge", "day"),
+                               ("snapshots", "day")):
+                con.execute(f"DELETE FROM {table} WHERE {col} > ?", (day,))
+            con.execute("DELETE FROM businesses WHERE founded > ?", (day,))
+            con.execute("DELETE FROM research WHERE json_extract(data, '$.started') > ?", (day,))
+
+    def reset(self) -> None:
+        with self.db.transaction() as con:
+            for table in ("world", "snapshots", "events", "inventions", "businesses", "research", "knowledge",
+                          "acceleration"):
+                con.execute(f"DELETE FROM {table}")
+
+    def query(self, sql: str, args: tuple = ()) -> list[dict]:
+        return [dict(r) for r in self.db.query(sql, args)]

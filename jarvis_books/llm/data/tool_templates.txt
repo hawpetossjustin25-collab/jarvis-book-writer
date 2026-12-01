@@ -670,3 +670,47 @@ kalshi_settings | set the kalshi fee to {fee:fee}
 kalshi_settings | [use|make] the kalshi fee [estimate|] {fee:fee}
 kalshi_learner_status | how is the [betting|kalshi] learner doing
 kalshi_learner_status | [show|what's] the [kalshi|rsi] scanner status
+# The Matter Compiler (Games tab)
+matter_start | [start|play|resume] the matter compiler [game|]
+matter_start | let's play the matter compiler
+matter_new_game | start a new matter compiler world
+matter_new_game | [reset|erase] the matter compiler world and start over
+matter_status | how is the matter compiler world doing
+matter_status | [what's|show me] my compiler company's status
+matter_briefing | what happened [in the world|in the matter compiler|] while i was [gone|away]
+matter_briefing | give me the matter compiler briefing
+matter_regions | how are the countries doing in the matter compiler
+matter_regions | show the world economy by country
+matter_businesses | what businesses have people started with their compilers
+matter_inventions | what have people invented [lately|recently|] in the matter compiler
+matter_leaderboard | show the [invention|worldwide] leaderboard
+matter_leaderboard | who's top of the {category:mcategory} leaderboard
+matter_submit | submit {name:mthing} to the {category:mcategory} leaderboard
+matter_submit | put my {name:mthing} on the {category:mcategory} leaderboard
+matter_research | how is the medical research going in the matter compiler
+matter_research | show the [biotech|medicine|research] programs | {"status": "active"}
+matter_knowledge | what has the compiler learned
+matter_knowledge | show the manufacturing knowledge memory
+matter_improve | improve [how we make|production of] {sector:msector}
+matter_improve | have the compiler improve {sector:msector}
+matter_build_lines | build {lines:big} production lines in {region:mregion}
+matter_build_lines | add {lines:big} compiler lines in {region:mregion}
+matter_company | turn [off|on] the compiler's self improvement
+matter_company | set the [research|r and d] budget to {rd_budget:big} dollars a day
+matter_acceleration | show the real world acceleration projects
+matter_acceleration | which inventions could work in the real world
+matter_investigate | investigate {source:msource} for the real world
+matter_investigate | open a real world acceleration project for {source:msource}
+matter_simulate | simulate acceleration project {project:id}
+matter_record_evidence | project {project:id} was prototype tested, notes: {notes:text} | {"level": "prototype-tested"}
+matter_record_evidence | record that project {project:id} was independently validated, notes: {notes:text} | {"level": "independently validated"}
+game_tests_run | test everything we created today | {"scope": "today"}
+game_tests_run | test [everything|all the games] | {"scope": "everything"}
+game_tests_run | check whether the upgrade broke anything | {"scope": "software"}
+game_tests_run | test the {scope:mscope}
+game_tests_report | show the game test report
+game_tests_report | [are the tests done|is everything passing]
+game_tests_failures | what failed in the tests
+game_tests_failures | show me the failed tests
+game_tests_review | what needs my approval in the tests
+game_tests_review | what's waiting for human review
