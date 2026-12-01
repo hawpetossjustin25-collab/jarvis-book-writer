@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import logging
 import random
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -85,7 +86,10 @@ class MatterGame:
         with self.lock:
             if self._resumed or self.state is None:
                 return
-            self.backup(auto=True)
+            try:
+                self.backup(auto=True)
+            except (OSError, sqlite3.Error):  # a full disk or locked folder must not stop the world's clock
+                log.warning("Matter Compiler: the automatic backup before catching up failed", exc_info=True)
             self._ensure_regions()
             self._resumed = True
 

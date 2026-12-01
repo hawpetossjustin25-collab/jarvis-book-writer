@@ -223,6 +223,17 @@ def test_the_background_clock_backs_up_and_upgrades_an_old_save_before_catching_
     g2.close()
 
 
+def test_a_failed_automatic_backup_does_not_stop_the_world(tmp_path, clock):
+    path = tmp_path / "matter.db"
+    MatterGame(path, clock=lambda: clock["now"], seed=2).start()
+    (tmp_path / "matter_backups").write_text("a file where the backup folder should be")
+    clock["now"] += DAY * 2
+    g = MatterGame(path, clock=lambda: clock["now"], seed=2)
+    MatterClock(g).tick()
+    assert g.state["day"] == 2
+    g.close()
+
+
 def test_the_integrity_test_finds_damage_and_sends_it_for_review(tmp_path, game, clock):
     q = QualityEngine(QualityStore(tmp_path / "quality.db"), game, clock=lambda: clock["now"])
     assert q.run("world model")["complete"]
