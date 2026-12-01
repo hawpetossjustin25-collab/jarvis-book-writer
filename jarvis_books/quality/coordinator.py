@@ -155,16 +155,27 @@ class QualityEngine:
     # ---- repair ----------------------------------------------------------------------------------------
     def _repair(self, results: list[dict]) -> list[dict]:
         done, failed = [], [r for r in results if r["state"] == "FAILED"]
-        if any(r["repair"] == "rollback" for r in failed):
-            done.append(self._rollback([r for r in failed if r["repair"] == "rollback"]))
+        # only the world tests can be re-run on an old snapshot to prove it is good; other failures go to a person
+        world = [r for r in failed if r["repair"] == "rollback" and r["test"] in C.WORLD_TESTS]
+        if world:
+            done.append(self._rollback(world))
         for r in failed:
             if r["repair"] == "upgrade" and self.start_upgrade is not None:
                 request = ("Fix the failing Jarvis tests, then keep going until the full test suite passes:\n"
                            + r["logs"][-4000:])
                 out = self.start_upgrade(request)
-                self.store.add_repair(r["result_id"], r["object_id"], "self-upgrade", "started", str(out)[:2000],
+                started = isinstance(out, dict) and out.get("started") is True
+                outcome = "started" if started else "not started"
+                self.store.add_repair(r["result_id"], r["object_id"], "self-upgrade", outcome, str(out)[:2000],
                                       self.clock())
-                done.append({"action": "self-upgrade", "object": r["object_id"], "outcome": "started"})
+                if not started:
+                    self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
+                done.append({"action": "self-upgrade", "object": r["object_id"], "outcome": outcome})
+            elif r["repair"] == "rollback" and r["test"] not in C.WORLD_TESTS:
+                self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
+                self.store.add_repair(r["result_id"], r["object_id"], "none", "needs a person",
+                                      "no snapshot can be checked against this test, so nothing was rolled back",
+                                      self.clock())
             elif r["repair"] == "":
                 self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
                 self.store.add_repair(r["result_id"], r["object_id"], "none", "needs a person",

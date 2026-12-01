@@ -398,6 +398,38 @@ def test_leaderboard_ranks_by_score_and_takes_submissions(game, clock):
         game.submit("", "software")
 
 
+def test_region_names_work_in_any_case(game):
+    assert game.build_lines("india", 2)["region"] == "India"
+    with pytest.raises(ValidationError):
+        game.build_lines("atlantis", 2)
+
+
+def test_asking_for_a_process_already_underway_joins_it(game):
+    s = game.state
+    w = World(s)
+    import random
+    w._start_project(random.Random(1), "vehicles", "assembly", False)
+    game.improve("vehicles", "assembly")
+    run(s, 1)
+    same = [p for p in s["projects"] if p["sector"] == "vehicles" and p["process"] == "assembly"]
+    assert len(same) == 1 and same[0]["asked"] and not s["company"]["queue"]
+
+
+def test_resuming_lets_the_window_read_the_world_while_it_catches_up(game, clock, monkeypatch):
+    import threading
+    got = []
+    real = game.catch_up
+
+    def catch_up(*a, **k):
+        t = threading.Thread(target=lambda: got.append(game.lock.acquire(timeout=2) and game.lock.release() is None))
+        t.start()
+        t.join()
+        return real(*a, **k)
+    monkeypatch.setattr(game, "catch_up", catch_up)
+    clock["now"] += DAY * 3
+    assert game.start()["resumed"] and got == [True]
+
+
 # ---- Real-World Acceleration ------------------------------------------------------------------------------
 def test_acceleration_only_a_person_moves_past_simulated(game, clock):
     clock["now"] += DAY * 60

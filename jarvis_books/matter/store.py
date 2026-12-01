@@ -154,6 +154,7 @@ class MatterStore:
                                ("snapshots", "day")):
                 con.execute(f"DELETE FROM {table} WHERE {col} > ?", (day,))
             con.execute("DELETE FROM businesses WHERE founded > ?", (day,))
+            con.execute("DELETE FROM acceleration WHERE created_day > ?", (day,))  # their sources are gone too
             con.execute("DELETE FROM research WHERE json_extract(data, '$.started') > ?", (day,))
 
     def reset(self) -> None:

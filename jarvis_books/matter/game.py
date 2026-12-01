@@ -57,10 +57,10 @@ class MatterGame:
         return self.state
 
     def start(self, reset: bool = False) -> dict:
+        if self.state is not None and not reset:
+            self.catch_up()  # takes the lock a batch at a time, so the window can read the world meanwhile
+            return {"started": False, "resumed": True, **self.status()}
         with self.lock:
-            if self.state is not None and not reset:
-                self.catch_up()
-                return {"started": False, "resumed": True, **self.status()}
             seed = self.seed if self.seed is not None else random.SystemRandom().randrange(1, 2 ** 31)
             now = self.clock()
             self.store.reset()
@@ -269,7 +269,8 @@ class MatterGame:
 
     def build_lines(self, region: str, lines: int) -> dict:
         lines = int(lines)
-        if region not in D.REGIONS:
+        region = {n.lower(): n for n in D.REGION_ORDER}.get(str(region).strip().lower(), "")
+        if not region:
             raise ValidationError(f"regions: {', '.join(D.REGION_ORDER)}")
         if not 1 <= lines <= 500:
             raise ValidationError("build between 1 and 500 production lines at a time")

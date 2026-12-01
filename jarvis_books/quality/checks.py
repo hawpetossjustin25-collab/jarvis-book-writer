@@ -137,10 +137,9 @@ def catch_up_matches(state: dict) -> Check:
 def no_duplicate_events(state: dict) -> Check:
     _, records = _run(state, 90)
     ids = [r["id"] for k, r in records if k == "event"]
-    keys = [(r["day"], r["kind"], r["ref"], r["text"]) for k, r in records if k == "event"]
-    ok = len(ids) == len(set(ids)) and len(keys) == len(set(keys))
-    return _ok(ok, "no event is recorded twice in 90 days", f"{len(ids)} events, {len(set(keys))} distinct",
-               events=len(ids))
+    ok = len(ids) == len(set(ids)) and all(int(a[1:]) < int(b[1:]) for a, b in zip(ids, ids[1:]))
+    return _ok(ok, "no event is recorded twice in 90 days: every event gets a new, increasing id",
+               f"{len(ids)} events, {len(set(ids))} distinct ids", events=len(ids))
 
 
 LONG_RUN = (("1 day", 1), ("1 month", 30), ("1 year", 365), ("10 years", 3652), ("100 years", 36525))

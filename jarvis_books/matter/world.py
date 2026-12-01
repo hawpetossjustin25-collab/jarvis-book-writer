@@ -37,6 +37,7 @@ def new_state(seed: int, start_date: dt.date, start_real: float) -> dict[str, An
             "buildings": 0, "roads_km": 0.0, "bridges": 0, "build_carry": 0.0, "bridge_carry": 0.0,
             "births": 0, "deaths": 0, "moved_in": 0, "moved_out": 0, "shipped": 0,
         }
+        regions[name]["households"] = round(pop / (2.2 + births / 15.0))
     lines = [{"region": r, "lines": n, "ready_day": 0} for r, n in D.START_LINES.items()]
     return {
         "version": 1, "seed": int(seed), "day": 0, "start_date": start_date.isoformat(), "start_real": start_real,
@@ -494,8 +495,10 @@ class World:
         s = self.s
         level = s["company"]["knowledge"].get(sector, {}).get(process, 0) + 1
         key = f"{sector}:{process}:{level}"
-        if any(p["key"] == key for p in s["projects"]):
-            return
+        for p in s["projects"]:
+            if p["key"] == key:  # already underway: a player's request joins it instead of starting a copy
+                p["asked"] = p["asked"] or asked
+                return
         s["projects"].append({"id": self._id("K"), "sector": sector, "process": process, "level": level,
                               "key": key, "step": 0, "days_left": rng.randint(3, 20), "started": s["day"],
                               "asked": asked})

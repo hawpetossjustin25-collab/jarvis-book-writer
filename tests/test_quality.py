@@ -104,6 +104,41 @@ def test_failing_jarvis_tests_go_to_the_self_upgrade_loop(tmp_path, world, clock
     assert q2.run("software")["complete"]
 
 
+def test_an_upgrade_that_did_not_start_is_not_reported_as_started(tmp_path, world, clock):
+    q = engine(tmp_path, world, clock, app_root=tmp_path, run_suite=lambda root: (False, "1 failed: tests/test_x.py"),
+               start_upgrade=lambda req: {"started": False, "why": "self-fix is turned off in Settings"})
+    r = q.run("software")
+    assert r["repairs"] == [{"action": "self-upgrade", "object": "jarvis", "outcome": "not started"}]
+    assert q.store.repairs()[0]["outcome"] == "not started"
+    assert q.human_review()[0]["object"] == "jarvis" and not q.report()["complete"]
+
+
+def test_a_compiler_failure_never_rolls_back_to_an_unchecked_snapshot(tmp_path, world, clock, monkeypatch):
+    monkeypatch.setattr(C, "knowledge_memory", lambda s, e: C.Check("FAILED", "memory kept", "memory lost", {},
+                                                                    repair="rollback"))
+    day = world.state["day"]
+    q = engine(tmp_path, world, clock)
+    r = q.run("compiler")
+    assert not r["complete"] and world.state["day"] == day
+    assert not any(x["action"] == "rollback" for x in r["repairs"])
+    assert any(x["action"] == "none" and x["outcome"] == "needs a person" for x in q.store.repairs())
+
+
+def test_the_same_real_event_twice_in_a_day_is_not_a_duplicate(world):
+    s = world.state
+    for f in s["company"]["factories"][:1]:
+        s["company"]["factories"].append(dict(f, ready_day=s["day"] + 1))
+        s["company"]["factories"].append(dict(f, ready_day=s["day"] + 1))
+    assert C.no_duplicate_events(s).state == "PASSED"
+
+
+def test_a_brand_new_world_passes_population_consistency(tmp_path, clock):
+    g = MatterGame(tmp_path / "new.db", clock=lambda: clock["now"], seed=9)
+    g.start()
+    assert C.population_consistency(g.state).state == "PASSED"
+    g.close()
+
+
 def test_without_a_safe_repair_it_waits_for_a_person_and_is_never_complete(tmp_path, world, clock):
     world.state["research"].append({"id": "R999", "field": "medicine", "aim": "x", "org": "o", "region": "Japan",
                                     "started": world.state["day"], "stage": 3, "days_left": 9,
