@@ -49,7 +49,7 @@ def test_the_nine_official_states_and_type_templates():
     every = {t for ts in TEMPLATES.values() for t in ts}
     handled = set(C.WORLD_TESTS) | {"software.suite", "compiler.knowledge_memory", "compiler.failures_kept",
                                     "compiler.evidence_levels", "compiler.bounded_gains", "research.stage_order",
-                                    "invention.fields", "invention.evidence"}
+                                    "invention.fields", "invention.evidence", "model.integrity"}
     assert every <= handled
 
 

@@ -704,6 +704,13 @@ matter_investigate | open a real world acceleration project for {source:msource}
 matter_simulate | simulate acceleration project {project:id}
 matter_record_evidence | project {project:id} was prototype tested, notes: {notes:text} | {"level": "prototype-tested"}
 matter_record_evidence | record that project {project:id} was independently validated, notes: {notes:text} | {"level": "independently validated"}
+matter_lookup | look up {key:mentity} in the [world model|matter compiler]
+matter_lookup | what is {key:mentity} in the matter compiler
+matter_backup | back up the matter compiler [world|save]
+matter_backup | make a matter compiler backup
+matter_backups | [list|show] the matter compiler backups
+matter_restore_backup | restore the matter compiler backup {name:mbackup}
+matter_restore_backup | put the matter compiler world back to backup {name:mbackup}
 game_tests_run | test everything we created today | {"scope": "today"}
 game_tests_run | test [everything|all the games] | {"scope": "everything"}
 game_tests_run | check whether the upgrade broke anything | {"scope": "software"}

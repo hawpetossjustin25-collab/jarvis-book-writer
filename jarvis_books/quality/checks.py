@@ -228,6 +228,11 @@ def invention_evidence(inv: dict) -> Check:
                inv["evidence"], repair="")
 
 
+def model_integrity(problems: list[str]) -> Check:
+    return _ok(not problems, "every entity has a real parent, valid connections, sizes in meters and a history that "
+               "matches its version", "; ".join(problems[:10]) or "no problems", repair="", problems=len(problems))
+
+
 WORLD_TESTS: dict[str, Callable[[dict], Check]] = {
     "population.accounting": population_accounting, "population.consistency": population_consistency,
     "economy.gdp_identity": gdp_identity, "economy.trade_balance": trade_balance, "economy.prices": prices,
