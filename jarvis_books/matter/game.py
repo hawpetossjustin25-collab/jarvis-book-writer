@@ -165,13 +165,19 @@ class MatterGame:
                 if s["day"] >= target or (stop is not None and stop.is_set()):
                     break
                 world, records, before = World(s), [], s["day"]
-                for _ in range(min(BATCH_DAYS, target - s["day"])):
-                    records += world.step()
-                    if s["day"] % SNAPSHOT_EVERY == 0:
-                        self.store.save(s, records, self.clock())
-                        self.store.snapshot(s, self.clock())
-                        records = []
-                self.store.save(s, records, self.clock())
+                try:
+                    for _ in range(min(BATCH_DAYS, target - s["day"])):
+                        records += world.step()
+                        if s["day"] % SNAPSHOT_EVERY == 0:
+                            self.store.save(s, records, self.clock())
+                            self.store.snapshot(s, self.clock())
+                            records = []
+                    self.store.save(s, records, self.clock())
+                except BaseException:
+                    # days stepped in memory but not saved (a full disk): go back to the last save, so the
+                    # next try replays those days and their events instead of skipping them
+                    self.state = self.store.load()
+                    raise
                 if s["day"] // D.PRUNE_EVERY != before // D.PRUNE_EVERY:
                     self.store.prune(s["day"], [i["id"] for i in s["inventions"]])
                 moved = s["day"] - start

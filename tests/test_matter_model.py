@@ -234,6 +234,31 @@ def test_a_failed_automatic_backup_does_not_stop_the_world(tmp_path, clock):
     g.close()
 
 
+def test_a_save_that_fails_mid_catch_up_replays_those_days_next_time(tmp_path, clock, monkeypatch):
+    path = tmp_path / "matter.db"
+    g = MatterGame(path, clock=lambda: clock["now"], seed=2)
+    g.start()
+    clock["now"] += DAY * 5
+    real = g.store.save
+
+    def full_disk(*a, **k):
+        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(g.store, "save", full_disk)
+    with pytest.raises(sqlite3.OperationalError):
+        g.catch_up()
+    assert g.state["day"] == 0 and g.store.load()["day"] == 0
+    monkeypatch.setattr(g.store, "save", real)
+    assert g.catch_up()["days"] == 5 and g.state["day"] == 5
+    ref = MatterGame(tmp_path / "ref" / "matter.db", clock=lambda: clock["now"], seed=2)
+    clock["now"] -= DAY * 5
+    ref.start()
+    clock["now"] += DAY * 5
+    ref.catch_up()
+    assert g.state["regions"] == ref.state["regions"]  # same world as if the disk had never filled
+    g.close()
+    ref.close()
+
+
 def test_the_integrity_test_finds_damage_and_sends_it_for_review(tmp_path, game, clock):
     q = QualityEngine(QualityStore(tmp_path / "quality.db"), game, clock=lambda: clock["now"])
     assert q.run("world model")["complete"]
