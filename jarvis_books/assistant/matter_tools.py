@@ -91,13 +91,22 @@ MATTER_DECLARATIONS = [
           "attention. Never call it complete when anything failed or waits for review."),
     _decl("game_tests_failures", "What failed in the games' test suite: each test, what was expected and found."),
     _decl("game_tests_review", "What still needs a person's review or approval in the games' test suite."),
+    _decl("game_tests_rsi", "Dark RSI's latest repairs in the games' test suite: each failure's root cause, every "
+          "pipeline stage (checkpoint, isolated repair, retests, compare, keep or roll back) and the outcome, plus "
+          "the open follow-up tasks it couldn't fix."),
+    _decl("game_tests_library", "The permanent test library: every registered test with its category, owner, "
+          "preconditions, expected result, runs, defects caught, repairs and whether it is a protected regression "
+          "test."),
+    _decl("game_tests_drill", "Run a Dark RSI drill: a controlled failure on a throwaway copy of the world (a column "
+          "moved so it floats), then diagnosis, isolated repair and retest. The player's world is never touched."),
 ]
 MATTER_WORDS = ("matter", "compiler", "civilization", "civilisation", "leaderboard", "invention", "invent",
                 "world economy", "gdp", "factory", "factories", "production line", "acceleration", "prototype",
                 "knowledge memory", "while i was away", "while i was gone", "briefing", "test everything",
                 "test suite", "what failed", "human approval", "needs review", "test the", "check all",
                 "broke anything", "repair everything", "game tests", "world model", "backup", "look up",
-                "building", "bridge", "structure", "storey", "ifc", "gltf", "bld-", "brg-")
+                "building", "bridge", "structure", "storey", "ifc", "gltf", "bld-", "brg-", "dark rsi", "rsi",
+                "drill", "test library", "follow-up", "regression")
 
 
 class MatterTools:
@@ -216,3 +225,13 @@ class MatterTools:
 
     def _t_game_tests_review(self) -> dict:
         return {"needs_review": self._mq().human_review()}
+
+    def _t_game_tests_rsi(self) -> dict:
+        q = self._mq()
+        return {"repairs": q.rsi_history(), "open_follow_ups": q.followups()}
+
+    def _t_game_tests_library(self) -> dict:
+        return {"tests": self._mq().library()}
+
+    def _t_game_tests_drill(self) -> dict:
+        return self._mq().drill()

@@ -249,6 +249,6 @@ def structure_geometry(kind: str, reports: list[dict]) -> Check:
         not bad,
         f"every saved {kind}'s geometry is valid (parts fit, connect and rest on each other; not a safety check)",
         "; ".join(f"{r['id']} {r['name']}: {r['problems'][0]}" for r in bad[:5]) or f"{len(reports)} checked",
-        repair="",
+        repair="rebuild",
         structures=len(reports), invalid=len(bad),
     )

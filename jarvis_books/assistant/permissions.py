@@ -125,6 +125,7 @@ TOOL_LEVELS = MappingProxyType({
     "matter_design_bridge": SAFE, "matter_structures": READ, "matter_check_structure": READ,
     "matter_export_structure": SAFE,
     "game_tests_report": READ, "game_tests_failures": READ, "game_tests_review": READ, "game_tests_run": SAFE,
+    "game_tests_rsi": READ, "game_tests_library": READ, "game_tests_drill": SAFE,
     "scout_skip": SAFE, "take_part": CHANGE, "forget_part": CHANGE, "use_part": SYSTEM,
     "close_program": CHANGE, "type_text": CHANGE, "press_keys": CHANGE, "click_screen": CHANGE,
 })

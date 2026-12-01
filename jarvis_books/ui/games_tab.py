@@ -246,15 +246,21 @@ class GameTestsTab(QWidget):
             b.clicked.connect(lambda _c=False, s=scope: self.run(s))
             row.addWidget(b)
             self.buttons[scope] = b
+        drill = QPushButton("Dark RSI drill")
+        drill.setToolTip("A controlled failure on a throwaway copy of the world, repaired and re-tested")
+        drill.clicked.connect(self.drill)
+        row.addWidget(drill)
+        self.buttons["drill"] = drill
         row.addStretch(1)
         lay.addLayout(row)
-        self.status = QLabel("Jarvis repairs what he safely can and re-tests; the rest waits for you.")
+        self.status = QLabel("Dark RSI repairs what it safely can, proves it by re-testing and keeps a checkpoint; "
+                             "the rest gets a follow-up task and waits for you.")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
         self.views = QTabWidget()
-        self.pages = {k: QTextBrowser() for k in ("report", "failures", "repairs", "profiles")}
-        for k, title in (("report", "Report"), ("failures", "What failed"), ("repairs", "Repairs"),
-                         ("profiles", "Test profiles")):
+        self.pages = {k: QTextBrowser() for k in ("report", "failures", "rsi", "repairs", "library", "profiles")}
+        for k, title in (("report", "Report"), ("failures", "What failed"), ("rsi", "Dark RSI"),
+                         ("repairs", "Repairs"), ("library", "Test library"), ("profiles", "Test profiles")):
             self.views.addTab(self.pages[k], title)
         lay.addWidget(self.views, 1)
         self.timer = QTimer(self)
@@ -272,9 +278,19 @@ class GameTestsTab(QWidget):
         self.status.setText(f"Testing: {scope}...")
         return True
 
+    def drill(self) -> bool:
+        if not self.worker.run("drill", self.quality.drill):
+            self.status.setText(f"A test run is already going ({self.worker.busy}).")
+            return False
+        self.status.setText("Dark RSI drill: breaking a copy of the world and repairing it...")
+        return True
+
     def _done(self, name: str, result) -> None:
         self.worker.busy = ""
-        if result.get("error"):
+        if name == "drill" and "drill" in result:
+            self.status.setText(f"Dark RSI drill {result['drill']}: {result['fault']}. Repair: {result['repair']}; "
+                                f"afterwards {result['after']}. {result['world']}.")
+        elif result.get("error"):
             self.status.setText(f"The test run couldn't finish: {result['error']}")
         elif not result.get("started", True):
             self.status.setText(result["why"])
@@ -304,6 +320,15 @@ class GameTestsTab(QWidget):
         self._set("repairs", _rows(["Object", "Repair", "Outcome", "Detail"],
                                    [[r["object_id"], r["action"], r["outcome"], r["detail"]]
                                     for r in self.quality.store.repairs()]))
+        repairs = _rows(["Strategy", "Objects", "Root cause", "Outcome", "Stages"],
+                        [[r["strategy"], ", ".join(r["objects"]), r["root_cause"], r["outcome"], "; ".join(r["stages"])]
+                         for r in self.quality.rsi_history(30)])
+        tasks = _rows(["Object", "Test", "Task"],
+                      [[f["object"], f["test"], f["task"]] for f in self.quality.followups()])
+        self._set("rsi", repairs + "<h4>Open follow-up tasks</h4>" + tasks)
+        self._set("library", _rows(["Test", "Type", "Category", "Owner", "Runs", "Caught", "Protected", "Last"],
+                                   [[t["test"], t["type"], t["category"], t["owner"], t["runs"], t["caught"],
+                                     "yes" if t["protected"] else "", t["last"]] for t in self.quality.library()]))
         self._set("profiles", _rows(["Object", "Type", "Purpose", "State"],
                                     [[p["object_id"], p["object_type"], p["purpose"], p["status"]]
                                      for p in self.quality.store.profiles()[:300]]))
