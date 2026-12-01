@@ -81,7 +81,8 @@ planned is described as done.
 - Open: population x3 (recommended: 24.3 billion counted by region plus a detailed town of numbered people 3x the
   planned size, one source of truth).
 - Decided: people are shown by permanent number only (e.g. #0042117); a person who invents or innovates something
-  earns a permanent name, shown with the number.
+  earns a permanent name, shown with the number, and joins the Collective: all named inventors work together on
+  one shared project at a time to build something better than any of them could alone.
 
 ## 7. Recommended order
 
