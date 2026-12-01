@@ -357,3 +357,41 @@ def test_capitalised_materials_get_their_span_limits():
     d = K.compile_building(K.BuildingSpec(width="40 m", bays_x=2, frame="Timber", walls=" Masonry "))
     assert d.spec["frame"] == "timber" and d.spec["walls"] == "masonry"
     assert any("timber is limited to 15 m" in p for p in K.check(d)["problems"])
+
+
+def test_a_rejected_bridge_leaves_no_roads_behind(game):
+    before = game.model.counts()
+    with pytest.raises(ValidationError, match="was not saved"):
+        game.design_bridge("Brazil", "Too Long", spans=1)
+    assert game.model.counts() == before
+
+
+def test_approach_roads_meet_the_deck_ends_and_a_moved_road_is_found(game):
+    sid = game.design_bridge("Brazil", "Ridge Crossing", length="60 m", spans=2)["id"]
+    roads = {game.model.get(a)["name"]: game.model.get(a) for a, kind, b in game.model.links(sid)
+             if kind == "road_link"}
+    west, east = roads["Ridge Crossing west approach"], roads["Ridge Crossing east approach"]
+    assert west["position"][0] + west["size"][0] == pytest.approx(0.0) and east["position"][0] == pytest.approx(60.0)
+    deck_top = max(p.box.hi[2] for p in K.load(game.model, sid).parts if p.cls == "deck")
+    assert west["position"][2] + west["size"][2] == pytest.approx(deck_top)
+    assert game.check_structure(sid)["status"] == "geometry valid"
+    with game.model.edit(game.state["day"], "you") as ed:
+        ed.update(east["id"], position=("500 m", "0 m", "0 m"))
+    r = game.check_structure(sid)
+    assert r["status"] == "geometry invalid" and r["problems"] == ["no road meets the east end of the deck"]
+
+
+def test_a_new_world_does_not_overwrite_the_last_worlds_exports(tmp_path):
+    now = {"t": T0}
+    g = MatterGame(tmp_path / "game" / "matter.db", clock=lambda: now["t"], seed=5)
+    g.start()
+    try:
+        sid = g.design_building("India", "First", storeys=1, width="10 m", depth="8 m", bays_x=1, bays_y=1)["id"]
+        first = g.export_structure(sid, "ifc")["file"]
+        now["t"] += 3600
+        g.start(reset=True)
+        sid2 = g.design_bridge("India", "Second", length="40 m", spans=2)["id"]
+        second = g.export_structure(sid2, "ifc")["file"]
+        assert first != second and "First" in open(first).read() and "IFCBRIDGE" not in open(first).read()
+    finally:
+        g.close()

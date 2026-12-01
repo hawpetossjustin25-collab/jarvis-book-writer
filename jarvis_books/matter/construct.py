@@ -396,10 +396,14 @@ def _m(v: float) -> Quantity:
     return Quantity(round(v, 6), "m")
 
 
+APPROACH = 200.0  # m, the approach road made at each end of a bridge given no roads
+
+
 def save(model, day: int, actor: str, parent: str, name: str, d: Design, roads: tuple[str, ...] = (),
-         replace: Optional[str] = None) -> dict:
+         replace: Optional[str] = None, approaches: bool = False) -> dict:
     """Store a valid design as a structure entity with one component entity per part, 'supports' links for
-    the load path and 'hosts' links for openings. replace: regenerate that structure's parts instead."""
+    the load path and 'hosts' links for openings. replace: regenerate that structure's parts instead.
+    approaches: also make a road meeting each end of a bridge's deck, in the same all-or-nothing edit."""
     report = check(d, road_links=None)
     if report["problems"]:
         raise ValidationError("the design was not saved: " + "; ".join(report["problems"][:8]))
@@ -421,6 +425,12 @@ def save(model, day: int, actor: str, parent: str, name: str, d: Design, roads: 
                                                                   "function": CLASSES[p.cls][1]})
         for a, b in supports_of(d.parts):
             ed.connect(ids[a], "hosts" if by_host(d, b) == a else "supports", ids[b])
+        if approaches and d.kind == "bridge":
+            deck = [p.box for p in d.parts if p.cls == "deck"]
+            top, width = max(b.hi[2] for b in deck), max(b.hi[1] for b in deck)
+            roads = tuple(ed.create("road", f"{name} {end} approach", parent=parent,
+                                    position=(_m(x), _m(0), _m(top - 0.3)), size=(_m(APPROACH), _m(width), _m(0.3)))
+                          for end, x in (("west", -APPROACH), ("east", ext.hi[0])))
         for r in roads:
             ed.connect(r, "road_link", sid)
     return {"id": sid, **report}
@@ -452,7 +462,31 @@ def road_links(model, sid: str) -> int:
     return sum(1 for a, kind, b in model.links(sid) if kind == "road_link")
 
 
+def road_problems(model, sid: str, d: Design) -> list[str]:
+    """Each end of the deck needs a linked road whose end meets it (within 1 m, level within 0.5 m)."""
+    pos = model.get(sid)["position"] or [0.0, 0.0, 0.0]
+    deck = [p.box for p in d.parts if p.cls == "deck"]
+    if not deck:
+        return []
+    x0, x1 = pos[0] + min(b.lo[0] for b in deck), pos[0] + max(b.hi[0] for b in deck)
+    y0, y1 = pos[1] + min(b.lo[1] for b in deck), pos[1] + max(b.hi[1] for b in deck)
+    top = pos[2] + max(b.hi[2] for b in deck)
+    boxes = []
+    for a, kind, b in model.links(sid):
+        r = model.get(a if b == sid else b) if kind == "road_link" else None
+        if r and r.get("position") and r.get("size"):
+            boxes.append(Box.at(r["position"], r["size"]))
+
+    def meets(edge_of, x):
+        return any(abs(edge_of(r) - x) <= 1.0 and min(r.hi[1], y1) - max(r.lo[1], y0) > TOL
+                   and abs(r.hi[2] - top) <= 0.5 for r in boxes)
+    return [f"no road meets the {end} end of the deck" for end, ok in
+            (("west", meets(lambda r: r.hi[0], x0)), ("east", meets(lambda r: r.lo[0], x1))) if not ok]
+
+
 def check_saved(model, sid: str) -> dict:
     d = load(model, sid)
-    return {"id": sid, "name": model.get(sid)["name"], "kind": d.kind,
-            **check(d, road_links(model, sid) if d.kind == "bridge" else None)}
+    r = check(d, road_links(model, sid) if d.kind == "bridge" else None)
+    if d.kind == "bridge" and not r["problems"] and (more := road_problems(model, sid, d)):
+        r.update(status="geometry invalid", problems=more, problem_count=len(more))
+    return {"id": sid, "name": model.get(sid)["name"], "kind": d.kind, **r}

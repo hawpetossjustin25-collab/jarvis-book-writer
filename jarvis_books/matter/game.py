@@ -117,19 +117,14 @@ class MatterGame:
             return K.save(self.model, self._need()["day"], actor, self.region_entity(region), name, d)
 
     def design_bridge(self, region: str, name: str, roads: tuple[str, ...] = (), actor: str = "you", **spec) -> dict:
-        """Compile a bridge and connect it to `roads`; without roads it gets an approach road at each end."""
+        """Compile a bridge and connect it to `roads`; without roads it gets an approach road at each end. Nothing
+        is saved, roads included, unless the bridge's geometry is valid."""
+        if roads and len(roads) < 2:
+            raise ValidationError("a bridge needs a road at each end")
         d = K.compile_bridge(K.BridgeSpec.of(spec))
         with self.lock:
-            day, rid = self._need()["day"], self.region_entity(region)
-            if not roads:
-                width = K.to_base(d.spec["width"], "length")
-                with self.model.edit(day, actor) as ed:
-                    roads = tuple(ed.create("road", f"{name} {end} approach", parent=rid,
-                                            size=("200 m", K.Quantity(width, "m"), "0.3 m"))
-                                  for end in ("west", "east"))
-            if len(roads) < 2:
-                raise ValidationError("a bridge needs a road at each end")
-            return K.save(self.model, day, actor, rid, name, d, roads=tuple(roads))
+            return K.save(self.model, self._need()["day"], actor, self.region_entity(region), name, d,
+                          roads=tuple(roads), approaches=not roads)
 
     def redesign(self, sid: str, actor: str = "you", **changes) -> dict:
         """Regenerate a saved structure's parts after its settings change (new parts get new ids)."""
@@ -160,7 +155,8 @@ class MatterGame:
             raise ValidationError("export formats: ifc, gltf")
         d = K.load(self.model, sid)
         name = self.model.get(sid)["name"]
-        target = self.path.parent / "exports" / f"{sid}.{fmt}"
+        world = f"world-{int(self._need()['start_real'])}"  # ids restart in a new world; its exports don't clash
+        target = self.path.parent / "exports" / world / f"{sid}.{fmt}"
         (to_ifc if fmt == "ifc" else to_gltf)(d, name, sid, target)
         return {"file": str(target), "bytes": target.stat().st_size, "format": fmt, "parts": len(d.parts)}
 
