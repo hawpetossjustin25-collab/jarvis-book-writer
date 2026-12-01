@@ -38,6 +38,7 @@ TYPES: dict[str, Kind] = {
     "vehicle": Kind("veh", ("site", "region"), True),
     "business": Kind("biz", ("region",), False),
     "person": Kind("per", ("region",), False),
+    "component": Kind("cmp", ("building", "bridge"), True),  # a column, beam, wall, deck... in the structure's frame
 }
 # connection kind -> (types it may start from, types it may end at)
 CONNECTIONS: dict[str, tuple[frozenset, frozenset]] = {
@@ -49,6 +50,8 @@ CONNECTIONS: dict[str, tuple[frozenset, frozenset]] = {
     "lives_in": (frozenset({"person"}), frozenset({"building"})),
     "works_at": (frozenset({"person"}), frozenset({"business"})),
     "related_to": (frozenset({"person"}), frozenset({"person"})),
+    "supports": (frozenset({"component"}), frozenset({"component"})),  # the second rests on the first
+    "hosts": (frozenset({"component"}), frozenset({"component"})),  # a wall and the door or window in it
 }
 ORIGIN = ("0 m", "0 m", "0 m")
 LEVEL = ("0 rad", "0 rad", "0 rad")

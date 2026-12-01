@@ -46,9 +46,9 @@ planned is described as done.
 | 2.2 Population x3 | 8.1 billion counted by region | no individual people; x3 not applied (decision needed, see 6) |
 | 2.3 / 11 Time | 1 game day = 40 s, online and offline, one central constant `REAL_SECONDS_PER_DAY` | no day/night presentation, no activity scheduler with 2 activity days per cycle, no separate aging clock, no schedule validation |
 | 5 Canonical world model | one JSON state with stable ids for businesses, inventions, research, projects, factories; transactional saves, snapshots, rollback, pruning | no generic entity schema (type, schema version, position, dimensions, units, parent/child, connections, history, validation status); no unit service; no schema migrations |
-| 6 Building compiler | construction is a regional sector number | no buildings or components at all |
-| 7 Bridges and infrastructure | roads/bridges are regional infrastructure totals | no bridge parts, spans, supports or road connection records |
-| 8 Geometry compiler | none | no geometry layer, validation or export (IFC 4.3, glTF) |
+| 6 Building compiler | `matter/construct.py`: parametric buildings from footings, ground slab, columns, beams, floor slabs, roof, walls, doors, windows and stairs, each a `component` entity with material, storey and function; collisions, openings inside walls, load path to the ground, beam and slab spans, doors and stairs checked; regeneration after a settings change | no elevators, partitions layout, utility/mechanical/electrical spaces or curved/rotated parts yet |
+| 7 Bridges and infrastructure | abutments, piers, bearings, girders, deck and railings; span limits per material, clearance, deck and girder continuity, explicit `road_link` records at both ends (approach roads made if none given) | no cables, towers, expansion joints, intersections, tunnels, rail or utility corridors yet |
+| 8 Geometry compiler | `matter/geometry.py`: exact axis-aligned solids behind a `Backend` interface, sweep-based intersection search, degenerate checks; authoritative parts kept separate from display meshes; IFC 4.3 (IFC4X3_ADD2) export validated against the schema by IfcOpenShell in the tests; glTF 2.0 display meshes merged per material for Godot | Open CASCADE (LGPL 2.1 + exception, conda-only Python bindings) and CGAL (GPL/commercial) evaluated but not adopted: neither installs with pip on the laptop's Python 3.12; curved and boolean solids wait for one of them |
 | 9 World/environment, regions, navigation | 15 economic regions | no terrain, water, caves, tiles, streaming or navigation graph |
 | 10 NPCs | none (aggregate people) | no persistent people, homes, jobs, schedules, needs, relationships or simulation levels |
 | 12 Businesses and economy | businesses with capital, cash, revenue, costs, employees, closures; GDP = C+I+G+X-M with world exports = imports; price anchoring | no per-business inventory, suppliers, customers or transaction ledger |
@@ -89,5 +89,8 @@ planned is described as done.
 Phase 2 is built: `matter/units.py` (explicit units), `matter/model.py` (entities, connections, all-or-nothing
 edits, history, rollback), backups with checks before restore, and the `model.integrity` Game Test.
 
-Next is phase 3 (building and bridge compiler with geometry validation and IFC/glTF export), then Deep Compiler
-stage 1 (in-game repositories on top of the world model), then phases 4-10 as in Deep Doc 2 section 22, each with tests and a phase report.
+Phase 3 is built: `matter/geometry.py`, `matter/construct.py` and `matter/export.py`, the `structure.geometry`
+Game Test for every saved building and bridge, and Jarvis tools to design, list, check and export structures.
+"Geometry valid" is all it ever claims; it is never a structural safety approval.
+
+Next is Deep Compiler stage 1 (in-game repositories on top of the world model), then phases 4-10 as in Deep Doc 2 section 22, each with tests and a phase report.

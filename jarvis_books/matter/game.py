@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from jarvis_books.errors import NotFound, ValidationError
+from jarvis_books.matter import construct as K
 from jarvis_books.matter import data as D
+from jarvis_books.matter.export import to_gltf, to_ifc
 from jarvis_books.matter.model import WorldModel
 from jarvis_books.matter.store import MatterStore
 from jarvis_books.matter.world import World, date_of, lines_ready, new_state, world_adoption
@@ -106,6 +108,57 @@ class MatterGame:
             if e["attrs"].get("key", "").lower() == region.strip().lower():
                 return e["id"]
         raise NotFound(f"no region {region!r}")
+
+    # ---- construction -------------------------------------------------------------------------------------
+    def design_building(self, region: str, name: str, actor: str = "you", **spec) -> dict:
+        """Compile a building from its settings and save it only if its geometry is valid."""
+        d = K.compile_building(K.BuildingSpec.of(spec))
+        with self.lock:
+            return K.save(self.model, self._need()["day"], actor, self.region_entity(region), name, d)
+
+    def design_bridge(self, region: str, name: str, roads: tuple[str, ...] = (), actor: str = "you", **spec) -> dict:
+        """Compile a bridge and connect it to `roads`; without roads it gets an approach road at each end. Nothing
+        is saved, roads included, unless the bridge's geometry is valid."""
+        if roads and len(roads) < 2:
+            raise ValidationError("a bridge needs a road at each end")
+        d = K.compile_bridge(K.BridgeSpec.of(spec))
+        with self.lock:
+            return K.save(self.model, self._need()["day"], actor, self.region_entity(region), name, d,
+                          roads=tuple(roads), approaches=not roads)
+
+    def redesign(self, sid: str, actor: str = "you", **changes) -> dict:
+        """Regenerate a saved structure's parts after its settings change (new parts get new ids)."""
+        with self.lock:
+            e = self.model.get(sid)
+            if e is None or e["type"] not in ("building", "bridge"):
+                raise NotFound(f"no building or bridge {sid!r}")
+            spec = {**e["attrs"].get("spec", {}), **changes}
+            d = K.compile_building(K.BuildingSpec.of(spec)) if e["type"] == "building" \
+                else K.compile_bridge(K.BridgeSpec.of(spec))
+            return K.save(self.model, self._need()["day"], actor, e["parent"], e["name"], d, replace=sid)
+
+    def structures(self) -> list[dict]:
+        out = []
+        for kind in ("building", "bridge"):
+            for e in self.model.find(type=kind, limit=10_000):
+                out.append({"id": e["id"], "kind": kind, "name": e["name"], "size_m": e["size"],
+                            "parts": len(self.model.children_ids(e["id"]))})
+        return out
+
+    def check_structure(self, sid: str) -> dict:
+        return K.check_saved(self.model, sid)
+
+    def export_structure(self, sid: str, fmt: str = "ifc") -> dict:
+        """Write the structure to exports/ as IFC 4.3 (.ifc) or a glTF display mesh for Godot (.gltf)."""
+        fmt = fmt.strip().lower().lstrip(".")
+        if fmt not in ("ifc", "gltf"):
+            raise ValidationError("export formats: ifc, gltf")
+        d = K.load(self.model, sid)
+        name = self.model.get(sid)["name"]
+        world = f"world-{int(self._need()['start_real'])}"  # ids restart in a new world; its exports don't clash
+        target = self.path.parent / "exports" / world / f"{sid}.{fmt}"
+        (to_ifc if fmt == "ifc" else to_gltf)(d, name, sid, target)
+        return {"file": str(target), "bytes": target.stat().st_size, "format": fmt, "parts": len(d.parts)}
 
     # ---- backups -------------------------------------------------------------------------------------
     def backup(self, auto: bool = False) -> dict:
