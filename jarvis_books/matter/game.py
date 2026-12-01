@@ -53,7 +53,8 @@ class MatterGame:
         self.listeners: list[Callable[[list], None]] = []
 
     def close(self) -> None:
-        self.store.close()
+        with self.lock:  # waits for a Dark RSI repair to be proven or undone
+            self.store.close()
 
     # ---- life of a game ----------------------------------------------------------------------------
     @property

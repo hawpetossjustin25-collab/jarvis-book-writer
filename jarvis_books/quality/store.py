@@ -9,6 +9,15 @@ from typing import Optional
 from jarvis_books.quality.profiles import TestProfile
 from jarvis_books.storage.db import Database
 
+# Saves from before the library: every test already run joins it, and one that ever failed is protected.
+BACKFILL = """
+    INSERT OR IGNORE INTO library(test_id, object_type, category, component, preconditions, added_at, runs, caught,
+                                  protected, last_at)
+    SELECT test_id, json_extract(inputs, '$.object_type'), 'simulation', json_extract(inputs, '$.object_type'),
+           'a started world', MIN(tested_at), COUNT(*), SUM(state = 'FAILED'), MAX(state = 'FAILED'), MAX(tested_at)
+    FROM results WHERE json_extract(inputs, '$.object_type') IS NOT NULL
+    GROUP BY test_id, json_extract(inputs, '$.object_type')"""
+
 MIGRATIONS = {1: """
     CREATE TABLE profiles (object_id TEXT PRIMARY KEY, object_type TEXT NOT NULL, status TEXT NOT NULL,
                            profile TEXT NOT NULL, updated_at REAL NOT NULL);
@@ -37,7 +46,7 @@ MIGRATIONS = {1: """
                             object_id TEXT NOT NULL, test_id TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
                             status TEXT NOT NULL DEFAULT 'open', created_at REAL NOT NULL, closed_at REAL);
     CREATE INDEX idx_followups_open ON followups(status, object_id, test_id);
-"""}
+""" + BACKFILL + ";"}
 
 
 class QualityStore:
@@ -107,8 +116,10 @@ class QualityStore:
     # ---- test library -----------------------------------------------------------------------------------------
     def register_test(self, test_id: str, object_type: str, category: str, component: str, preconditions: str,
                       now: float) -> None:
-        self.db.execute("INSERT OR IGNORE INTO library(test_id, object_type, category, component, preconditions, "
-                        "added_at) VALUES (?, ?, ?, ?, ?, ?)",
+        self.db.execute("INSERT INTO library(test_id, object_type, category, component, preconditions, added_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(test_id, object_type) DO UPDATE SET "
+                        "category=excluded.category, component=excluded.component, "
+                        "preconditions=excluded.preconditions",
                         (test_id, object_type, category, component, preconditions, now))
 
     def note_result(self, test_id: str, object_type: str, state: str, expected: str, now: float) -> None:

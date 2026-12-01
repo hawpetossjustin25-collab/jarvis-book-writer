@@ -147,6 +147,14 @@ class DarkRSI:
 
     # ---- the pipeline ------------------------------------------------------------------------------------------
     def _pipeline(self, run_id: int, s: Strategy, failed: list[dict], results: list[dict], profiles: dict) -> dict:
+        # The world lock is held from the checkpoint until the repair is kept or undone, so nothing else changes
+        # the save in between (restoring the checkpoint can't erase a player's edit) and closing Jarvis waits for
+        # the proof instead of leaving an unproven repair in the save.
+        with self.q.game.lock:
+            return self._locked_pipeline(run_id, s, failed, results, profiles)
+
+    def _locked_pipeline(self, run_id: int, s: Strategy, failed: list[dict], results: list[dict],
+                         profiles: dict) -> dict:
         q, now, stages = self.q, self.q.clock, []
         started = now()
 
@@ -157,10 +165,14 @@ class DarkRSI:
         original = sorted({(r["object_id"], r["test"]) for r in failed})
         before = {(r["object_id"], r["test"]): r["state"] for r in results}
         integration = sorted(k for k in before if k[0] in objects and k not in original)
+        pool = dict(profiles)  # protected tests run even when this run's scope left their objects out
+        for p in q.profiles_for("everything"):
+            if p.object_type != "jarvis software":
+                pool.setdefault(p.object_id, p)
         regression = {k for k, st in before.items() if st == "PASSED" and k[0] not in objects
-                      and k[1] != "software.suite" and k[0] in profiles}
+                      and k[1] != "software.suite" and k[0] in pool}
         for lib in q.store.library(protected=True):
-            p = next((p for p in profiles.values() if p.object_type == lib["object_type"]), None)
+            p = next((p for p in pool.values() if p.object_type == lib["object_type"]), None)
             if p is not None and lib["test_id"] != "software.suite" and lib["test_id"] in p.tests:
                 regression.add((p.object_id, lib["test_id"]))
         regression = sorted(regression - set(original) - set(integration))
@@ -182,12 +194,15 @@ class DarkRSI:
             stage("checkpoint", False, f"no checkpoint could be made, so nothing was changed: {exc}")
             outcome, detail = "no checkpoint", str(exc)
         if checkpoint:
+            for k in regression:
+                if k not in before:  # a baseline from before the repair to compare against
+                    before[k] = q._one(run_id, pool[k[0]], k[1])[1].state
             ok, detail, data = s.trial(q, diag)
             stage("isolated repair", ok, detail)
             outcome = s.stuck
             if ok:
                 outcome, detail, kept = self._apply_and_prove(run_id, s, data, original, integration, regression,
-                                                              before, profiles, checkpoint, stage)
+                                                              before, pool, checkpoint, stage)
         status = s.promoted if kept else "REQUIRES HUMAN REVIEW"
         for r in failed:
             q.store.add_repair(r["result_id"], r["object_id"], s.name, outcome,

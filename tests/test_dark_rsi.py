@@ -4,6 +4,7 @@ record -> library; the control plane is never a repair target, and the drill nev
 from __future__ import annotations
 
 import dataclasses
+import threading
 
 import pytest
 
@@ -15,6 +16,7 @@ from jarvis_books.matter import data as D
 from jarvis_books.matter.game import KEEP_BACKUPS
 from jarvis_books.quality import PROTECTED, STAGES, STRATEGIES, QualityEngine, QualityStore
 from jarvis_books.quality import rsi as R
+from jarvis_books.quality.store import BACKFILL
 
 T0 = 1_800_000_000.0
 
@@ -137,10 +139,15 @@ def test_a_world_rollback_goes_through_the_pipeline_with_a_checkpoint(tmp_path, 
     game.state["regions"]["Japan"]["compilers"] = game.state["regions"]["Japan"]["pop"] + 5
     game.store.save(game.state, [], clock["now"])
     q = engine(tmp_path, game, clock)
+    q.store.register_test("structure.geometry", "bridge", "validation", "construction", "a started world", T0)
+    q.store.note_result("structure.geometry", "bridge", "FAILED", "", T0)  # caught a defect once: protected
+    game.design_bridge("India", "Crossing", length="40 m", spans=2)
     r = q.run("civilization")
     assert r["repairs"][0]["action"] == "rollback" and r["repairs"][0]["outcome"] == "restored"
     rec = q.store.rsi_repairs(1)[0]
     assert rec["strategy"] == "rollback" and all(st["ok"] for st in rec["stages"])
+    regression = next(st for st in rec["stages"] if st["stage"] == "regression")["detail"]
+    assert "matter.bridges structure.geometry PASSED" in regression  # outside the civilization scope
     assert any(b["backup"] == rec["checkpoint"] for b in game.backups())
     assert game.state["regions"]["Japan"]["compilers"] <= game.state["regions"]["Japan"]["pop"]
 
@@ -196,3 +203,36 @@ def test_jarvis_reads_dark_rsi_and_runs_a_drill(library, tmp_path, game, clock):
     assert box.call("game_tests_rsi", {}) == {"repairs": [], "open_follow_ups": []}
     box.quality.run("structures")
     assert box.call("game_tests_library", {})["tests"][0]["test"] == "structure.geometry"
+
+
+def test_nothing_else_can_change_the_world_while_a_repair_is_being_proven(tmp_path, game, clock, monkeypatch):
+    sid = _hall(game)
+    _float_a_column(game, sid)
+    real, blocked = STRATEGIES["rebuild"], []
+
+    def apply_while_someone_tries_to_edit(q, sids):
+        other = threading.Thread(target=lambda: blocked.append(not game.lock.acquire(timeout=0.2)))
+        other.start()
+        other.join()
+        return real.apply(q, sids)
+
+    monkeypatch.setitem(STRATEGIES, "rebuild", dataclasses.replace(real, apply=apply_while_someone_tries_to_edit))
+    assert engine(tmp_path, game, clock).run("structures")["repairs"][0]["outcome"] == "rebuilt"
+    assert blocked == [True]
+    assert game.lock.acquire(timeout=1)  # and it is released afterwards
+    game.lock.release()
+
+
+def test_tests_that_failed_before_the_library_existed_are_protected(tmp_path, game, clock):
+    sid = _hall(game)
+    _float_a_column(game, sid)
+    q = engine(tmp_path, game, clock)
+    q.run("structures", repair=False)
+    q.store.db.execute("DELETE FROM library")  # as on a save from before the library
+    q.store.db.execute(BACKFILL)
+    lib = {(t["test_id"], t["object_type"]): t for t in q.store.library()}
+    assert lib[("structure.geometry", "building")]["protected"]
+    assert not lib[("structure.geometry", "bridge")]["protected"]
+    q.run("structures", repair=False)
+    assert {t["test"]: t for t in q.library() if t["type"] == "building"}["structure.geometry"]["category"] \
+        == "validation"  # the next run fills in the real owner and category
