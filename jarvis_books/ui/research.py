@@ -23,6 +23,7 @@ class ResearchTab(QWidget):
         self.studio = studio
         self.researcher = studio.researcher
         self._closed = False
+        self._shown: dict[int, object] = {}  # what each widget shows now, so unchanged pages aren't redrawn
         lay = QHBoxLayout(self)
 
         left = QVBoxLayout()
@@ -93,8 +94,18 @@ class ResearchTab(QWidget):
         item = self.topic_list.currentItem()
         return item.data(256) if item is not None else None
 
+    def _put(self, widget, content: str) -> None:
+        """Redrawing 200 notes took the window 20-30 s on the laptop, so only changed pages are drawn."""
+        if self._shown.get(id(widget)) != content:
+            self._shown[id(widget)] = content
+            widget.setHtml(content) if hasattr(widget, "setHtml") else widget.setText(content)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.refresh()
+
     def refresh(self) -> None:
-        if self._closed:
+        if self._closed or not self.isVisible():  # a hidden tab is brought up to date when it is shown
             return
         try:
             settings = self.studio.settings()
@@ -109,41 +120,47 @@ class ResearchTab(QWidget):
             self.brain.blockSignals(True)
             self.brain.setCurrentIndex(max(0, self.brain.findData(settings["research_brain"])))
             self.brain.blockSignals(False)
-            keep = self._selected()
-            topics = self.researcher.topics()
-            self.topic_list.blockSignals(True)
-            self.topic_list.clear()
-            first = QListWidgetItem(ALL)
-            first.setData(256, None)
-            self.topic_list.addItem(first)
-            for t in topics:
-                kind = "Project" if t["kind"] == "project" else "Topic"
-                item = QListWidgetItem(f"{t['name']}  [{kind}, {t['status']}, {t['findings']} notes]")
-                item.setData(256, t["id"])
-                self.topic_list.addItem(item)
-                if t["id"] == keep:
-                    self.topic_list.setCurrentItem(item)
-            if self.topic_list.currentItem() is None:
-                self.topic_list.setCurrentRow(0)
-            self.topic_list.blockSignals(False)
+            self._fill_topics(self.researcher.topics())
             self._show_notes()
-            self.activity.setHtml("".join(
+            self._put(self.activity, "".join(
                 f"<p>{time.strftime('%b %d %I:%M %p', time.localtime(a['created_at']))}: "
                 f"{html.escape(a['detail'])}</p>" for a in self.researcher.activity(20)))
             problem = self.researcher.problem
-            self.status.setText(("Researching in the background." if settings["researcher"] == "1" else
-                                 "The researcher is off.") + (f" Problem: {problem}" if problem else ""))
+            self._put(self.status, ("Researching in the background." if settings["researcher"] == "1" else
+                                    "The researcher is off.") + (f" Problem: {problem}" if problem else ""))
         except Exception:
             log.exception("research tab refresh failed")
+
+    def _fill_topics(self, topics: list[dict]) -> None:
+        keep = self._selected()
+        listing = (keep, [(t["id"], t["name"], t["kind"], t["status"], t["findings"]) for t in topics])
+        if self._shown.get(id(self.topic_list)) == listing and self.topic_list.currentItem() is not None:
+            return
+        self._shown[id(self.topic_list)] = listing
+        self.topic_list.blockSignals(True)
+        self.topic_list.clear()
+        first = QListWidgetItem(ALL)
+        first.setData(256, None)
+        self.topic_list.addItem(first)
+        for t in topics:
+            kind = "Project" if t["kind"] == "project" else "Topic"
+            item = QListWidgetItem(f"{t['name']}  [{kind}, {t['status']}, {t['findings']} notes]")
+            item.setData(256, t["id"])
+            self.topic_list.addItem(item)
+            if t["id"] == keep:
+                self.topic_list.setCurrentItem(item)
+        if self.topic_list.currentItem() is None:
+            self.topic_list.setCurrentRow(0)
+        self.topic_list.blockSignals(False)
 
     def _show_notes(self) -> None:
         tid = self._selected()
         rows = self.researcher.findings(tid, limit=200)
         if not rows:
-            self.notes.setHtml("<p>No notes yet. Add a topic, or talk with Jarvis about what interests you: "
-                               "subjects you keep coming back to get researched by themselves.</p>")
+            self._put(self.notes, "<p>No notes yet. Add a topic, or talk with Jarvis about what interests you: "
+                                  "subjects you keep coming back to get researched by themselves.</p>")
             return
-        self.notes.setHtml("".join(
+        self._put(self.notes, "".join(
             f"<h3>{html.escape(r['title'])}</h3><p><i>{html.escape(r['topic'])}</i> - "
             f"{linkify(r['summary'])}</p><p>{linkify(r['url'])}</p>" for r in rows))
 

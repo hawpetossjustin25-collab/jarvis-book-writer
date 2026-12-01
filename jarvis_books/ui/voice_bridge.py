@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from typing import Optional
 
@@ -50,35 +51,82 @@ def ensure_wake_model() -> str:
 
 
 class WakeWord:
-    """openWakeWord 'hey_jarvis' detector (runs locally, nothing leaves the laptop)."""
+    """openWakeWord 'hey_jarvis' detector (runs locally, nothing leaves the laptop).
+
+    The model runs on its own thread: on a busy two-core laptop one prediction can take seconds, and running it
+    from the microphone callback froze the window. feed() only hands the sound over and reports a hit the
+    detector has found since the last call."""
 
     FRAME = 1280  # 80 ms at 16 kHz
+    MAX_BACKLOG = FRAME * 2 * 25  # 2 s: when the processor falls behind, the oldest sound is dropped
 
-    def __init__(self, threshold: float = 0.5):
+    def __init__(self, threshold: float = 0.5, model=None):
         import numpy as np
-        ensure_wake_model()
-        from openwakeword.model import Model
         self._np = np
-        try:
-            self.model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
-        except TypeError:
-            self.model = Model(wakeword_models=["hey_jarvis"])
+        if model is None:
+            ensure_wake_model()
+            from openwakeword.model import Model
+            try:
+                model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+            except TypeError:
+                model = Model(wakeword_models=["hey_jarvis"])
+        self.model = model
         self.threshold = threshold
-        self._buf = bytearray()
+        self._lock = threading.Lock()
+        self._pending = bytearray()
+        self._heard = False
+        self._round = 0  # bumped by clear(), so a prediction already running can't report old sound
+        self._wakeup = threading.Event()
+        self._closed = threading.Event()
+        self._thread = threading.Thread(target=self._listen, name="wake-word", daemon=True)
+        self._thread.start()
 
     def feed(self, pcm: bytes) -> bool:
-        self._buf.extend(pcm)
-        hit = False
-        while len(self._buf) >= self.FRAME * 2:
-            frame = self._np.frombuffer(bytes(self._buf[:self.FRAME * 2]), dtype=self._np.int16)
-            del self._buf[:self.FRAME * 2]
-            scores = self.model.predict(frame)
-            if any(v >= self.threshold for v in scores.values()):
-                hit = True
-        if hit:
-            self.model.reset()
-            self._buf.clear()
+        with self._lock:
+            self._pending.extend(pcm)
+            extra = len(self._pending) - self.MAX_BACKLOG
+            if extra > 0:
+                del self._pending[:extra + extra % 2]
+            hit, self._heard = self._heard, False
+        self._wakeup.set()
         return hit
+
+    def clear(self) -> None:
+        """Forget sound and hits from before now (a chat started or ended, or the mic was muted)."""
+        with self._lock:
+            self._pending.clear()
+            self._heard = False
+            self._round += 1
+
+    def close(self) -> None:
+        self._closed.set()
+        self._wakeup.set()
+
+    def _next_frame(self) -> Optional[tuple[bytes, int]]:
+        with self._lock:
+            if len(self._pending) < self.FRAME * 2:
+                return None
+            frame = bytes(self._pending[:self.FRAME * 2])
+            del self._pending[:self.FRAME * 2]
+            return frame, self._round
+
+    def _listen(self) -> None:
+        while not self._closed.is_set():
+            self._wakeup.wait(1.0)
+            self._wakeup.clear()
+            while not self._closed.is_set() and (item := self._next_frame()) is not None:
+                frame, heard_in = item
+                try:
+                    scores = self.model.predict(self._np.frombuffer(frame, dtype=self._np.int16))
+                except Exception:
+                    log.exception("wake word detector failed on a frame")
+                    continue
+                if any(v >= self.threshold for v in scores.values()):
+                    self.model.reset()
+                    with self._lock:
+                        if heard_in == self._round:
+                            self._pending.clear()
+                            self._heard = True
 
 
 class VoiceBridge(QObject):
@@ -155,7 +203,15 @@ class VoiceBridge(QObject):
         on = bool(on)
         if on != self._muted:
             self._muted = on
+            if on:
+                self._clear_detectors()
             self.muted_changed.emit(on)
+
+    def _clear_detectors(self) -> None:
+        """A 'Hey Jarvis' heard before a chat started, ended or the mic was muted must not act later."""
+        for detector in (self.wake, self._unmute_wake):
+            if hasattr(detector, "clear"):
+                detector.clear()
 
     def _heard_unmute(self, pcm: bytes) -> bool:
         """'Hey Jarvis' while muted turns the mic back on. Only the local detector listens; nothing is sent."""
@@ -173,20 +229,26 @@ class VoiceBridge(QObject):
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
             return False  # headless tests: never open real microphones or speakers
         if not on:
-            self.wake = None
+            self._drop_wake()
             if self.session is None:
                 self._close_devices()
             return False
         try:
+            self._drop_wake()
             self.wake = WakeWord()
             self._open_devices()
             self.state.emit("waiting for 'Hey Jarvis'")
             return True
         except Exception as exc:
-            self.wake = None
+            self._drop_wake()
             self.wake_error = str(exc)
             log.warning("wake word unavailable: %s", exc)
             return False
+
+    def _drop_wake(self) -> None:
+        if self.wake is not None and hasattr(self.wake, "close"):
+            self.wake.close()
+        self.wake = None
 
     # ---- session ---------------------------------------------------------------------
     @property
@@ -196,6 +258,7 @@ class VoiceBridge(QObject):
     def start(self) -> None:
         if self.session is not None:
             return
+        self._clear_detectors()
         self._open_devices()
         self.session = self.make_session(
             on_audio=self._audio_in.emit, on_interrupted=self._interrupt.emit,
@@ -212,6 +275,7 @@ class VoiceBridge(QObject):
             self.session.stop()
             self.session = None
         self._out.clear()
+        self._clear_detectors()
         if self.wake is None:
             self._close_devices()
         else:

@@ -618,7 +618,7 @@ def test_mlb_learning_without_a_key_is_unavailable_and_grades_with_a_key(learner
     import jarvis_books.betting.feeds as feeds_mod
     real_iso = feeds_mod.iso
     feeds_mod_now = dt.datetime.fromtimestamp(t["now"], dt.timezone.utc).replace(hour=12)
-    tr.feeds.odds.current = lambda: (tr.feeds.odds.rows(http.odds_events), real_iso(feeds_mod_now))
+    tr.feeds.odds.current = lambda now=None: (tr.feeds.odds.rows(http.odds_events), real_iso(feeds_mod_now))
     assert tr.scan_mlb()["rows"] == 6
     http.games[day] = [raw_game(77, day, "Texas Rangers", "Seattle Mariners", hour=23, ar=2, hr=6)]
     store.db.execute("UPDATE schedule_days SET settled=0")
@@ -796,3 +796,16 @@ def test_sports_tab_says_why_there_are_no_odds(qapp, env):
     page.games.selectRow(0)
     assert "Odds: " in page.out.toPlainText() and "Settings > API keys" in page.out.toPlainText()
     tab.shutdown()
+
+
+def test_current_odds_are_stamped_when_the_answer_arrives_not_when_asked():
+    from jarvis_books.betting.feeds import OddsAPI
+    clock = {"now": dt.datetime(2026, 11, 30, 23, 4, 50, tzinfo=dt.timezone.utc)}
+
+    class SlowHttp:  # the request is sent before first pitch and answered after it
+        def get_json(self, url, params=None):
+            clock["now"] += dt.timedelta(seconds=30)
+            return [odds_event("Texas Rangers", "Seattle Mariners", "2026-11-30T23:05:00Z")], {}
+
+    rows, snap = OddsAPI(SlowHttp(), lambda: "k").current(lambda: clock["now"])
+    assert rows and snap == "2026-11-30T23:05:20Z"

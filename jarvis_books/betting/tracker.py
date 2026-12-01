@@ -213,7 +213,7 @@ class Tracker:
         today = dt.datetime.fromtimestamp(self.now()).date()
         try:
             self.sim.ensure_days(today, today + dt.timedelta(days=2))
-            rows, snap = self.feeds.odds.current()
+            rows, snap = self.feeds.odds.current(lambda: dt.datetime.fromtimestamp(self.now(), dt.timezone.utc))
         except FeedError as exc:
             self._finish(run["id"], "unavailable", str(exc))
             return {"status": "unavailable", "why": str(exc)}
