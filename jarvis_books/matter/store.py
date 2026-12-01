@@ -4,10 +4,13 @@ events, leaderboard submissions, Real-World Acceleration projects and rollback s
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from jarvis_books.errors import ValidationError
 from jarvis_books.matter import data as D
+from jarvis_books.matter.model import MODEL_SQL, SEQ_KEY, rewind
 from jarvis_books.storage.db import Database
 
 MIGRATIONS = {1: """
@@ -37,7 +40,7 @@ MIGRATIONS = {1: """
     CREATE TABLE acceleration (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL UNIQUE,
                                name TEXT NOT NULL, created_day INTEGER NOT NULL, evidence TEXT NOT NULL,
                                scores TEXT NOT NULL, history TEXT NOT NULL);
-"""}
+""", 2: MODEL_SQL}
 
 
 class MatterStore:
@@ -156,12 +159,55 @@ class MatterStore:
             con.execute("DELETE FROM businesses WHERE founded > ?", (day,))
             con.execute("DELETE FROM acceleration WHERE created_day > ?", (day,))  # their sources are gone too
             con.execute("DELETE FROM research WHERE json_extract(data, '$.started') > ?", (day,))
+            rewind(con, day)
 
     def reset(self) -> None:
         with self.db.transaction() as con:
             for table in ("world", "snapshots", "events", "inventions", "businesses", "research", "knowledge",
-                          "acceleration"):
+                          "acceleration", "entities", "connections", "entity_history"):
                 con.execute(f"DELETE FROM {table}")
+            con.execute("DELETE FROM settings WHERE key=?", (SEQ_KEY,))
+
+    def backup(self, target: Path) -> Path:
+        """A consistent copy of the whole save while the world keeps running (SQLite's online backup)."""
+        return self.db.backup_to(Path(target))
+
+    @staticmethod
+    def check_backup(source: Path) -> dict:
+        """Proves a backup file is a whole, readable Matter Compiler save before anything is replaced with it."""
+        source = Path(source)
+        if not source.is_file():
+            raise ValidationError(f"no backup file at {source}")
+        try:
+            con = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+        except sqlite3.Error as exc:
+            raise ValidationError(f"{source.name} can't be opened: {exc}") from exc
+        try:
+            if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ValidationError(f"{source.name} is damaged (SQLite integrity check failed)")
+            version = con.execute("PRAGMA user_version").fetchone()[0]
+            if version > max(MIGRATIONS):
+                raise ValidationError(f"{source.name} was saved by a newer Jarvis (save version {version})")
+            row = con.execute("SELECT day, state FROM world WHERE id=1").fetchone()
+            if row is None or json.loads(row[1]).get("day") != row[0]:
+                raise ValidationError(f"{source.name} has no complete world in it")
+            return {"day": row[0], "version": version}
+        except sqlite3.Error as exc:
+            raise ValidationError(f"{source.name} is not a Matter Compiler save: {exc}") from exc
+        finally:
+            con.close()
+
+    def restore_from(self, source: Path) -> dict:
+        """Replace this save with a checked backup in one step; older saves are brought up to date after."""
+        info = self.check_backup(source)
+        src = sqlite3.connect(f"file:{Path(source).as_posix()}?mode=ro", uri=True)
+        try:
+            with self.db._lock:
+                src.backup(self.db._conn)
+                self.db._migrate()
+        finally:
+            src.close()
+        return info
 
     def query(self, sql: str, args: tuple = ()) -> list[dict]:
         return [dict(r) for r in self.db.query(sql, args)]

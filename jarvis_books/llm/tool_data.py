@@ -285,7 +285,9 @@ POOLS = {
                         "artificial intelligence", "consumer products", "businesses"]),
     "mthing": _list(["Hawpetoss Phone", "Atlas Drive", "Nova Brain", "Jarvis Router", "Ember Engine"]),
     "msource": _list(["I12", "I128", "I7", "K3", "K21"]),
-    "mscope": _list(["civilization", "economy", "compiler", "research", "inventions", "software"]),
+    "mscope": _list(["civilization", "economy", "compiler", "research", "inventions", "software", "world model"]),
+    "mentity": _list(["reg-000003", "bld-000120", "brg-000007", "India", "Harbor Bridge"]),
+    "mbackup": _list(["auto-day2160-20261201-001500.db", "matter-day400-20261130-090000.db"]),
 }
 
 _SLOT = re.compile(r"\{(\w+):(\w+)\}")

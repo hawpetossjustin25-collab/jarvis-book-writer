@@ -21,6 +21,7 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
     "research program": ("research.stage_order",),
     "invention": ("invention.fields", "invention.evidence"),
     "long run": ("time.long_run",),
+    "world model": ("model.integrity",),
 }
 
 

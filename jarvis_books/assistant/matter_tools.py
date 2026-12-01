@@ -61,6 +61,14 @@ MATTER_DECLARATIONS = [
     _decl("matter_record_evidence", "Record REAL evidence for a Real-World Acceleration project, only when the player "
           "says a real prototype was built and tested (prototype-tested) or independently validated. notes: what was "
           "built and tested, and by whom.", {"project": INT, "level": S, "notes": S}, ["project", "level", "notes"]),
+    _decl("matter_lookup", "Look up something in The Matter Compiler's world model by id (like reg-000003 or "
+          "bld-000120) or name: its type, parent, size in meters, connections and edit history." + EXACT,
+          {"key": S}, ["key"]),
+    _decl("matter_backup", "Make a full backup of The Matter Compiler save now."),
+    _decl("matter_backups", "List The Matter Compiler's backups, newest first (Jarvis also makes one each time the "
+          "world resumes)."),
+    _decl("matter_restore_backup", "Replace The Matter Compiler world with one of its backups (by file name). The "
+          "file is checked first; the world carries on from the backup's day.", {"name": S}, ["name"]),
     _decl("game_tests_run", "Run the games' test suite. scope: " + ", ".join(SCOPES) + ". \"test everything we "
           "created today\" is today; \"check whether the upgrade broke anything\" is software. It repairs what it "
           "safely can.", {"scope": S, "repair": B}),
@@ -73,7 +81,7 @@ MATTER_WORDS = ("matter", "compiler", "civilization", "civilisation", "leaderboa
                 "world economy", "gdp", "factory", "factories", "production line", "acceleration", "prototype",
                 "knowledge memory", "while i was away", "while i was gone", "briefing", "test everything",
                 "test suite", "what failed", "human approval", "needs review", "test the", "check all",
-                "broke anything", "repair everything", "game tests")
+                "broke anything", "repair everything", "game tests", "world model", "backup", "look up")
 
 
 class MatterTools:
@@ -153,6 +161,18 @@ class MatterTools:
 
     def _t_matter_record_evidence(self, project: int, level: str, notes: str) -> dict:
         return self._mgame().set_evidence(project, level, notes)
+
+    def _t_matter_lookup(self, key: str) -> dict:
+        return self._mgame().model.lookup(key)
+
+    def _t_matter_backup(self) -> dict:
+        return self._mgame().backup()
+
+    def _t_matter_backups(self) -> dict:
+        return {"backups": self._mgame().backups()}
+
+    def _t_matter_restore_backup(self, name: str) -> dict:
+        return self._mgame().restore_backup(name)
 
     def _t_game_tests_run(self, scope: str = "everything", repair: bool = True) -> dict:
         return self._mq().run(scope or "everything", bool(repair))

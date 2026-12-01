@@ -14,6 +14,7 @@ from typing import Callable, Optional
 
 from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.matter import data as D
+from jarvis_books.matter.model import WorldModel
 from jarvis_books.matter.store import MatterStore
 from jarvis_books.matter.world import World, date_of, lines_ready, new_state, world_adoption
 
@@ -22,6 +23,7 @@ BATCH_DAYS = 50  # saved after this many days, so a long catch-up never loses mu
 SNAPSHOT_EVERY = 30  # simulated days between rollback snapshots
 EVIDENCE_WEIGHT = {"theoretical": 0.5, "simulated": 1.0, "prototype-tested": 2.0, "independently validated": 3.0}
 SIMULATE_DAYS = 30
+KEEP_BACKUPS = 5  # automatic backups made each time a saved world resumes
 
 
 def usd(x: float) -> str:
@@ -39,6 +41,8 @@ class MatterGame:
         self.clock = clock
         self.seed = seed
         self.store = MatterStore(self.path)
+        self.model = WorldModel(self.store.db)
+        self.backup_dir = self.path.parent / "matter_backups"
         self.lock = threading.RLock()
         self.state: Optional[dict] = self.store.load()
         self.listeners: list[Callable[[list], None]] = []
@@ -58,6 +62,9 @@ class MatterGame:
 
     def start(self, reset: bool = False) -> dict:
         if self.state is not None and not reset:
+            self.backup(auto=True)  # the save as it was before the time away is applied
+            with self.lock:
+                self._ensure_regions()  # worlds saved before the world model get their region entities
             self.catch_up()  # takes the lock a batch at a time, so the window can read the world meanwhile
             return {"started": False, "resumed": True, **self.status()}
         with self.lock:
@@ -66,10 +73,61 @@ class MatterGame:
             self.store.reset()
             self.state = new_state(seed, dt.date.fromtimestamp(now), now)
             self.store.save(self.state, [], now)
+            self._ensure_regions()
             self.store.snapshot(self.state, now)
             self.store.set_setting("seen_day", 0)
             self.store.set_setting("seen", json.dumps(self._marks()))
             return {"started": True, **self.status()}
+
+    def _ensure_regions(self) -> None:
+        have = {e["attrs"].get("key") for e in self.model.find(type="region", limit=1000)}
+        missing = [r for r in self.state["regions"] if r not in have]
+        if missing:
+            with self.model.edit(self.state["day"], "world") as ed:
+                for r in missing:
+                    ed.create("region", r, attrs={"key": r})
+
+    def region_entity(self, region: str) -> str:
+        for e in self.model.find(type="region", limit=1000):
+            if e["attrs"].get("key", "").lower() == region.strip().lower():
+                return e["id"]
+        raise NotFound(f"no region {region!r}")
+
+    # ---- backups -------------------------------------------------------------------------------------
+    def backup(self, auto: bool = False) -> dict:
+        """A full copy of the save in matter_backups/. Automatic ones keep the newest KEEP_BACKUPS."""
+        with self.lock:
+            s = self._need()
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            stamp = dt.datetime.fromtimestamp(self.clock()).strftime("%Y%m%d-%H%M%S")
+            target = self.backup_dir / f"{'auto' if auto else 'matter'}-day{s['day']}-{stamp}.db"
+            self.store.backup(target)
+        if auto:
+            for old in sorted(self.backup_dir.glob("auto-*.db"), key=lambda f: f.stat().st_mtime)[:-KEEP_BACKUPS]:
+                old.unlink(missing_ok=True)
+        return {"backup": target.name, "day": s["day"], "bytes": target.stat().st_size}
+
+    def backups(self) -> list[dict]:
+        files = sorted(self.backup_dir.glob("*.db"), key=lambda f: f.stat().st_mtime, reverse=True) \
+            if self.backup_dir.is_dir() else []
+        return [{"backup": f.name, "bytes": f.stat().st_size,
+                 "saved": dt.datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds")} for f in files]
+
+    def restore_backup(self, name: str) -> dict:
+        """Replace the world with a backup from matter_backups/ after proving the file is a whole save. The
+        world carries on from the backup's day."""
+        path = (self.backup_dir / Path(name).name).resolve()
+        if path.parent != self.backup_dir.resolve():
+            raise ValidationError("backups can only come from the matter_backups folder")
+        with self.lock:
+            info = self.store.restore_from(path)
+            state = self.store.load()
+            state["start_real"] = self.clock() - state["day"] * D.REAL_SECONDS_PER_DAY
+            self.state = state
+            self.store.save(state, [], self.clock())
+            problems = self.model.audit()
+            return {"restored": path.name, "day": info["day"], "date": date_of(state).isoformat(),
+                    "world_model_problems": problems[:10]}
 
     def due_day(self, now: Optional[float] = None) -> int:
         s = self._need()

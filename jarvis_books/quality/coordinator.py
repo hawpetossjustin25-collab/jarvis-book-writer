@@ -18,7 +18,7 @@ from jarvis_books.quality.store import QualityStore
 log = logging.getLogger(__name__)
 SUITE_VERSION = "uqie-1"
 SCOPES = ("everything", "today", "software", "civilization", "economy", "compiler", "research", "inventions",
-          "long run")
+          "long run", "world model")
 
 
 class QualityEngine:
@@ -46,6 +46,8 @@ class QualityEngine:
                         safety=["a simulated design is never proof it is safe to build or use"], **base),
             TestProfile("matter.long_run", "long run", purpose="the world at 1 day to 100 years on a test clock",
                         **base),
+            TestProfile("matter.world_model", "world model", purpose="every entity's id, parent, connections, "
+                        "units and edit history", **base),
         ]
 
     def profiles_for(self, scope: str) -> list[TestProfile]:
@@ -58,8 +60,9 @@ class QualityEngine:
             out.append(TestProfile("jarvis", "jarvis software", "Jarvis Book Writer source", "Jarvis Book Writer",
                                    self.version(), "the whole program: books, voice, tools, games",
                                    dependencies=["Python 3.12", "PyQt6"]))
-        picks = {"everything": ("civilization", "economy", "matter compiler", "long run"),
-                 "today": ("civilization", "economy", "matter compiler"), "civilization": ("civilization",),
+        picks = {"everything": ("civilization", "economy", "matter compiler", "world model", "long run"),
+                 "today": ("civilization", "economy", "matter compiler", "world model"),
+                 "world model": ("world model",), "civilization": ("civilization",),
                  "economy": ("economy",), "compiler": ("matter compiler",), "long run": ("long run",)}
         out += [world[t] for t in picks.get(scope, ()) if t in world]
         if world and scope in ("everything", "today", "research", "inventions"):
@@ -131,6 +134,8 @@ class QualityEngine:
             ok, report = self.run_suite(self.app_root)
             return C.Check("PASSED" if ok else "FAILED", "every test file in the Jarvis test suite passes",
                            report.splitlines()[0] if report else "", logs=report, repair="" if ok else "upgrade")
+        if test_id == "model.integrity":
+            return C.model_integrity(self.game.model.audit())
         with self.game.lock:
             state = self.game.state
             if test_id in C.WORLD_TESTS:
