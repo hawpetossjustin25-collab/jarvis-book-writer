@@ -80,7 +80,8 @@ planned is described as done.
 - Decided: Deep Compiler (section 26) is an in-game platform inside the Games section, not a real internet service.
 - Open: population x3 (recommended: 24.3 billion counted by region plus a detailed town of numbered people 3x the
   planned size, one source of truth).
-- Open: people shown by number only, or by number plus a name derived from it.
+- Decided: people are shown by permanent number only (e.g. #0042117); a person who invents or innovates something
+  earns a permanent name, shown with the number.
 
 ## 7. Recommended order
 
