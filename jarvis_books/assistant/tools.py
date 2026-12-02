@@ -20,6 +20,7 @@ from jarvis_books.assistant.self_fix import LIMIT
 from jarvis_books.studio_apps.api import CODE_CALLS as STUDIO_CODE_CALLS
 from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
 from jarvis_books.assistant.insaneprime_app_tools import (INSANEPRIME_APP_DECLARATIONS, INSANEPRIME_APP_WORDS,
+                                                           PROGRAM_WORDS,
                                                           InsanePrimeAppTools)
 from jarvis_books.assistant.scout_tools import SCOUT_DECLARATIONS, SCOUT_WORDS, ScoutTools
 from jarvis_books.assistant.betting_tools import BETTING_DECLARATIONS, BETTING_WORDS, BettingTools
@@ -390,7 +391,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
 
     def declarations(self, names: Optional[list[str]] = None) -> list[dict]:
         blocked = WAR_ROOM_BLOCKED if self.war_session_id is not None else ()
-        return [d for d in DECLARATIONS if (names is None or d["name"] in names) and d["name"] not in blocked]
+        if names is None:
+            return [d for d in DECLARATIONS if d["name"] not in blocked]
+        return [_BY_NAME[n] for n in dict.fromkeys(names) if n in _BY_NAME and n not in blocked]  # in the order asked
 
     def select(self, user_text: str) -> list[dict]:
         """A short tool list for the small local model, which can't read all of them at once: the core tools,
@@ -496,6 +499,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
                            "story_bible"]
         # what the request matched comes first: LFM3 drops tools from the end when its context is small
         names = list(dict.fromkeys([n for n, words in extra.items() if any(w in t for w in words)] + core))
+        if any(w in t for w in PROGRAM_WORDS):
+            program = [d["name"] for d in INSANEPRIME_APP_DECLARATIONS]
+            names = [n for n in program if n in names] + [n for n in names if n not in program]
         if self.war_session_id is not None:
             names = [n for n in names if n not in WAR_ROOM_BLOCKED]
         return self.declarations(names)
