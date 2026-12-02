@@ -13,6 +13,7 @@ import random
 from typing import Any
 
 from jarvis_books.matter import data as D
+from jarvis_books.matter import people as P
 
 Record = tuple[str, dict]
 WORK_YEAR = 365.0 * D.WORK_DAYS_PER_DAY  # work days in a calendar year: business sales are counted per work day
@@ -43,6 +44,7 @@ def new_state(seed: int, start_date: dt.date, start_real: float) -> dict[str, An
     lines = [{"region": r, "lines": n, "ready_day": 0} for r, n in D.START_LINES.items()]
     return {
         "version": 1, "seed": int(seed), "day": 0, "work_days": 0, "start_date": start_date.isoformat(),
+        "people": P.new_people(sum(r["pop"] for r in regions.values())),
         "start_real": start_real,
         "regions": regions, "tech": {s: 1.0 for s in D.SECTOR_ORDER}, "health": 1.0, "tallest_m": 828.0,
         "company": {"name": "Matter Compiler International", "cash": D.COMPANY_CASH, "unit_cost": D.COMPILER_UNIT_COST,
@@ -50,11 +52,11 @@ def new_state(seed: int, start_date: dt.date, start_real: float) -> dict[str, An
                     "shipped_total": 0, "revenue_total": 0.0, "cost_total": 0.0, "paused": False, "queue": [],
                     "knowledge": {}, "attempts": {}},
         "businesses": [], "inventions": [], "research": [], "projects": [],
-        "next": {"B": 1, "I": 1, "R": 1, "K": 1, "E": 1},
+        "next": {"B": 1, "I": 1, "R": 1, "K": 1, "E": 1, "C": 1},
         "totals": {"births": 0, "deaths": 0, "migrants": 0, "businesses_founded": 0, "businesses_closed": 0,
                    "inventions": 0, "research_started": 0, "approved": 0, "research_failed": 0,
                    "improvements": 0, "failed_experiments": 0,
-                   "compilers_retired": 0},
+                   "compilers_retired": 0, "named": 0, "named_deaths": 0, "collective_projects": 0},
     }
 
 
@@ -84,6 +86,7 @@ class World:
     def __init__(self, state: dict):
         self.s = state
         state.setdefault("work_days", state["day"])  # saves from before two work days had one a day
+        P.migrate(state)
 
     def _id(self, kind: str) -> str:
         n = self.s["next"][kind]
@@ -104,7 +107,12 @@ class World:
         s["day"] = day
         out: list[Record] = []
         self._economy()
+        born = s["totals"]["births"]
         self._population()
+        s["people"]["issued"] += s["totals"]["births"] - born  # each baby gets the next number
+        if day % 365 == 0:
+            s["people"]["marks"].append(s["people"]["issued"])
+        self._named_aging(out)
         self._construction(rng, out)
         for shift in range(D.WORK_DAYS_PER_DAY):
             work = rng if shift == 0 else random.Random(f"{s['seed']}:{day}:{shift}")
@@ -112,10 +120,113 @@ class World:
             self._distribute(out, shift == 0)
             self._businesses(work, out)
             self._inventions(work, out)
+            self._collective(work, out)
             self._research(work, out)
             self._improve(work, out)
         self._company(rng, out)  # after shipping, so a company that just spent to its credit line still ships
         return out
+
+    # ---- named people and the Collective ----------------------------------------------------------------
+    def _named_aging(self, out: list) -> None:
+        """Named people age with the calendar and die like anyone else; the name and record stay for good."""
+        s, people = self.s, self.s["people"]
+        rng = random.Random(f"{s['seed']}:{s['day']}:people")
+        for key in list(people["named"]):
+            p = people["named"][key]
+            if rng.random() < P.mortality((s["day"] - p["born"]) / 365.25, s["health"]):
+                del people["named"][key]
+                people["collective"]["skill"] -= p["skill"]
+                if proj := people["collective"]["project"]:  # their work on the project still counts
+                    proj.setdefault("departed", []).append(
+                        {"work": p["skill"] * max(0, s["work_days"] - max(p["joined_wd"], proj["started_wd"])),
+                         "person": p})
+                p.update(status="died", died=s["day"])
+                s["totals"]["named_deaths"] += 1
+                out.append(("person", p))
+                self._event(out, "person", f"{P.display(p)} died aged {P.age_years(p, s['day'])}. Their "
+                            f"{len(p['inventions'])} invention(s) and their work in the Collective are kept.", 2,
+                            p["region"], str(p["number"]))
+        if not people["named"]:
+            people["collective"]["skill"] = 0.0  # no rounding left over once the Collective is empty
+
+    def _person(self, rng: random.Random, region: str) -> tuple[int, dict | None]:
+        """Who made a one-person invention: sometimes someone already named, otherwise a numbered person."""
+        people = self.s["people"]
+        if people["named"] and rng.random() < D.REPEAT_INNOVATOR:
+            p = people["named"][rng.choice(list(people["named"]))]
+            return p["number"], p
+        first, last = P.adults(people, self.s["day"])
+        while True:
+            n = rng.randint(first, last)
+            if str(n) not in people["named"]:
+                return n, None
+
+    def _name(self, rng: random.Random, out: list, number: int, region: str, inv: dict) -> dict:
+        """A numbered person made something innovative: they earn a permanent name and join the Collective."""
+        s, people = self.s, self.s["people"]
+        p = {"number": number, "name": P.name_for(people["names_given"]), "region": region,
+             "born": P.born_day(people, number, s["day"], rng), "named_day": s["day"],
+             "named_for": inv["id"], "inventions": [], "best": 0.0, "skill": round(rng.uniform(0.6, 1.6), 3),
+             "joined_wd": s["work_days"], "projects": 0, "status": "alive", "died": None}
+        people["names_given"] += 1
+        people["named"][str(number)] = p
+        people["collective"]["skill"] += p["skill"]
+        if proj := people["collective"]["project"]:  # joining doesn't shorten the project, only shares the work
+            left = max(0, proj["started_wd"] + proj["work_days"] - s["work_days"] + 1)  # this shift counts too
+            proj["need"] = round(proj["need"] + p["skill"] * left, 3)
+        s["totals"]["named"] += 1
+        out.append(("person", p))
+        self._event(out, "person", f"Person {P.tag(number)} in {region} made {inv['name']}, rated "
+                    f"{inv['performance']:.0f} of 100, and earned the name {p['name']}. They join the Collective.",
+                    3, region, str(number))
+        return p
+
+    def _collective(self, rng: random.Random, out: list) -> None:
+        """Every named person works on the Collective's one project. A project takes its planned work days
+        whatever the Collective's size (newcomers take on a share of what's left, a death slows it down); more and
+        more skilled members make a better result."""
+        s, c = self.s, self.s["people"]["collective"]
+        named = self.s["people"]["named"]
+        p = c["project"]
+        if p is None:
+            if len(named) < D.COLLECTIVE_MIN:
+                return
+            category = rng.choices(D.LEADERBOARD, (3, 4, 2, 3, 3, 2, 3, 3, 3, 1))[0]
+            days = rng.randint(*D.COLLECTIVE_WORK_DAYS)
+            c["project"] = {"id": self._id("C"), "name": f"Collective {rng.choice(D.NAME_PARTS[0])} "
+                            f"{rng.choice(D.THING[category])}", "category": category,
+                            "sector": D.CATEGORY_SECTOR[category], "started": s["day"],
+                            "started_wd": s["work_days"], "work_days": days, "need": round(days * c["skill"], 3),
+                            "done": 0.0, "members_at_start": len(named)}
+            self._event(out, "collective", f"The Collective's {len(named)} named members started "
+                        f"{c['project']['name']} ({category}).", 2, "", c["project"]["id"])
+            return
+        p["done"] = round(p["done"] + c["skill"], 6)
+        if p["done"] < p["need"] or not named:
+            return
+        members = list(named.values())
+        mean = sum(m["skill"] for m in members) / len(members)
+        boost = min(D.TECH_CAP, s["tech"][p["sector"]]) ** 0.3
+        lead = max(members, key=lambda m: (m["skill"], -m["number"]))
+        departed = p.pop("departed", [])
+        credit = sorted([(m["skill"] * (s["work_days"] - max(m["joined_wd"], p["started_wd"])), m) for m in members]
+                        + [(d["work"], d["person"]) for d in departed], key=lambda t: (-t[0], t[1]["number"]))
+        total = sum(w for w, _ in credit) or 1.0
+        inv = self.invent(rng, out, p["category"], p["name"], f"the Collective ({len(members)} named members)",
+                          lead["region"], performance=P.collective_performance(len(members), mean, boost, rng),
+                          collective=p["id"])
+        for m in members + [d["person"] for d in departed]:
+            m["projects"] += 1
+            out.append(("person", m))
+        p.update(finished=s["day"], finished_wd=s["work_days"], members=len(members), performance=inv["performance"], invention=inv["id"],
+                 top=[{"number": m["number"], "name": m["name"], "share": round(w / total, 4)}
+                      for w, m in credit[:10]])
+        out.append(("collective", p))
+        c.update(project=None, finished=c["finished"] + 1,
+                 last={k: p[k] for k in ("id", "name", "category", "finished", "members", "performance")})
+        s["totals"]["collective_projects"] += 1
+        self._event(out, "collective", f"The Collective finished {p['name']} with {len(members)} named members: "
+                    f"rated {inv['performance']:.0f} of 100.", 4, lead["region"], inv["id"])
 
     # ---- free compilers for everyone --------------------------------------------------------------
     def _distribute(self, out: list, first: bool = True) -> None:
@@ -362,28 +473,43 @@ class World:
         s["inventions"] = keep
 
     def invent(self, rng: random.Random, out: list, category: str = "", name: str = "", inventor: str = "",
-               region: str = "", description: str = "", submitted_by: str = "") -> dict:
+               region: str = "", description: str = "", submitted_by: str = "", performance: float | None = None,
+               collective: str = "") -> dict:
         s = self.s
         category = category or rng.choices(D.LEADERBOARD, (3, 4, 2, 3, 3, 2, 3, 3, 3, 1))[0]
         sector = D.CATEGORY_SECTOR[category]
         if not region:
             region = rng.choices(D.REGION_ORDER, [r["compilers"] + 1 for r in s["regions"].values()])[0]
+        number, person = 0, None
         if not inventor:
             pick = rng.random()
-            if pick < 0.5 and s["businesses"]:
+            if pick < 0.45 and s["businesses"]:
                 inventor = rng.choice(s["businesses"])["name"]
-            elif pick < 0.8:
+            elif pick < 1.0 - D.PERSON_SHARE:
                 inventor = f"{rng.choice(D.NAME_PARTS[0])} {rng.choice(D.LAB_WORDS)}, {region}"
             else:
-                inventor = f"an inventor in {region}"
+                number, person = self._person(rng, region)
+                if person:
+                    region = person["region"]
         if not name:
             name = f"{rng.choice(D.NAME_PARTS[0])} {rng.choice(D.THING[category])}"
         boost = min(D.TECH_CAP, s["tech"][sector]) ** 0.3
-        performance = round(min(100.0, max(1.0, rng.gauss(45.0, 15.0) * boost)), 1)
+        if performance is None:
+            performance = round(min(100.0, max(1.0, rng.gauss(45.0, 15.0) * boost)), 1)
         inv = {"id": self._id("I"), "day": s["day"], "name": name, "category": category, "sector": sector,
                "region": region, "inventor": inventor, "performance": performance, "adoption": 0.001,
                "score": round(performance * 1.009, 2), "spread": False, "evidence": "simulated",
-               "description": description, "submitted_by": submitted_by}
+               "description": description, "submitted_by": submitted_by, "person": number,
+               "collective": collective}
+        if number:
+            if person is None and performance >= D.INNOVATION_RATING:
+                person = self._name(rng, out, number, region, inv)
+            if person:
+                person["inventions"] = (person["inventions"] + [inv["id"]])[-20:]
+                person["best"] = max(person["best"], performance)
+                out.append(("person", person))
+            inv["inventor"] = P.display(person) if person else f"person {P.tag(number)}, {region}"
+            inventor = inv["inventor"]
         s["inventions"].append(inv)
         s["totals"]["inventions"] += 1
         if performance >= 85:

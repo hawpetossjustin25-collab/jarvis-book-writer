@@ -691,6 +691,12 @@ matter_research | how is the medical research going in the matter compiler
 matter_research | show the [biotech|medicine|research] programs | {"status": "active"}
 matter_knowledge | what has the compiler learned
 matter_knowledge | show the manufacturing knowledge memory
+matter_people | who has earned a name in the matter compiler
+matter_people | show the named [people|inventors|innovators] [in {region:mregion}|]
+matter_person | who is {who:mperson}
+matter_person | look up [person|] {who:mperson} in the matter compiler
+matter_collective | what is the collective working on
+matter_collective | show [me|] the collective
 matter_improve | improve [how we make|production of] {sector:msector}
 matter_improve | have the compiler improve {sector:msector}
 matter_build_lines | build {lines:big} production lines in {region:mregion}

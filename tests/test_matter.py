@@ -289,6 +289,9 @@ def test_old_history_is_thinned_but_memory_board_and_projects_are_kept(game, clo
     active = [i["id"] for i in game.state["inventions"]]
     for cat in D.LEADERBOARD:
         spare = q("SELECT count(*) AS n FROM inventions WHERE category=? AND day < ? AND submitted_by='' AND id != ?"
+                  " AND id NOT IN (SELECT j.value FROM people, json_each(people.data, '$.inventions') AS j)"
+                  " AND id NOT IN (SELECT json_extract(data, '$.named_for') FROM people)"
+                  " AND id NOT IN (SELECT json_extract(data, '$.invention') FROM collective_projects)"
                   f" AND id NOT IN ({','.join('?' * len(active))})", (cat, day - 120 - 50, old["id"], *active))
         assert spare[0]["n"] <= 3
     assert all(game.leaderboard(limit=3)["leaderboard"].values())

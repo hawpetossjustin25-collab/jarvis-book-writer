@@ -40,7 +40,8 @@ jarvis_books/
                 Release Center (releases.db, app\version.json), see jarvis_books/nexus/README.md
   matter/       The Matter Compiler game (Games tab): world.py daily simulation (2 work days a calendar
                 day, births/deaths on the calendar, 3x population), game.py save + real-clock
-                pace (40 s a game day) + Real-World Acceleration, store.py matter.db
+                pace (40 s a game day) + Real-World Acceleration, store.py matter.db, people.py
+                (everyone a permanent number; an invention rated 60+ earns a name and a place in the Collective)
   quality/      the games' test suite (UQIE step 1): profiles by object type, 9 states, checks, repair, quality.db
   research.py   24/7 background researcher (topics, interest detection, sourced findings, ResearchClock)
   upgrade.py    self-upgrade: edits a copy, runs the full test suite, retries until it passes

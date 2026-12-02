@@ -42,6 +42,12 @@ MATTER_DECLARATIONS = [
           {"name": S, "category": S, "description": S, "by": S}, ["name", "category"]),
     _decl("matter_research", "Research labs' work, including medicine and biotechnology, with each one's evidence "
           "stage (hypothesis ... approved application). status: active, approved or failed.", {"status": S}),
+    _decl("matter_people", "The people who earned a name. Everyone in the world is a permanent number like "
+          "#0042117; making something innovative earns a name and a place in the Collective. region: blank = all.",
+          {"limit": INT, "region": S}),
+    _decl("matter_person", "Look up one person by number (#0042117) or by name, alive or not.", {"who": S}, ["who"]),
+    _decl("matter_collective", "The Collective: every named person working together on one project, its progress "
+          "and the projects it has finished.", {"limit": INT}),
     _decl("matter_knowledge", "The compiler's Manufacturing Knowledge Memory: improvements made standard, failed "
           "experiments kept, and the improvement projects under way."),
     _decl("matter_improve", "Ask the compiler to improve how an industry is made (research, reverse engineering, "
@@ -101,6 +107,7 @@ MATTER_DECLARATIONS = [
           "moved so it floats), then diagnosis, isolated repair and retest. The player's world is never touched."),
 ]
 MATTER_WORDS = ("matter", "compiler", "civilization", "civilisation", "leaderboard", "invention", "invent",
+                "collective", "named people", "inventor", "innovator", "person number",
                 "world economy", "gdp", "factory", "factories", "production line", "acceleration", "prototype",
                 "knowledge memory", "while i was away", "while i was gone", "briefing", "test everything",
                 "test suite", "what failed", "human approval", "needs review", "test the", "check all",
@@ -161,6 +168,15 @@ class MatterTools:
         if status not in ("active", "approved", "failed"):
             raise ValidationError("status is active, approved or failed")
         return {"research": self._mgame().research(status)}
+
+    def _t_matter_people(self, limit: int = 15, region: str = "") -> dict:
+        return self._mgame().people(max(1, min(int(limit or 15), 100)), region or "")
+
+    def _t_matter_person(self, who: str) -> dict:
+        return self._mgame().person(str(who))
+
+    def _t_matter_collective(self, limit: int = 10) -> dict:
+        return self._mgame().collective(max(1, min(int(limit or 10), 50)))
 
     def _t_matter_knowledge(self) -> dict:
         return self._mgame().knowledge()

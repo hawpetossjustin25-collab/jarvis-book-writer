@@ -83,6 +83,7 @@ class MatterTab(QWidget):
         self.pages = {}
         for key, title in (("world", "World"), ("regions", "Countries"), ("company", "My company"),
                            ("businesses", "Businesses"), ("inventions", "Inventions"),
+                           ("collective", "The Collective"),
                            ("leaderboard", "Leaderboard"), ("research", "Research and medicine"),
                            ("knowledge", "Knowledge Memory"), ("acceleration", "Real-World Acceleration"),
                            ("briefing", "Briefing")):
@@ -152,6 +153,8 @@ class MatterTab(QWidget):
                 ["Tallest building", f"{w['tallest_building_m']:,.0f} m"],
                 ["Businesses started / closed", f"{t['businesses_founded']:,} / {t['businesses_closed']:,}"],
                 ["Inventions", f"{t['inventions']:,}"],
+                ["People with a number / with a name", f"{st['people']['numbered']:,} / "
+                                                       f"{st['people']['named_alive']:,}"],
                 ["Research approved / failed", f"{t['approved']:,} / {t['research_failed']:,}"],
                 ["Births / deaths / migrants", f"{t['births']:,} / {t['deaths']:,} / {t['migrants']:,}"]]))
         elif key == "regions":
@@ -184,6 +187,25 @@ class MatterTab(QWidget):
                                           [[i["id"], i["name"], i["category"], i["inventor"], i["date"],
                                             i["performance"], _pct(i["share_using"]), i["evidence"]]
                                            for i in self.game.inventions(40)]))
+        elif key == "collective":
+            col = self.game.collective(15)
+            p = col["project"]
+            now = (f"<p><b>Working on:</b> {html.escape(p['name'])} ({html.escape(p['category'])}), "
+                   f"{_pct(p['progress'])} done" + (f", about {p['days_left']} days left" if p["days_left"] else "")
+                   + "</p>") if p else (f"<p>The Collective starts its first project when "
+                                         f"{col['needed_to_start']} people have earned a name "
+                                         f"({col['members']} so far).</p>")
+            self._set("collective", "<p><i>Everyone is a number. Making something innovative earns a permanent "
+                      "name and a place in the Collective, where every named person works on one project "
+                      f"together.</i></p><p><b>Members:</b> {col['members']:,} | <b>Projects finished:</b> "
+                      f"{col['finished']:,}</p>" + now + "<h3>Made by the Collective</h3>" + _rows(
+                          ["Id", "Project", "Category", "Finished", "Members", "Rating", "Top contributors"],
+                          [[d["id"], d["name"], d["category"], d["finished"], d["members"], d["rating"],
+                            ", ".join(d["top_contributors"])] for d in col["made"]])
+                      + "<h3>Members</h3>" + _rows(
+                          ["Number", "Name", "Region", "Age", "Named on", "Inventions", "Best", "Projects"],
+                          [[m["number"], m["name"], m["region"], m["age"], m["named_on"], m["inventions"],
+                            m["best_rating"], m["collective_projects"]] for m in col["top_members"]]))
         elif key == "leaderboard":
             board = self.game.leaderboard(limit=5)
             parts = [f"<p><i>{html.escape(board['scoring'])}</i></p>"]
