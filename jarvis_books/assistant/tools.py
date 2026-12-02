@@ -79,7 +79,7 @@ TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", 
 SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "narration_speed", "auto_mute",
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
                 "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
-                "voice_helper", "betting_learner")
+                "voice_helper", "betting_learner", "game_tests")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local"), "research_brain": ("local", "groq", "gemini"),
                    "researcher": ("0", "1")}
@@ -294,7 +294,8 @@ DECLARATIONS = [
           + "); edge_voice: a backup narrator; narration_speed: 0.5 to 3.0; dialogue_tags: how many times per "
           "chapter the narrator says 'said Tom' for each character before the voices alone show who is talking "
           "(all = every time); wake_word, auto_mute and memory (learn from conversations): on/off; "
-          "author: the author's name; tool_brain: on/off (the quick tool brain that does short commands at once).",
+          "author: the author's name; tool_brain: on/off (the quick tool brain that does short commands at once); "
+          "game_tests: on/off (scheduled game asset and studio app tests).",
           {"key": {"type": "STRING", "enum": list(SETTING_KEYS)}, "value": S}, ["key", "value"]),
     _decl("app_action", "Press a button in the app: mute_mic, unmute_mic, end_voice (hang up this voice chat), "
           "open_book_folder (show the book's files on the computer), show_window (open the Jarvis Book Writer "
@@ -1036,7 +1037,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
                 raise ValueError(f"{key} must be one of: {', '.join(choices)}")
             return near[0]
         if key in ("wake_word", "auto_mute", "memory", "brain_auto", "full_control", "researcher", "tool_brain", "rsi", "self_fix", "telegram", "phone",
-                   "nexus_api", "collective", "scout", "voice_helper", "betting_learner"):
+                   "nexus_api", "collective", "scout", "voice_helper", "betting_learner", "game_tests"):
             if v.lower() in _ON:
                 return "1"
             if v.lower() in _OFF:
