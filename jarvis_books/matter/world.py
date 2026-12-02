@@ -106,7 +106,6 @@ class World:
         self._economy()
         self._population()
         self._construction(rng, out)
-        self._company(rng, out)
         for shift in range(D.WORK_DAYS_PER_DAY):
             work = rng if shift == 0 else random.Random(f"{s['seed']}:{day}:{shift}")
             s["work_days"] += 1
@@ -115,6 +114,7 @@ class World:
             self._inventions(work, out)
             self._research(work, out)
             self._improve(work, out)
+        self._company(rng, out)  # after shipping, so a company that just spent to its credit line still ships
         return out
 
     # ---- free compilers for everyone --------------------------------------------------------------

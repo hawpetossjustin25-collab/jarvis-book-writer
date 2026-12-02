@@ -189,6 +189,17 @@ def test_a_company_out_of_credit_stops_shipping_until_it_recovers():
     assert not s["company"]["paused"] and s["company"]["shipped_total"] > 0
 
 
+def test_spending_to_the_credit_line_on_day_zero_still_ships(game, clock):
+    c = game.state["company"]
+    lines = int((c["cash"] + D.COMPANY_CREDIT) // c["line_cost"])
+    game.build_lines("India", lines)
+    assert c["cash"] - c["line_cost"] < -D.COMPANY_CREDIT  # every dollar of credit is spent
+    clock["now"] += DAY
+    game.catch_up()
+    c = game.state["company"]
+    assert c["shipped_total"] > 0 and c["revenue_total"] > 0  # compilers out there earn feedstock money
+
+
 @pytest.mark.parametrize("days", [1, 30, 365, 3652])
 def test_the_world_stays_sound_for_years(days):
     s = new_state(21, dt.date(2027, 1, 1), T0)
