@@ -1,6 +1,7 @@
 """matter.db: The Matter Compiler's own SQLite file beside library.db. The living world is one JSON row (saved
 after every catch-up batch); finished businesses, inventions, research, Manufacturing Knowledge Memory entries,
-events, leaderboard submissions, Real-World Acceleration projects and rollback snapshots are kept in tables."""
+events, leaderboard submissions, Real-World Acceleration projects, named people (kept after they die), finished
+Collective projects and rollback snapshots are kept in tables."""
 from __future__ import annotations
 
 import json
@@ -54,7 +55,13 @@ MIGRATIONS = {1: """
     CREATE TABLE acceleration (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL UNIQUE,
                                name TEXT NOT NULL, created_day INTEGER NOT NULL, evidence TEXT NOT NULL,
                                scores TEXT NOT NULL, history TEXT NOT NULL);
-""", 2: MODEL_SQL}
+""", 2: MODEL_SQL, 3: """
+    CREATE TABLE people (number INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, region TEXT NOT NULL,
+                         named_day INTEGER NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE collective_projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+                                      started INTEGER NOT NULL, finished INTEGER NOT NULL, members INTEGER NOT NULL,
+                                      performance REAL NOT NULL, data TEXT NOT NULL);
+"""}
 
 
 class MatterStore:
@@ -90,6 +97,8 @@ class MatterStore:
                 self._write(con, "business", b)
             for p in state["research"]:
                 self._write(con, "research", p)
+            for p in state.get("people", {}).get("named", {}).values():
+                self._write(con, "person", p)
 
     @staticmethod
     def _write(con, kind: str, r: dict) -> None:
@@ -122,6 +131,15 @@ class MatterStore:
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (r["id"], r["day"], r["sector"], r["process"],
                                                                r["level"], r["gain"], r["result"], r["note"],
                                                                int(r["asked"])))
+        elif kind == "person":
+            con.execute("INSERT INTO people(number, name, region, named_day, status, data) VALUES (?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(number) DO UPDATE SET status=excluded.status, data=excluded.data",
+                        (r["number"], r["name"], r["region"], r["named_day"], r["status"], json.dumps(r)))
+        elif kind == "collective":
+            con.execute("INSERT OR REPLACE INTO collective_projects(id, name, category, started, finished, members, "
+                        "performance, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (r["id"], r["name"], r["category"], r["started"], r["finished"], r["members"],
+                         r["performance"], json.dumps(r)))
         else:
             raise ValueError(f"unknown record kind {kind}")
 
@@ -171,14 +189,16 @@ class MatterStore:
                                ("snapshots", "day")):
                 con.execute(f"DELETE FROM {table} WHERE {col} > ?", (day,))
             con.execute("DELETE FROM businesses WHERE founded > ?", (day,))
-            con.execute("DELETE FROM acceleration WHERE created_day > ?", (day,))  # their sources are gone too
+            con.execute("DELETE FROM acceleration WHERE created_day > ?", (day,))
+            con.execute("DELETE FROM people WHERE named_day > ?", (day,))  # the rewound world re-saves the rest
+            con.execute("DELETE FROM collective_projects WHERE finished > ?", (day,))  # their sources are gone too
             con.execute("DELETE FROM research WHERE json_extract(data, '$.started') > ?", (day,))
             rewind(con, day)
 
     def reset(self) -> None:
         with self.db.transaction() as con:
             for table in ("world", "snapshots", "events", "inventions", "businesses", "research", "knowledge",
-                          "acceleration", "entities", "connections", "entity_history"):
+                          "acceleration", "entities", "connections", "entity_history", "people", "collective_projects"):
                 con.execute(f"DELETE FROM {table}")
             con.execute("DELETE FROM settings WHERE key=?", (SEQ_KEY,))
 

@@ -12,8 +12,8 @@ NEEDS_ATTENTION = ("FAILED", "BLOCKED", "REQUIRES HUMAN REVIEW")
 # object type -> the test modules that apply to it (registered in checks.py)
 TEMPLATES: dict[str, tuple[str, ...]] = {
     "jarvis software": ("software.suite",),
-    "civilization": ("population.accounting", "population.consistency", "time.calendar", "time.save_restore",
-                     "time.catch_up_matches", "time.no_duplicate_events"),
+    "civilization": ("population.accounting", "population.consistency", "people.named", "time.calendar",
+                     "time.save_restore", "time.catch_up_matches", "time.no_duplicate_events"),
     "economy": ("economy.gdp_identity", "economy.trade_balance", "economy.prices", "economy.growth_bounds",
                 "economy.government", "business.accounting"),
     "matter compiler": ("compiler.knowledge_memory", "compiler.failures_kept", "compiler.evidence_levels",

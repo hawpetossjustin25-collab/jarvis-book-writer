@@ -118,6 +118,7 @@ TOOL_LEVELS = MappingProxyType({
     "sports_lesson": SAFE, "kalshi_settings": SAFE,
     "matter_status": READ, "matter_briefing": READ, "matter_regions": READ, "matter_businesses": READ,
     "matter_inventions": READ, "matter_leaderboard": READ, "matter_research": READ, "matter_knowledge": READ,
+    "matter_people": READ, "matter_person": READ, "matter_collective": READ,
     "matter_acceleration": READ, "matter_start": SAFE, "matter_submit": SAFE, "matter_improve": SAFE,
     "matter_build_lines": SAFE, "matter_company": SAFE, "matter_investigate": SAFE, "matter_simulate": SAFE,
     "matter_new_game": CHANGE, "matter_record_evidence": CHANGE, "matter_lookup": READ, "matter_backups": READ,

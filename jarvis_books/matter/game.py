@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import math
 import random
 import sqlite3
 import threading
@@ -17,6 +18,7 @@ from typing import Callable, Optional
 from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.matter import construct as K
 from jarvis_books.matter import data as D
+from jarvis_books.matter import people as P
 from jarvis_books.matter.export import to_gltf, to_ifc
 from jarvis_books.matter.model import WorldModel
 from jarvis_books.matter.store import MatterStore
@@ -64,6 +66,8 @@ class MatterGame:
     def _need(self) -> dict:
         if self.state is None:
             raise ValidationError("The Matter Compiler hasn't started yet: start a game first")
+        if "people" not in self.state:  # a save or backup from before named people
+            P.migrate(self.state)
         return self.state
 
     def start(self, reset: bool = False) -> dict:
@@ -306,7 +310,94 @@ class MatterGame:
                             "known_processes": sum(len(v) for v in c["knowledge"].values())},
                 "totals": dict(s["totals"]),
                 "tech": {k: round(v, 4) for k, v in s["tech"].items()},
+                "people": self._people_summary(s),
             }
+
+    @staticmethod
+    def _people_summary(s: dict) -> dict:
+        ppl, c = s["people"], s["people"]["collective"]
+        p = c["project"]
+        return {"numbered": ppl["issued"], "named_alive": len(ppl["named"]), "named_ever": ppl["names_given"],
+                "collective_members": len(ppl["named"]),
+                "collective_project": p["name"] if p else "",
+                "collective_progress": round(min(1.0, p["done"] / p["need"]), 4) if p and p["need"] else 0.0,
+                "collective_finished": c["finished"]}
+
+    def _person(self, p: dict) -> dict:
+        s = self._need()
+        out = {"number": P.tag(p["number"]), "name": p["name"], "region": p["region"], "status": p["status"],
+               "age": P.age_years(p, p["died"] or s["day"]), "named_on": date_of(s, p["named_day"]).isoformat(),
+               "named_for": p["named_for"], "inventions": len(p["inventions"]), "best_rating": p["best"],
+               "skill": p["skill"], "collective_projects": p["projects"]}
+        if p["died"] is not None:
+            out["died_on"] = date_of(s, p["died"]).isoformat()
+        return out
+
+    def people(self, limit: int = 20, region: str = "") -> dict:
+        """Everyone has a number; these are the people who earned a name, newest first."""
+        region = region.strip()
+        if region and region not in D.REGIONS:
+            raise ValidationError(f"region is one of: {', '.join(D.REGION_ORDER)}")
+        with self.lock:
+            s = self._need()
+            rows = [p for p in s["people"]["named"].values() if not region or p["region"] == region]
+            rows.sort(key=lambda p: (-p["named_day"], p["number"]))
+            return {"rule": f"everyone is a number; making something rated {D.INNOVATION_RATING:.0f}+ earns a "
+                            "permanent name and a place in the Collective",
+                    **self._people_summary(s), "people": [self._person(p) for p in rows[:max(1, limit)]]}
+
+    def person(self, who: str) -> dict:
+        """One person by number (#0042117) or by name, alive or not."""
+        who = who.strip()
+        if not who:
+            raise ValidationError("say a person's number, like #0042117, or their name")
+        with self.lock:
+            s = self._need()
+            number = P.parse_number(who)
+            if number:
+                if not 1 <= number <= s["people"]["issued"]:
+                    raise ValidationError(f"no one has number {P.tag(number)} yet: numbers run from "
+                                          f"{P.tag(1)} to {P.tag(s['people']['issued'])}")
+                p = s["people"]["named"].get(str(number))
+                row = None if p else next(iter(self.store.query(
+                    "SELECT data FROM people WHERE number=?", (number,))), None)
+            else:
+                p = next((x for x in s["people"]["named"].values() if x["name"].lower() == who.lower()), None)
+                row = None if p else next(iter(self.store.query(
+                    "SELECT data FROM people WHERE name=? COLLATE NOCASE", (who,))), None)
+                if not p and not row:
+                    raise NotFound(f"no one is named {who}; only people who made something innovative have names")
+            if p is None and row is None:
+                return {"number": P.tag(number), "name": "", "status": "numbered",
+                        "note": "an ordinary person: known by number until they make something innovative"}
+            return self._person(p if p is not None else json.loads(row["data"]))
+
+    def collective(self, limit: int = 10) -> dict:
+        """The Collective: every named person working on one project together, and what it has made."""
+        with self.lock:
+            s = self._need()
+            self.store.save(s, [], self.clock())
+            c, named = s["people"]["collective"], s["people"]["named"]
+            p = c["project"]
+            project = None
+            if p:
+                rate = c["skill"]
+                project = {"id": p["id"], "name": p["name"], "category": p["category"],
+                           "started": date_of(s, p["started"]).isoformat(),
+                           "progress": round(min(1.0, p["done"] / p["need"]), 4) if p["need"] else 0.0,
+                           "days_left": (math.ceil(max(0.0, p["need"] - p["done"]) / rate / D.WORK_DAYS_PER_DAY)
+                                         if rate > 0 else None)}
+            members = sorted(named.values(), key=lambda m: (-m["best"], m["number"]))
+            done = [json.loads(r["data"]) for r in self.store.query(
+                "SELECT data FROM collective_projects ORDER BY finished DESC LIMIT ?", (max(1, limit),))]
+            return {"members": len(named), "needed_to_start": D.COLLECTIVE_MIN, "project": project,
+                    "finished": c["finished"],
+                    "top_members": [self._person(m) for m in members[:max(1, limit)]],
+                    "made": [{"id": d["id"], "name": d["name"], "category": d["category"],
+                              "finished": date_of(s, d["finished"]).isoformat(), "members": d["members"],
+                              "rating": d["performance"], "invention": d["invention"],
+                              "top_contributors": [f"{t['name']} ({P.tag(t['number'])}) {t['share']:.0%}"
+                                                   for t in d["top"][:5]]} for d in done]}
 
     def regions(self) -> list[dict]:
         with self.lock:
@@ -362,7 +453,8 @@ class MatterGame:
         return {"id": i["id"], "name": i["name"], "category": i["category"], "inventor": i["inventor"],
                 "region": i["region"], "date": date_of(s, i["day"]).isoformat(), "performance": i["performance"],
                 "share_using": round(i["adoption"], 4), "score": i["score"], "evidence": i["evidence"],
-                "submitted_by": i["submitted_by"]}
+                "submitted_by": i["submitted_by"], "person": P.tag(i["person"]) if i.get("person") else "",
+                "collective": i.get("collective", "")}
 
     def leaderboard(self, category: str = "", limit: int = 10) -> dict:
         category = category.strip().lower()

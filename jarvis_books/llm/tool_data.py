@@ -280,6 +280,7 @@ POOLS = {
     "money": _money(1000, 9000), "price": _money(50000, 400000), "budget": _money(10000, 100000),
     "msector": _list(["vehicles", "robotics", "electronics", "machines", "construction", "computing",
                       "consumer goods", "pharma and biotech", "energy", "ships"]),
+    "mperson": _list(["#0042117", "#24377107096", "person 9001", "Ada Chen", "Kofi Okafor", "Priya Rahman"]),
     "mregion": _list(["India", "China", "Brazil", "United States", "Nigeria", "European Union", "Japan", "Mexico"]),
     "mcategory": _list(["software", "phones and communications", "machines", "vehicles", "electronics",
                         "artificial intelligence", "consumer products", "businesses"]),

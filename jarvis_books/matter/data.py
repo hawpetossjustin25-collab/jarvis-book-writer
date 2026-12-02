@@ -120,7 +120,7 @@ MAX_ACTIVE_RESEARCH = 150
 NAME_PARTS = (
     ("Lumen", "Ferro", "Helix", "Nova", "Quanta", "Atlas", "Cobalt", "Vela", "Orbit", "Strata", "Kestrel", "Prism",
      "Tidal", "Ember", "Aurora", "Granite", "Zephyr", "Vertex", "Solace", "Meridian"),
-    ("Works", "Labs", "Forge", "Systems", "Dynamics", "Foundry", "Collective", "Industries", "Makers", "Studio"),
+    ("Works", "Labs", "Forge", "Systems", "Dynamics", "Foundry", "Cooperative", "Industries", "Makers", "Studio"),
 )
 THING = {
     "technologies": ("Fabric", "Lattice", "Process", "Method", "Core"),
@@ -135,3 +135,24 @@ THING = {
     "other creations": ("Sculpture", "Instrument", "Garden", "Toy", "Boat"),
 }
 LAB_WORDS = ("Institute", "Research Center", "University Lab", "Foundation", "Biotech")
+
+# people: everyone is a permanent number; making something innovative (an invention rated at least
+# INNOVATION_RATING) earns that person a permanent name and a place in the Collective, where every named person
+# works together on one project at a time
+PERSON_DIGITS = 7  # numbers show at least this many digits, like #0042117
+INNOVATION_RATING = 60.0
+PERSON_SHARE = 0.3  # share of inventions made by one person (the rest come from businesses and labs)
+REPEAT_INNOVATOR = 0.25  # chance a person-made invention comes from someone already named
+COLLECTIVE_MIN = 3  # named members needed before the Collective takes on a project
+COLLECTIVE_WORK_DAYS = (60, 180)  # how long one Collective project takes, whatever the size of the Collective
+NAMED_AGE_YEARS = (20, 60)  # how old someone is when they earn their name
+OLD_AGE_YEARS = 60.0  # named people's yearly chance of dying: 1% at this age, rising tenfold every
+MORTALITY_DECADE = 21.0  # this many years (scaled by the world's health)
+GIVEN_NAMES = ("Ada", "Amara", "Anika", "Bao", "Carmen", "Dara", "Elif", "Emeka", "Farah", "Hana", "Ines", "Ivo",
+               "Jun", "Kai", "Kofi", "Lena", "Luca", "Maya", "Mateo", "Nadia", "Nia", "Omar", "Priya", "Rafael",
+               "Rin", "Sana", "Sofia", "Tariq", "Thandi", "Tomas", "Uma", "Vera", "Wei", "Yara", "Yusuf", "Zane",
+               "Zara", "Arjun", "Leila", "Mika")
+FAMILY_NAMES = ("Abara", "Adeyemi", "Almeida", "Banerjee", "Castillo", "Chen", "Dahl", "Diallo", "Eriksen", "Fischer",
+                "Garcia", "Haddad", "Ito", "Ivanova", "Jensen", "Kaur", "Kim", "Kowalski", "Lindqvist", "Mbeki",
+                "Moreau", "Nakamura", "Novak", "Okafor", "Oliveira", "Petrov", "Quispe", "Rahman", "Rossi", "Sato",
+                "Silva", "Suleiman", "Tanaka", "Torres", "Usman", "Varga", "Wang", "Weber", "Yilmaz", "Zhou")

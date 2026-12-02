@@ -872,6 +872,9 @@ def test_games_tab_has_atlanta_the_matter_compiler_and_game_tests(window, qapp):
     shown = m.pages["regions"].toHtml()
     m.refresh()
     assert m.pages["regions"].toHtml() == shown  # unchanged: not redrawn
+    m.views.setCurrentWidget(m.pages["collective"])
+    m.refresh()
+    assert "starts its first project" in m.pages["collective"].toPlainText()
     games.pages.setCurrentWidget(games.tests)
     t = games.tests
     assert t.run("economy")

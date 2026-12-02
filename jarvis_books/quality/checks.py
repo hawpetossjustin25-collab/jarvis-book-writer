@@ -65,6 +65,23 @@ def population_consistency(state: dict) -> Check:
                "households above 0", f"inconsistent regions: {bad or 'none'}")
 
 
+def people_named(state: dict) -> Check:
+    ppl = state["people"]
+    named = list(ppl["named"].values())
+    names = [p["name"] for p in named]
+    bad = [p["name"] for p in named
+           if not 1 <= p["number"] <= ppl["issued"] or p["best"] < D.INNOVATION_RATING or p["status"] != "alive"
+           or p["region"] not in state["regions"] or p["born"] > p["named_day"]]
+    skill = sum(p["skill"] for p in named)
+    proj = ppl["collective"]["project"]
+    ok = (not bad and len(set(names)) == len(names) and _close(skill, ppl["collective"]["skill"])
+          and ppl["names_given"] >= len(named) and (proj is None or 0 <= proj["done"] <= proj["need"] + skill))
+    return _ok(ok, f"every named person has a real number, made something rated {D.INNOVATION_RATING:.0f}+, has a "
+               "name no one else has and works in the Collective", f"{len(named)} named; problems: {bad or 'none'}; "
+               f"names unique: {len(set(names)) == len(names)}; Collective skill {ppl['collective']['skill']:.3f} "
+               f"vs members {skill:.3f}", named=len(named))
+
+
 # ---- economy ---------------------------------------------------------------------------------------------
 def gdp_identity(state: dict) -> Check:
     s, _ = _run(state, 1)
@@ -154,7 +171,7 @@ def long_run(state: dict, horizons=LONG_RUN) -> Check:
         for _ in range(days - done):
             w.step()
         done = days
-        for test in (population_consistency, prices, business_accounting):
+        for test in (population_consistency, people_named, prices, business_accounting):
             c = test(s)
             if c.state != "PASSED":
                 problems.append(f"{label}: {c.actual}")
@@ -235,6 +252,7 @@ def model_integrity(problems: list[str]) -> Check:
 
 WORLD_TESTS: dict[str, Callable[[dict], Check]] = {
     "population.accounting": population_accounting, "population.consistency": population_consistency,
+    "people.named": people_named,
     "economy.gdp_identity": gdp_identity, "economy.trade_balance": trade_balance, "economy.prices": prices,
     "economy.growth_bounds": growth_bounds, "economy.government": government,
     "business.accounting": business_accounting, "time.calendar": calendar, "time.save_restore": save_restore,
