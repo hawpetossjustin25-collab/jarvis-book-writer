@@ -3,6 +3,7 @@ adapters run the real apps (skipped where they aren't installed), the Blender ->
 sides, and the scheduler only starts heavy runs on an idle computer."""
 from __future__ import annotations
 
+import re
 import json
 import struct
 import threading
@@ -324,7 +325,22 @@ def test_apps_that_are_not_installed_are_blocked_never_passed(tmp_path, monkeypa
     q = engine(tmp_path, [], adapters=Adapters(home=tmp_path))
     r = q.run("apps")
     assert r["counts"] == {"BLOCKED": 6} and not r["complete"]
-    assert all("isn't installed" in f["found"] for f in r["failed"])
+    assert all(re.search(r"(isn|aren)'t installed", f["found"]) for f in r["failed"])
+    assert any("Blender and Godot 4.8 aren't installed" in f["found"] for f in r["failed"])
+
+
+@pytest.mark.parametrize("output,no_gpu", [
+    ("WARNING: Your video card drivers seem not to support the required Vulkan version, switching to OpenGL 3.", True),
+    ("ERROR: Required Vulkan instance extension VK_KHR_surface not found.", True),
+    ("qt.qpa.xcb: could not connect to display", True),
+    ("Unable to initialize Vulkan video driver.", True),
+    # Material Maker on a working laptop GPU prints its renderer, then stopped before writing the maps
+    ("Godot Engine v4.7.2 - https://godotengine.org\nVulkan 1.3.215 - Forward+ - Using Device #0: Intel(R) HD "
+     "Graphics 620\n\nCannot open user://export_targets\nExporting...\nCurrent dir: C:/Tools/MaterialMaker", False),
+])
+def test_only_a_real_graphics_start_up_failure_counts_as_no_gpu(output, no_gpu):
+    from jarvis_books.quality.apps import NO_GPU
+    assert bool(NO_GPU.search(output)) is no_gpu
 
 
 def test_the_app_the_author_chose_in_insaneprime_is_the_one_tested(tmp_path, monkeypatch):
