@@ -6,7 +6,9 @@ checkpoint, and a failing Jarvis test goes to the self-upgrade loop that keeps f
 Anything else gets a follow-up task and waits for a person."""
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import platform
 import tempfile
 import threading
@@ -44,6 +46,13 @@ PRECONDITIONS = {"software": "the Jarvis source folder", "mesh": "the asset file
 SCOPES = ("everything", "today", "software", "civilization", "economy", "compiler", "research", "inventions",
           "long run", "world model", "structures", "assets", "apps")
 HEAVY = ("everything", "software", "apps")  # scopes that start Blender, Godot or the full Jarvis suite
+
+
+def asset_tag(root: Path) -> str:
+    """The game folder's name plus a short fingerprint of its full path, so two games with the same folder name
+    never share test records."""
+    full = os.path.normcase(os.path.abspath(str(root)))
+    return f"{Path(root).name}-{hashlib.sha1(full.encode('utf-8')).hexdigest()[:6]}"
 
 
 class QualityEngine:
@@ -86,7 +95,7 @@ class QualityEngine:
         out, v = [], self.version()
         for f, kind, root in A.discover([Path(r) for r in self.asset_roots()]):
             rel = f.relative_to(root).as_posix()
-            out.append(TestProfile(f"asset:{root.name}/{rel}", kind, str(root), "Jarvis game studio", v,
+            out.append(TestProfile(f"asset:{asset_tag(root)}/{rel}", kind, str(root), "Jarvis game studio", v,
                                    f"{kind}: {rel}", specs={"path": str(f), "root": str(root)}))
         return out
 
@@ -144,6 +153,8 @@ class QualityEngine:
         try:
             self.running = scope
             profiles = self.profiles_for(scope, apps)
+            if scope.strip().lower() in ("everything", "assets") or not scope.strip():
+                self._retire_assets({p.object_id for p in profiles})
             run_id = self.store.start_run(scope, SUITE_VERSION, self.clock())
             results = []
             for p in profiles:
@@ -163,6 +174,18 @@ class QualityEngine:
         finally:
             self.running = ""
             self._run_lock.release()
+
+    def _retire_assets(self, current: set[str]) -> None:
+        """An asset file that is gone (or no longer found in a folder that was just scanned) stops counting: its
+        profile leaves the report and its open follow-ups close. Its old results stay in the history."""
+        scanned = {os.path.normcase(os.path.abspath(str(r))) for r in self.asset_roots()}
+        for p in self.store.profiles():
+            oid, specs = p["object_id"], p.get("specs") or {}
+            if not oid.startswith("asset:") or oid in current:
+                continue
+            root = os.path.normcase(os.path.abspath(specs.get("root", "")))
+            if root in scanned or not Path(specs.get("path", "")).is_file():
+                self.store.retire(oid, self.clock())
 
     @staticmethod
     def _overall(states: list[str]) -> str:

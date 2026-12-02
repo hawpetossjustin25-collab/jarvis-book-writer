@@ -13,6 +13,7 @@ import pytest
 
 from jarvis_books.quality import Adapters, QualityClock, QualityEngine, QualityStore
 from jarvis_books.quality import assets as A
+from jarvis_books.quality.coordinator import asset_tag
 from jarvis_books.quality.schedule import Job
 from jarvis_books.studio_apps.locate import find_app
 
@@ -252,12 +253,49 @@ def test_the_assets_scope_tests_every_file_and_a_broken_one_waits_for_a_person(t
     assert r["complete"] and r["tests"] == 4, r
     glb(game / "box.glb", indices=[0, 1, 9])
     r = q.run("assets")
-    assert not r["complete"] and r["failed"][0]["object"] == "asset:game/box.glb"
+    assert not r["complete"] and r["failed"][0]["object"] == f"asset:{asset_tag(game)}/box.glb"
     assert q.followups()[0]["test"] == "mesh.geometry"
     assert {t["owner"] for t in q.library()} == {"assets"}
     assert q.report()["complete"] is False
     glb(game / "box.glb", normals=UP, uvs=UV)
     assert q.run("assets")["complete"] and not q.followups()  # fixed, so the follow-up closes
+
+
+def test_two_games_with_the_same_folder_name_keep_their_own_records(tmp_path):
+    a, b = tmp_path / "one" / "game", tmp_path / "two" / "game"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    glb(a / "box.glb", normals=UP, uvs=UV)
+    glb(b / "box.glb", indices=[0, 1, 9])  # broken
+    q = engine(tmp_path, [a, b])
+    r = q.run("assets")
+    assert r["tests"] == 6 and r["failed"][0]["object"] == f"asset:{asset_tag(b)}/box.glb"
+    status = {p["object_id"]: p["status"] for p in q.store.profiles()}
+    assert status == {f"asset:{asset_tag(a)}/box.glb": "PASSED", f"asset:{asset_tag(b)}/box.glb": "REQUIRES HUMAN REVIEW"}
+    assert q.report()["complete"] is False
+
+
+def test_a_deleted_asset_leaves_the_report_and_its_follow_up_closes(tmp_path):
+    game = tmp_path / "game"
+    game.mkdir()
+    glb(game / "box.glb", normals=UP, uvs=UV)
+    glb(game / "broken.glb", indices=[0, 1, 9])
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    glb(other / "kept.glb", normals=UP, uvs=UV)
+    roots = [game, other]
+    q = engine(tmp_path, roots)
+    assert not q.run("assets")["complete"] and q.followups()
+    (game / "broken.glb").unlink()
+    roots.remove(other)  # a folder that wasn't scanned keeps its files' records while they exist
+    assert q.run("assets")["complete"]
+    assert q.followups() == [] and q.report()["complete"]
+    assert {p["object_id"] for p in q.store.profiles()} == {f"asset:{asset_tag(game)}/box.glb",
+                                                           f"asset:{asset_tag(other)}/kept.glb"}
+    (other / "kept.glb").unlink()
+    q.run("assets")
+    assert {p["object_id"] for p in q.store.profiles()} == {f"asset:{asset_tag(game)}/box.glb"}
+    assert q.failures()  # the old failure stays in the history
 
 
 def test_apps_that_are_not_installed_are_blocked_never_passed(tmp_path, monkeypatch):
