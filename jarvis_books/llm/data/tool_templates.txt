@@ -745,3 +745,36 @@ game_tests_library | show [me] the test library
 game_tests_library | which tests are protected
 game_tests_drill | run a dark rsi drill
 game_tests_drill | test [the|dark] rsi repair loop
+insaneprime_app_status | is the insaneprime [program|app] running
+insaneprime_app_status | [check|what's] the status of the insaneprime [program|app]
+insaneprime_app_show | [open|show] the insaneprime [program|app|window]
+insaneprime_app_show | open {game:title} in the insaneprime [program|app]
+insaneprime_app_games | [list|show] the games in the insaneprime [program|app]
+insaneprime_app_game | what's in {game:title} in the insaneprime [program|app]
+insaneprime_app_plan | what's next for {game:title} in the insaneprime [program|app]
+insaneprime_app_plan | show the insaneprime [program's|app's] plan for my game
+insaneprime_app_changes | [list|show] the changes waiting in the insaneprime [program|app]
+insaneprime_app_change | show the insaneprime [program|app] change {draft:jobid}
+insaneprime_app_queue | what's on the insaneprime [program's|app's] tell jarvis list
+insaneprime_app_queue | show the requests in the insaneprime [program|app]
+insaneprime_app_playtests | show the play-test reports [for {game:title}|] in the insaneprime [program|app]
+insaneprime_app_playtests | how did the last [play-test|playtest] go in the insaneprime [program|app]
+insaneprime_app_output | what did the game print in the insaneprime [program|app]
+insaneprime_app_new | make a new game called {name:title} in the insaneprime [program|app]
+insaneprime_app_new | in the insaneprime [program|app] start a game called {name:title} about {idea:idea}
+insaneprime_app_tell | tell the insaneprime [program|app] {text:text}
+insaneprime_app_tell | add {text:text} to the insaneprime [program's|app's] list
+insaneprime_app_propose_change | in the insaneprime [program|app] change {file:path} to say {content:instructions}
+insaneprime_app_apply_change | [yes|] apply the insaneprime [program|app] change {draft:jobid}
+insaneprime_app_reject_change | throw away the insaneprime [program|app] change {draft:jobid}
+insaneprime_app_save_plan | save the plan in the insaneprime [program|app]
+insaneprime_app_open_godot | open my game in godot from the insaneprime [program|app]
+insaneprime_app_open_art | open blender from the insaneprime [program|app] | {"app": "blender"}
+insaneprime_app_open_art | open krita from the insaneprime [program|app] | {"app": "krita"}
+insaneprime_app_open_art | open material maker from the insaneprime [program|app] | {"app": "material_maker"}
+insaneprime_app_run | [run|play] {game:title} in the insaneprime [program|app]
+insaneprime_app_run | [run|play] my game in the insaneprime [program|app]
+insaneprime_app_check | check {game:title} in the insaneprime [program|app]
+insaneprime_app_check | have the insaneprime [program|app] check my game [for errors|]
+insaneprime_app_playtest | [play-test|playtest] {game:title} in the insaneprime [program|app]
+insaneprime_app_playtest | have the insaneprime [program|app] [play-test|playtest] my game [for {seconds:n} seconds|]

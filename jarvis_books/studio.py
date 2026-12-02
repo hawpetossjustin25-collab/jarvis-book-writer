@@ -200,7 +200,8 @@ class Studio:
                                               brain=self.brain, telegram=self.telegram_relay))
         self.nexus_tokens = TokenBook(self.home)
         self.nexus_api = NexusServer(self.nexus_hub, self.nexus_tokens)
-        for app, role in (("worldcraft", "operator"), ("game", "game")):  # Worldcraft and its games read these
+        # Worldcraft, its games and the InsanePrime program (brain help only: a "game" key) read these
+        for app, role in (("worldcraft", "operator"), ("game", "game"), ("insaneprime", "game")):
             self.nexus_tokens.app_token(app, role)
         self.planner = Planner(self.db)
         self.reminder_clock = ReminderClock(self.planner)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -59,11 +60,18 @@ def propose(project: GameProject, rel: str, content: str, summary: str = "") -> 
              "status": "proposed", "work_item": item}
     folder = _drafts(project)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{draft['id']}.json").write_text(json.dumps(draft, indent=2), encoding="utf-8")
+    _write_json(folder / f"{draft['id']}.json", json.dumps(draft, indent=2))
     log_activity(project.root, "propose_change", True, f"{rel}: {draft['summary']}", draft=draft["id"])
     shown = diff[:DIFF_LINES] + ([f"... {len(diff) - DIFF_LINES} more lines"] if len(diff) > DIFF_LINES else [])
     return {"draft": draft["id"], "file": rel, "new_file": old is None, "summary": draft["summary"],
             "diff": "\n".join(shown), "next": "show the author this change; insaneprime_apply_change saves it after a yes"}
+
+
+def _write_json(path: Path, text: str) -> None:
+    """Whole or not at all, so a reader (the window refreshing) never sees half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def load(project: GameProject, draft_id: str) -> dict:
@@ -79,7 +87,10 @@ def pending(project: GameProject) -> list[dict]:
     folder = _drafts(project)
     out = []
     for f in sorted(folder.glob("*.json")) if folder.is_dir() else ():
-        d = json.loads(f.read_text(encoding="utf-8"))
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # a change being written right now, or a damaged file: not a reviewable change
+            continue
         if d.get("status") == "proposed":
             out.append({k: d[k] for k in ("id", "at", "file", "summary")})
     return out
@@ -87,7 +98,7 @@ def pending(project: GameProject) -> list[dict]:
 
 def _mark(project: GameProject, draft: dict, status: str) -> None:
     draft["status"] = status
-    (_drafts(project) / f"{draft['id']}.json").write_text(json.dumps(draft, indent=2), encoding="utf-8")
+    _write_json(_drafts(project) / f"{draft['id']}.json", json.dumps(draft, indent=2))
 
 
 def apply(project: GameProject, draft_id: str) -> dict:
@@ -132,7 +143,7 @@ def add_task(project: GameProject, title: str, stage: str = "") -> dict:
     task = {"id": len(data["tasks"]) + 1, "title": title[:200], "stage": (stage or "").strip()[:40], "done": False,
             "added": _now()}
     data["tasks"].append(task)
-    f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    _write_json(f, json.dumps(data, indent=2) + "\n")
     log_activity(project.root, "add_task", True, title[:200])
     return task
 
@@ -157,6 +168,6 @@ def finish_task(project: GameProject, task_id: int) -> dict:
         raise InsanePrimeError(f"no task {task_id} in {project.name}")
     task["done"] = True
     task["finished"] = _now()
-    f.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    _write_json(f, json.dumps(data, indent=2) + "\n")
     log_activity(project.root, "finish_task", True, task["title"])
     return task
