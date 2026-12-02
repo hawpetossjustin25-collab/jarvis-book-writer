@@ -25,6 +25,7 @@ class FakeInsanePrime:
 
     def __init__(self, home: Path, token: str = "k3y"):
         self.home, self.token, self.calls = home, token, []
+        self.release = threading.Event()
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -48,6 +49,11 @@ class FakeInsanePrime:
                 fake.calls.append((body["call"], body["args"]))
                 if body["call"] == "fail":
                     return self._send(200, {"ok": False, "error": "no game called 'x'"})
+                if body["args"].get("game") == "Broken":
+                    return self._send(200, {"ok": False, "loaded": True, "issues": ["the player fell out of the world"],
+                                            "errors": ["SCRIPT ERROR: Invalid call. Nonexistent function 'jump'"]})
+                if body["args"].get("game") == "Slow":
+                    fake.release.wait(10)
                 self._send(200, {"ok": True, "call": body["call"], "args": body["args"]})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -59,6 +65,7 @@ class FakeInsanePrime:
                                                           "pid": os.getpid()}))
 
     def close(self):
+        self.release.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -176,9 +183,62 @@ def test_a_playtest_runs_as_a_job_after_the_yes(box, fake):
 def test_jarvis_gives_insaneprime_a_brain_only_key(library, tmp_path):
     from jarvis_books.nexus.api import TokenBook
     book = TokenBook(tmp_path)
-    token = book.app_token("insaneprime", "game")
-    assert (tmp_path / "nexus_insaneprime.key").read_text().strip() == token and book.role_of(token) == "game"
-    assert book.app_token("insaneprime", "game") == token
+    old = book.app_token("insaneprime", "game")
+    token = book.app_token("insaneprime", "studio")
+    assert token != old and book.role_of(token) == "studio"
+    assert (tmp_path / "nexus_insaneprime.key").read_text().strip() == token
+    assert book.app_token("insaneprime", "studio") == token
+
+
+def test_the_studio_key_reaches_the_brain_and_nothing_else():
+    from jarvis_books.nexus.api import NexusHub
+    from jarvis_books.nexus.contracts import NexusRequest, success
+
+    def telegram(request, role):
+        raise AssertionError("telegram reached")
+    hub = NexusHub({"brain": lambda request, role: success(request, "brain", [{"text": "hi"}], 0.0),
+                    "telegram": telegram})
+    assert hub.route(NexusRequest("jarvis", "brain", "generate", {"prompt": "x"}), "studio").ok
+    r = hub.route(NexusRequest("jarvis", "telegram", "send", {"text": "x"}), "studio")
+    assert not r.ok and r.error_code == "unauthorized"
+
+
+def test_a_failing_playtest_report_comes_back_with_what_broke(box, fake):
+    r = box.call("insaneprime_app_playtest", {"game": "Broken"})
+    job = wait_job(box, box.gate.answer(True, r["request_id"])["result"]["job_id"])
+    assert job.status == "done", job.error
+    report = json.loads(job.result)
+    assert report["ok"] is False and report["issues"] == ["the player fell out of the world"]
+    assert report["errors"] == ["SCRIPT ERROR: Invalid call. Nonexistent function 'jump'"]
+
+
+def test_cancelling_a_running_check_stops_the_job(box, fake):
+    r = box.call("insaneprime_app_check", {"game": "Slow"})
+    job_id = box.gate.answer(True, r["request_id"])["result"]["job_id"]
+    for _ in range(250):
+        if any(a.get("game") == "Slow" for _, a in fake.calls):
+            break
+        time.sleep(0.02)
+    assert box.jobs.cancel(job_id)
+    job = wait_job(box, job_id)
+    assert job.status == "cancelled"
+    fake.release.set()
+
+
+def test_a_change_can_empty_a_file(box, fake):
+    r = box.call("insaneprime_app_propose_change", {"game": "Zombie Mall", "file": "design/brief.md", "content": ""})
+    box.gate.answer(True, r["request_id"]) if r.get("needs_approval") else None
+    assert fake.calls[-1] == ("propose_change", {"game": "Zombie Mall", "file": "design/brief.md", "content": ""})
+
+
+def test_naming_the_program_puts_its_tools_first():
+    from jarvis_books.assistant.insaneprime_app_tools import INSANEPRIME_APP_DECLARATIONS
+    from jarvis_books.assistant.tools import ToolBox
+    box = ToolBox.__new__(ToolBox)
+    box.war_session_id = None
+    program = {d["name"] for d in INSANEPRIME_APP_DECLARATIONS}
+    names = [d["name"] for d in ToolBox.select(box, "play-test my game in the insaneprime program")]
+    assert set(names[:len(program)]) == program
 
 
 SOURCE = Path(os.environ.get("INSANEPRIME_SRC") or Path(__file__).resolve().parents[2] / "insaneprime")
