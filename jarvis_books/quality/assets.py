@@ -25,6 +25,8 @@ from jarvis_books.quality.checks import Check
 MAX_TRIANGLES = 500_000
 MIN_SIZE_M, MAX_SIZE_M = 0.001, 10_000.0
 MAX_TEXTURE = 16_384
+MAX_PIXEL_BYTES = 1 << 30  # 16,384 x 16,384 RGBA, 8-bit
+ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 NORMAL_TOL = 0.01
 SKIP_DIRS = {".git", ".godot", ".import", ".worldcraft", "__pycache__", "node_modules", ".jarvis-uqie"}
 MAX_ASSETS = 2_000
@@ -462,6 +464,17 @@ def mesh_animation(path: Path) -> Check:
 
 
 # ---- textures and artwork ---------------------------------------------------------------------------------------------
+def _png_bytes(w: int, h: int, bits_per_pixel: int, interlaced: bool) -> int:
+    """How many bytes a PNG's pixel data unpacks to: one filter byte per row, per Adam7 pass when interlaced."""
+    passes = ADAM7 if interlaced else ((0, 0, 1, 1),)
+    total = 0
+    for x0, y0, dx, dy in passes:
+        pw, ph = (w - x0 + dx - 1) // dx, (h - y0 + dy - 1) // dy
+        if pw > 0 and ph > 0:
+            total += ph * ((pw * bits_per_pixel + 7) // 8 + 1)
+    return total
+
+
 def png_info(raw: bytes) -> dict:
     """Header facts of a PNG, after checking its signature, every chunk's CRC and that the pixel data unpacks to
     exactly the size its header says."""
@@ -492,14 +505,21 @@ def png_info(raw: bytes) -> dict:
     if info["color_type"] not in PNG_CHANNELS:
         raise AssetError(f"PNG color type {info['color_type']} doesn't exist")
     channels = PNG_CHANNELS[info["color_type"]]
+    w, h = info["width"], info["height"]
+    if not (1 <= w <= MAX_TEXTURE and 1 <= h <= MAX_TEXTURE):
+        raise AssetError(f"{w} x {h} pixels is outside 1-{MAX_TEXTURE:,}, so its pixels weren't unpacked")
+    need = _png_bytes(w, h, channels * info["bit_depth"], info["interlaced"])
+    if need > MAX_PIXEL_BYTES:
+        raise AssetError(f"its pixels unpack to {need:,} bytes, over the {MAX_PIXEL_BYTES:,} this test reads")
     try:
-        pixels = zlib.decompress(idat)
+        unpack = zlib.decompressobj()
+        pixels = unpack.decompress(idat, need + 1)  # never more than the header promises, so a zip bomb stops here
     except zlib.error as exc:
         raise AssetError(f"the pixel data doesn't unpack: {exc}")
-    if not info["interlaced"]:
-        row = (info["width"] * channels * info["bit_depth"] + 7) // 8 + 1
-        if len(pixels) != row * info["height"]:
-            raise AssetError(f"the pixel data is {len(pixels)} bytes, the header needs {row * info['height']}")
+    if len(pixels) > need or unpack.unconsumed_tail:
+        raise AssetError(f"the pixel data is bigger than the {need:,} bytes the header needs")
+    if len(pixels) != need:
+        raise AssetError(f"the pixel data is {len(pixels)} bytes, the header needs {need}")
     info.update(channels=channels, alpha=info["color_type"] in (4, 6) or "tRNS" in chunks,
                 color_space="sRGB" if "sRGB" in chunks else "ICC profile" if "iCCP" in chunks
                 else "gamma only" if "gAMA" in chunks else "not stated", format="PNG")

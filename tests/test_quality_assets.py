@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,26 @@ def test_png_integrity_color_space_and_normal_maps(tmp_path):
     assert "damaged" in A.texture_image(tmp_path / "broken.png").actual
     (tmp_path / "cut.png").write_bytes(good.read_bytes()[:-12])
     assert "IEND" in A.texture_image(tmp_path / "cut.png").actual
+
+
+def _png(path: Path, w: int, h: int, pixels: bytes, interlace: int = 0) -> Path:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    path.write_bytes(A.PNG_SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, interlace))
+                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    return path
+
+
+def test_png_pixels_are_never_unpacked_past_what_the_header_promises(tmp_path):
+    bomb = A.texture_image(_png(tmp_path / "bomb.png", 8, 8, b"\x00" * 50_000_000))  # 8 x 8 needs 264 bytes
+    assert bomb.state == "FAILED" and "bigger than the 264 bytes" in bomb.actual
+    huge = A.texture_image(_png(tmp_path / "huge.png", 100_000, 2, b""))
+    assert huge.state == "FAILED" and "weren't unpacked" in huge.actual
+    need = A._png_bytes(5, 3, 32, True)  # Adam7 passes 1-7 of a 5 x 3 picture: 1x1, 1x1, none, 1x1, 3x1, 2x2, 5x1
+    assert need == 5 + 5 + 0 + 5 + 13 + 2 * 9 + 21
+    ok = A.texture_image(_png(tmp_path / "laced.png", 5, 3, b"\x00" * need, interlace=1))
+    assert ok.state.startswith("PASSED"), ok.actual
+    assert "header needs" in A.texture_image(_png(tmp_path / "short.png", 5, 3, b"\x00" * (need - 1), 1)).actual
 
 
 def test_jpeg_header_is_read(tmp_path):
