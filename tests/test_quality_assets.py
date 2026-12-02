@@ -303,6 +303,20 @@ def test_a_deleted_asset_leaves_the_report_and_its_follow_up_closes(tmp_path):
     assert q.failures()  # the old failure stays in the history
 
 
+def test_assets_past_the_scan_limit_keep_their_failures_and_follow_ups(tmp_path, monkeypatch):
+    game = tmp_path / "game"
+    game.mkdir()
+    glb(game / "a_broken.glb", indices=[0, 1, 9])
+    glb(game / "b_box.glb", normals=UP, uvs=UV)
+    q = engine(tmp_path, [game])
+    q.run("assets")
+    opened = q.followups()
+    assert opened
+    monkeypatch.setattr(A, "MAX_ASSETS", 1)  # the folder now has more files than one scan reads
+    q.run("assets")
+    assert q.followups() == opened and len(q.store.profiles()) == 2
+
+
 def test_apps_that_are_not_installed_are_blocked_never_passed(tmp_path, monkeypatch):
     for v in ("JARVIS_GODOT", "JARVIS_BLENDER", "JARVIS_KRITA", "JARVIS_MATERIAL_MAKER", "JARVIS_HORDE3D"):
         monkeypatch.delenv(v, raising=False)
@@ -414,3 +428,4 @@ def test_quitting_stops_a_scheduled_run_after_the_current_object_and_saves_it(tm
     last = q.store.runs(1)[0]
     assert last["finished_at"] and set(seen) == {"box0.glb"}  # finished the object it was on, then stopped
     assert "closing" in last["summary"]["stopped"] and last["summary"]["complete"] is False
+    assert [j.scope for j in clock.due()] == ["assets"]  # the objects it never reached are tested next time

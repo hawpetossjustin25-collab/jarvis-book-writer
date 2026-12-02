@@ -73,7 +73,7 @@ class QualityClock:
         out = []
         for j in self.jobs:
             last = self.q.store.last_run(j.scope)
-            if last is None or now - last["started_at"] >= j.every_s:
+            if last is None or last["summary"].get("stopped") or now - last["started_at"] >= j.every_s:
                 out.append(j)
         return out
 
