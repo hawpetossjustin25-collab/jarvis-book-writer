@@ -500,7 +500,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         # what the request matched comes first: LFM3 drops tools from the end when its context is small
         names = list(dict.fromkeys([n for n, words in extra.items() if any(w in t for w in words)] + core))
         if any(w in t for w in PROGRAM_WORDS):
-            program = [d["name"] for d in INSANEPRIME_APP_DECLARATIONS]
+            # long checks and play-tests answer with a job id, so job_status has to survive the trim too
+            program = [d["name"] for d in INSANEPRIME_APP_DECLARATIONS] + ["job_status"]
             names = [n for n in program if n in names] + [n for n in names if n not in program]
         if self.war_session_id is not None:
             names = [n for n in names if n not in WAR_ROOM_BLOCKED]

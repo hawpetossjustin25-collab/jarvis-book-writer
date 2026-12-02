@@ -239,6 +239,9 @@ def test_naming_the_program_puts_its_tools_first():
     program = {d["name"] for d in INSANEPRIME_APP_DECLARATIONS}
     names = [d["name"] for d in ToolBox.select(box, "play-test my game in the insaneprime program")]
     assert set(names[:len(program)]) == program
+    assert names[len(program)] == "job_status"
+    asked = [d["name"] for d in ToolBox.select(box, "is the insaneprime program play-test done yet, show the result")]
+    assert asked.index("job_status") <= len(program)
 
 
 SOURCE = Path(os.environ.get("INSANEPRIME_SRC") or Path(__file__).resolve().parents[2] / "insaneprime")
