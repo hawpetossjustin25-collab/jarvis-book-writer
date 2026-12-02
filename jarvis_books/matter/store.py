@@ -157,7 +157,11 @@ class MatterStore:
                                       (recent, major)).rowcount,
                 "inventions": con.execute(
                     f"DELETE FROM inventions WHERE day < ? AND submitted_by = '' AND id NOT IN ({marks}) "
-                    "AND id NOT IN (SELECT source FROM acceleration) AND id NOT IN (SELECT id FROM (SELECT id, "
+                    "AND id NOT IN (SELECT source FROM acceleration) "
+                    "AND id NOT IN (SELECT j.value FROM people, json_each(people.data, '$.inventions') AS j) "
+                    "AND id NOT IN (SELECT json_extract(data, '$.named_for') FROM people) "
+                    "AND id NOT IN (SELECT json_extract(data, '$.invention') FROM collective_projects) "
+                    "AND id NOT IN (SELECT id FROM (SELECT id, "
                     "ROW_NUMBER() OVER (PARTITION BY category ORDER BY score DESC, day) AS place FROM inventions) "
                     "WHERE place <= ?)", (recent, *active, D.KEEP_BOARD)).rowcount,
                 "research": con.execute("DELETE FROM research WHERE ended IS NOT NULL AND ended < ?",
