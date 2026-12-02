@@ -20,7 +20,7 @@ from jarvis_books.matter import data as D
 from jarvis_books.matter.export import to_gltf, to_ifc
 from jarvis_books.matter.model import WorldModel
 from jarvis_books.matter.store import MatterStore
-from jarvis_books.matter.world import World, date_of, lines_ready, new_state, world_adoption
+from jarvis_books.matter.world import WORK_YEAR, World, date_of, lines_ready, new_state, world_adoption
 
 log = logging.getLogger(__name__)
 BATCH_DAYS = 50  # saved after this many days, so a long catch-up never loses much and the UI sees progress
@@ -285,7 +285,8 @@ class MatterGame:
             elapsed = self.clock() - s["start_real"] - s["day"] * D.REAL_SECONDS_PER_DAY
             return {
                 "day": s["day"], "date": date_of(s).isoformat(), "start_date": s["start_date"],
-                "seconds_per_day": D.REAL_SECONDS_PER_DAY,
+                "seconds_per_day": D.REAL_SECONDS_PER_DAY, "work_days_per_day": D.WORK_DAYS_PER_DAY,
+                "work_days": s.get("work_days", s["day"]),
                 "next_day_in_s": max(0, round(D.REAL_SECONDS_PER_DAY - elapsed)),
                 "days_behind": max(0, self.due_day() - s["day"]),
                 "world": {"population": m["pop"], "gdp_per_year": round(m["gdp"], 2),
@@ -297,7 +298,7 @@ class MatterGame:
                 "company": {"name": c["name"], "cash": round(c["cash"], 2), "cash_text": usd(c["cash"]),
                             "lines_running": lines_ready(c, s["day"]),
                             "lines_building": sum(f["lines"] for f in c["factories"] if f["ready_day"] > s["day"]),
-                            "ships_per_day": lines_ready(c, s["day"]) * D.LINE_CAPACITY,
+                            "ships_per_day": lines_ready(c, s["day"]) * D.LINE_CAPACITY * D.WORK_DAYS_PER_DAY,
                             "shipped_total": c["shipped_total"], "compiler_cost": round(c["unit_cost"], 2),
                             "line_cost": round(c["line_cost"], 2), "rd_budget_per_day": c["rd_budget"],
                             "self_evolution": c["self_evolution"], "paused": c["paused"],
@@ -347,7 +348,8 @@ class MatterGame:
             s = self._need()
             rows = sorted(s["businesses"], key=lambda b: -b["revenue"])[:limit]
             return [{"id": b["id"], "name": b["name"], "region": b["region"], "sector": b["sector"],
-                     "founded": date_of(s, b["founded"]).isoformat(), "sales_per_year": round(b["revenue"] * 365, 2),
+                     "founded": date_of(s, b["founded"]).isoformat(),
+                     "sales_per_year": round(b["revenue"] * WORK_YEAR, 2),
                      "employees": b["employees"], "cash": round(b["cash"], 2)} for b in rows]
 
     def inventions(self, limit: int = 20) -> list[dict]:

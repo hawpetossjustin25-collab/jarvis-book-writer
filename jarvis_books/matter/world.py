@@ -15,6 +15,7 @@ from typing import Any
 from jarvis_books.matter import data as D
 
 Record = tuple[str, dict]
+WORK_YEAR = 365.0 * D.WORK_DAYS_PER_DAY  # work days in a calendar year: business sales are counted per work day
 
 
 def _daily(yearly: float) -> float:
@@ -24,6 +25,7 @@ def _daily(yearly: float) -> float:
 def new_state(seed: int, start_date: dt.date, start_real: float) -> dict[str, Any]:
     regions = {}
     for name, (pop, gdp, births, deaths, lf, u, gshare, ishare, openness) in D.REGIONS.items():
+        pop, gdp = pop * D.POPULATION_X, gdp * D.POPULATION_X
         per_day = gdp / 365.0
         regions[name] = {
             "pop": pop, "pop0": pop, "pop_seen": pop, "income0": gdp / pop, "birth0": births, "compilers": 0,
@@ -40,7 +42,8 @@ def new_state(seed: int, start_date: dt.date, start_real: float) -> dict[str, An
         regions[name]["households"] = round(pop / (2.2 + births / 15.0))
     lines = [{"region": r, "lines": n, "ready_day": 0} for r, n in D.START_LINES.items()]
     return {
-        "version": 1, "seed": int(seed), "day": 0, "start_date": start_date.isoformat(), "start_real": start_real,
+        "version": 1, "seed": int(seed), "day": 0, "work_days": 0, "start_date": start_date.isoformat(),
+        "start_real": start_real,
         "regions": regions, "tech": {s: 1.0 for s in D.SECTOR_ORDER}, "health": 1.0, "tallest_m": 828.0,
         "company": {"name": "Matter Compiler International", "cash": D.COMPANY_CASH, "unit_cost": D.COMPILER_UNIT_COST,
                     "line_cost": D.LINE_COST, "factories": lines, "rd_budget": D.RD_BUDGET, "self_evolution": True,
@@ -80,6 +83,7 @@ class World:
 
     def __init__(self, state: dict):
         self.s = state
+        state.setdefault("work_days", state["day"])  # saves from before two work days had one a day
 
     def _id(self, kind: str) -> str:
         n = self.s["next"][kind]
@@ -91,26 +95,34 @@ class World:
                               "text": text, "importance": importance, "ref": ref}))
 
     def step(self) -> list[Record]:
+        """One calendar day. The economy, births, deaths and aging move once; then people work
+        D.WORK_DAYS_PER_DAY shifts: factories ship, businesses trade, inventors invent, labs and the compiler's
+        improvement projects count down their work days."""
         s = self.s
         day = s["day"] + 1
         rng = random.Random(f"{s['seed']}:{day}")
         s["day"] = day
         out: list[Record] = []
-        self._distribute(out)
         self._economy()
         self._population()
         self._construction(rng, out)
-        self._businesses(rng, out)
-        self._inventions(rng, out)
-        self._research(rng, out)
         self._company(rng, out)
+        for shift in range(D.WORK_DAYS_PER_DAY):
+            work = rng if shift == 0 else random.Random(f"{s['seed']}:{day}:{shift}")
+            s["work_days"] += 1
+            self._distribute(out, shift == 0)
+            self._businesses(work, out)
+            self._inventions(work, out)
+            self._research(work, out)
+            self._improve(work, out)
         return out
 
     # ---- free compilers for everyone --------------------------------------------------------------
-    def _distribute(self, out: list) -> None:
+    def _distribute(self, out: list, first: bool = True) -> None:
         s, c = self.s, self.s["company"]
-        for r in s["regions"].values():
-            r["shipped"] = 0
+        if first:  # "shipped" is the calendar day's deliveries, summed over its work days
+            for r in s["regions"].values():
+                r["shipped"] = 0
         if c["cash"] < -D.COMPANY_CREDIT:
             if not c["paused"]:
                 c["paused"] = True
@@ -130,7 +142,7 @@ class World:
             r = s["regions"][name]
             n = min(waiting[name], int(capacity * waiting[name] / total)) if capacity < total else waiting[name]
             r["compilers"] += n
-            r["shipped"] = n
+            r["shipped"] += n
             shipped += n
         if shipped:
             cost = shipped * c["unit_cost"]
@@ -307,11 +319,12 @@ class World:
             b["cash"] += b["revenue"] - cost
             b["revenue_total"] += b["revenue"]
             b["cost_total"] += cost
-            b["employees"] = max(1, round(b["revenue"] * 365.0 / 2e5))
+            b["employees"] = max(1, round(b["revenue"] * WORK_YEAR / 2e5))
             if b["revenue"] >= 2.0 * b["milestone"]:
                 b["milestone"] = b["revenue"]
                 self._event(out, "business", f"{b['name']} in {b['region']} doubled its sales to "
-                            f"${b['revenue'] * 365:,.0f} a year.", 2 + (b["revenue"] * 365 > 1e9), b["region"], b["id"])
+                            f"${b['revenue'] * WORK_YEAR:,.0f} a year.", 2 + (b["revenue"] * WORK_YEAR > 1e9),
+                            b["region"], b["id"])
             if b["cash"] < 0:
                 b["status"], b["closed"] = "closed", s["day"]
                 s["totals"]["businesses_closed"] += 1
@@ -447,7 +460,6 @@ class World:
             if f["ready_day"] == s["day"] and f["ready_day"] > 0:
                 self._event(out, "company", f"Your new factory in {f['region']} is running: {f['lines']} more "
                             "production lines.", 3, f["region"])
-        self._improve(rng, out)
 
     def next_process(self, sector: str) -> str:
         known = self.s["company"]["knowledge"].get(sector, {})
