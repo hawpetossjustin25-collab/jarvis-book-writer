@@ -36,8 +36,9 @@ PORT = 8770
 MAX_BODY = 1_000_000
 DEFAULT_TIMEOUT_MS = 30_000
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-ROLES = ("reader", "operator", "owner", "game")
+ROLES = ("reader", "operator", "owner", "game", "studio")
 GAME_SYSTEMS = ("brain", "telegram")  # all a game's token may reach
+STUDIO_SYSTEMS = ("brain",)  # the InsanePrime program only asks for writing help
 
 
 class NexusHub:
@@ -90,6 +91,8 @@ class NexusHub:
             return failure(bogus, "jarvis", exc.code, str(exc), started)
         if role == "game" and request.destination not in GAME_SYSTEMS:
             return failure(request, "jarvis", "unauthorized", "a game may only use the brain and Telegram", started)
+        if role == "studio" and request.destination not in STUDIO_SYSTEMS:
+            return failure(request, "jarvis", "unauthorized", "InsanePrime may only use the brain", started)
         target = self.systems.get(request.destination)
         if target is None:
             return failure(request, "jarvis", "unavailable", f"{request.destination} isn't running here", started)
