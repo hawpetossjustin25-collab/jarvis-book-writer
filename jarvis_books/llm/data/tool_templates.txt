@@ -729,6 +729,9 @@ game_tests_run | test everything we created today | {"scope": "today"}
 game_tests_run | test [everything|all the games] | {"scope": "everything"}
 game_tests_run | check whether the upgrade broke anything | {"scope": "software"}
 game_tests_run | test the {scope:mscope}
+game_tests_run_apps | test the [studio apps|game apps|apps]
+game_tests_run_apps | [check|test] blender and godot
+game_tests_run_apps | does a model from blender still arrive in godot
 game_tests_report | show the game test report
 game_tests_report | [are the tests done|is everything passing]
 game_tests_failures | what failed in the tests

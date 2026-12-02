@@ -9,7 +9,7 @@ import json
 import pytest
 
 from jarvis_books.assistant.matter_tools import MATTER_DECLARATIONS
-from jarvis_books.assistant.permissions import CHANGE, READ, SAFE, PermissionGate, level_of
+from jarvis_books.assistant.permissions import CHANGE, READ, SAFE, SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.tools import TABS, ToolBox
 from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.jobs import JobManager
@@ -540,7 +540,8 @@ def test_usd_reads_like_money():
 # ---- Jarvis's tools ---------------------------------------------------------------------------------------
 def test_jarvis_tools_play_the_game_behind_the_right_permissions(library, tmp_path, clock):
     names = {d["name"] for d in MATTER_DECLARATIONS}
-    assert all(level_of(n) in (READ, SAFE, CHANGE) for n in names)
+    assert all(level_of(n) in (READ, SAFE, CHANGE) for n in names - {"game_tests_run_apps"})
+    assert level_of("game_tests_run_apps") == SYSTEM  # it starts Blender and Godot
     assert level_of("matter_new_game") == CHANGE and level_of("matter_record_evidence") == CHANGE
     assert level_of("matter_status") == READ and level_of("matter_build_lines") == SAFE
     assert "games" in TABS and "game" not in TABS
