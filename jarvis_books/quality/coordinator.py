@@ -100,7 +100,8 @@ class QualityEngine:
                                dependencies=["Blender", "Godot 4.8"]))
         return out
 
-    def profiles_for(self, scope: str) -> list[TestProfile]:
+    def profiles_for(self, scope: str, apps: bool = True) -> list[TestProfile]:
+        """`apps` False leaves out the studio app tests, which start Blender and Godot."""
         scope = scope.strip().lower() or "everything"
         if scope not in SCOPES:
             raise ValueError(f"test scopes: {', '.join(SCOPES)}")
@@ -119,7 +120,7 @@ class QualityEngine:
         out += [world[t] for t in picks.get(scope, ()) if t in world]
         if scope in ("everything", "assets"):
             out += self._asset_profiles()
-        if scope in ("everything", "apps") and self.adapters is not None:
+        if apps and scope in ("everything", "apps") and self.adapters is not None:
             out += self._app_profiles()
         if world and scope in ("everything", "today", "research", "inventions"):
             s = self.game.state
@@ -134,12 +135,15 @@ class QualityEngine:
         return out
 
     # ---- running ----------------------------------------------------------------------------------------
-    def run(self, scope: str = "everything", repair: bool = True) -> dict:
+    def run(self, scope: str = "everything", repair: bool = True, apps: bool = True,
+            stop: Callable[[], bool] = lambda: False) -> dict:
+        """Runs every test in `scope`. `apps` False skips the studio app tests; `stop` is asked before each object
+        and ends the run early (recorded as stopped, never complete) when it says yes."""
         if not self._run_lock.acquire(blocking=False):
             return {"started": False, "why": f"a test run is already going ({self.running})"}
         try:
             self.running = scope
-            profiles = self.profiles_for(scope)
+            profiles = self.profiles_for(scope, apps)
             run_id = self.store.start_run(scope, SUITE_VERSION, self.clock())
             results = []
             for p in profiles:
