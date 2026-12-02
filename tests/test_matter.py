@@ -50,9 +50,10 @@ def world_pop(state):
 def test_the_opening_world_is_earth_on_distribution_day():
     s = new_state(1, dt.date(2027, 1, 1), T0)
     assert set(s["regions"]) == set(D.REGIONS)
-    assert 8.0e9 < world_pop(s) < 8.3e9
+    assert D.POPULATION_X == 3
+    assert 3 * 8.0e9 < world_pop(s) < 3 * 8.3e9
     gdp = sum(r["nominal_gdp"] for r in s["regions"].values()) * 365
-    assert 100e12 < gdp < 115e12
+    assert 3 * 100e12 < gdp < 3 * 115e12  # three times the people with today's income per person
     assert all(r["compilers"] == 0 for r in s["regions"].values())
     assert s["company"]["cash"] == D.COMPANY_CASH and s["day"] == 0
     assert sum(sum(r["cap"].values()) for r in s["regions"].values()) * 365 == pytest.approx(gdp)
@@ -67,7 +68,7 @@ def test_free_compilers_go_to_every_region_and_nobody_gets_two():
     assert all(0 < r["compilers"] <= r["pop"] for r in s["regions"].values())
     # proportional to the people still waiting: India and China get far more than Japan
     assert s["regions"]["India"]["compilers"] > 5 * s["regions"]["Japan"]["compilers"]
-    assert held <= 10 * sum(D.START_LINES.values()) * D.LINE_CAPACITY
+    assert held <= 10 * sum(D.START_LINES.values()) * D.LINE_CAPACITY * D.WORK_DAYS_PER_DAY
 
 
 def test_everyone_eventually_has_one_and_shipping_stops():
@@ -75,12 +76,13 @@ def test_everyone_eventually_has_one_and_shipping_stops():
     for r in s["regions"].values():
         r["compilers"] = r["pop"] - 10
     run(s, 2)
-    for r in s["regions"].values():  # only the babies born today are still waiting
-        assert 0 <= r["pop"] - r["compilers"] <= r["births"] + r["moved_in"]
-    waiting = sum(r["pop"] - r["compilers"] for r in s["regions"].values())
+    assert all(r["pop"] == r["compilers"] for r in s["regions"].values())  # today's babies already have theirs
     shipped = s["company"]["shipped_total"]
     run(s, 1)
-    assert s["company"]["shipped_total"] - shipped == waiting
+    # the next day ships one to each newborn and to each newcomer who didn't bring their own, nothing more
+    new = sum(r["births"] + r["moved_in"] - r["carry_in"] for r in s["regions"].values())
+    assert s["company"]["shipped_total"] - shipped == new
+    assert all(r["pop"] == r["compilers"] for r in s["regions"].values())
 
 
 def test_population_and_money_add_up_every_day():
@@ -105,7 +107,7 @@ def test_compilers_raise_output_and_prices_follow():
     s = new_state(5, dt.date(2027, 1, 1), T0)
     start = {n: r["real_gdp"] for n, r in s["regions"].items()}
     run(s, 365 * 3)
-    assert world_adoption(s) > 0.2
+    assert world_adoption(s) > 0.15  # three times today's people take longer to reach than today's 8 billion
     for n, r in s["regions"].items():
         assert r["real_gdp"] > start[n]
         assert 0.5 < r["price"] < 2.0
@@ -185,6 +187,17 @@ def test_a_company_out_of_credit_stops_shipping_until_it_recovers():
     s["company"]["cash"] = 1e9
     out = run(s, 1)
     assert not s["company"]["paused"] and s["company"]["shipped_total"] > 0
+
+
+def test_spending_to_the_credit_line_on_day_zero_still_ships(game, clock):
+    c = game.state["company"]
+    lines = int((c["cash"] + D.COMPANY_CREDIT) // c["line_cost"])
+    game.build_lines("India", lines)
+    assert c["cash"] - c["line_cost"] < -D.COMPANY_CREDIT  # every dollar of credit is spent
+    clock["now"] += DAY
+    game.catch_up()
+    c = game.state["company"]
+    assert c["shipped_total"] > 0 and c["revenue_total"] > 0  # compilers out there earn feedstock money
 
 
 @pytest.mark.parametrize("days", [1, 30, 365, 3652])
@@ -279,6 +292,51 @@ def test_old_history_is_thinned_but_memory_board_and_projects_are_kept(game, clo
                   f" AND id NOT IN ({','.join('?' * len(active))})", (cat, day - 120 - 50, old["id"], *active))
         assert spare[0]["n"] <= 3
     assert all(game.leaderboard(limit=3)["leaderboard"].values())
+
+
+def test_people_work_two_days_in_every_calendar_day(game, clock):
+    assert D.WORK_DAYS_PER_DAY == 2
+    s = new_state(6, dt.date(2027, 1, 1), T0)
+    s["research"].append({"id": "R999", "field": "materials", "aim": "stronger concrete", "org": "Test Lab",
+                          "region": "India", "started": 0, "stage": 0, "days_left": 10,
+                          "history": [[0, D.STAGES[0]]], "status": "active", "ended": None})
+    run(s, 4)
+    assert s["day"] == 4 and s["work_days"] == 8
+    lab = [p for p in s["research"] if p["id"] == "R999"]
+    assert lab and lab[0]["days_left"] == 2  # 10 work days of research, 8 done in 4 calendar days
+    run(s, 1)
+    assert not [p for p in s["research"] if p["id"] == "R999" and p["stage"] == 0]  # its stage ended on day 5
+    clock["now"] += 3 * DAY
+    game.catch_up()
+    st = game.status()
+    assert st["day"] == 3 and st["work_days"] == 6 and st["work_days_per_day"] == 2
+    assert st["company"]["ships_per_day"] == st["company"]["lines_running"] * D.LINE_CAPACITY * 2
+
+
+def test_aging_follows_the_calendar_not_the_work_days(monkeypatch):
+    def first_day(work_days):
+        monkeypatch.setattr(D, "WORK_DAYS_PER_DAY", work_days)
+        s = new_state(7, dt.date(2027, 1, 1), T0)
+        expect = {n: int(r["pop"] * r["death_rate"] * s["health"] / 1000.0 / 365.0) for n, r in s["regions"].items()}
+        run(s, 1)
+        return s, expect
+
+    one, expect = first_day(1)
+    two, _ = first_day(2)
+    assert two["work_days"] == 2 * one["work_days"] == 2
+    for n in D.REGIONS:  # one calendar day of births and deaths, however many work days people fit into it
+        assert two["regions"][n]["deaths"] == one["regions"][n]["deaths"] == expect[n] > 0
+        assert two["regions"][n]["births"] == one["regions"][n]["births"] > 0
+    assert two["company"]["shipped_total"] > one["company"]["shipped_total"]  # the work itself doubles
+
+
+def test_a_save_from_before_work_days_counts_one_a_day():
+    s = new_state(8, dt.date(2027, 1, 1), T0)
+    run(s, 3)
+    old = json.loads(json.dumps(s))
+    del old["work_days"]
+    run(old, 1)
+    assert old["day"] == 4 and old["work_days"] == 3 + D.WORK_DAYS_PER_DAY
 
 
 # ---- the save and the real clock --------------------------------------------------------------------------

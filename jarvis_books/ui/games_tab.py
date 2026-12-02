@@ -140,7 +140,8 @@ class MatterTab(QWidget):
         self.header.setText(f"{c['name']}: {c['cash_text']}  |  World GDP {w['gdp_text']}  |  "
                             f"{_pct(w['share_with_compilers'])} of {w['population']:,} people have compilers")
         behind = f", catching up {st['days_behind']} days" if st["days_behind"] else ""
-        self.when.setText(f"Day {st['day']:,}: {st['date']} (next day in {st['next_day_in_s']} s{behind})")
+        self.when.setText(f"Day {st['day']:,}: {st['date']} (next day in {st['next_day_in_s']} s{behind}; "
+                          f"{st['work_days_per_day']} work days a day)")
         page = [k for k, v in self.pages.items() if v is self.views.currentWidget()]
         key = page[0] if page else "world"
         if key == "world":

@@ -4,6 +4,9 @@ opening; from distribution day on, the world's own simulation moves every number
 from __future__ import annotations
 
 REAL_SECONDS_PER_DAY = 40  # forty seconds of real time is one simulated day, online or offline
+WORK_DAYS_PER_DAY = 2  # people get two days of work done in every calendar day; births, deaths and aging follow
+# the calendar, so nobody ages twice as fast
+POPULATION_X = 3  # the game world holds three times the opening estimates below, with the same income per person
 
 # name: (population, GDP in US$ a year, births and deaths per 1,000 people a year, labour force share,
 #        unemployment, government share, investment share, trade openness)
