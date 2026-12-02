@@ -291,7 +291,7 @@ def test_exports_from_a_saved_structure_land_in_the_game_folder(game):
 
 
 # ---- Game Tests and Jarvis --------------------------------------------------------------------------------
-def test_game_tests_check_every_structure_and_send_damage_to_review(game, tmp_path):
+def test_game_tests_check_every_structure_and_dark_rsi_rebuilds_damage(game, tmp_path):
     sid = game.design_building("India", "North Depot", storeys=1, width="10 m", depth="8 m", bays_x=1, bays_y=1)["id"]
     game.design_bridge("India", "River Bridge", length="40 m", spans=2)
     q = QualityEngine(QualityStore(tmp_path / "quality.db"), game, clock=lambda: T0)
@@ -304,7 +304,8 @@ def test_game_tests_check_every_structure_and_send_damage_to_review(game, tmp_pa
     r = q.run("structures")
     assert not r["complete"] and r["failed"][0]["object"] == "matter.buildings"
     assert "overlap" in r["failed"][0]["found"]
-    assert q.human_review()[0]["object"] == "matter.buildings"
+    assert r["repairs"][0]["action"] == "rebuild" and r["repairs"][0]["outcome"] == "rebuilt"  # Dark RSI
+    assert game.check_structure(sid)["status"] == "geometry valid"
     assert {"building", "bridge"} <= {p.object_type for p in q.profiles_for("everything")}
 
 

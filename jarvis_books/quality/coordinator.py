@@ -1,23 +1,35 @@
 """The Universal Quality Intelligence Engine's coordinator: gives every object a test profile, runs the tests its
 type calls for (one run at a time, so a 2-core laptop keeps its window), stores every result as evidence, and
-repairs what it safely can: a broken world is rolled back to its last snapshot that passes, a failing Jarvis test
-goes to the self-upgrade loop that keeps fixing until the full suite passes. Anything else waits for a person."""
+repairs what it safely can through Dark RSI (quality/rsi.py): a broken world is rolled back to its last snapshot
+that passes, a damaged building or bridge is rebuilt from its saved settings, each proven by re-testing against a
+checkpoint, and a failing Jarvis test goes to the self-upgrade loop that keeps fixing until the full suite passes.
+Anything else gets a follow-up task and waits for a person."""
 from __future__ import annotations
 
 import logging
 import platform
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
 from jarvis_books.matter import construct as K
+from jarvis_books.matter.game import MatterGame
 from jarvis_books.quality import checks as C
 from jarvis_books.quality.profiles import NEEDS_ATTENTION, STATES, TestProfile
+from jarvis_books.quality.rsi import DarkRSI
 from jarvis_books.quality.store import QualityStore
 
 log = logging.getLogger(__name__)
-SUITE_VERSION = "uqie-1"
+SUITE_VERSION = "uqie-2"
+# test id prefix -> the component that owns it, for the test library
+OWNERS = {"population": "civilization", "time": "time", "economy": "economy", "business": "economy",
+          "compiler": "matter compiler", "research": "research", "invention": "research", "model": "world model",
+          "structure": "construction", "software": "jarvis software"}
+CATEGORIES = {"software.suite": "unit and integration", "model.integrity": "data integrity",
+              "structure.geometry": "validation", "time.save_restore": "save and recovery",
+              "time.long_run": "long-duration simulation", "time.catch_up_matches": "simulation"}
 SCOPES = ("everything", "today", "software", "civilization", "economy", "compiler", "research", "inventions",
           "long run", "world model", "structures")
 
@@ -31,6 +43,7 @@ class QualityEngine:
         self.run_suite, self.start_upgrade, self.version, self.clock = run_suite, start_upgrade, version, clock
         self._run_lock = threading.Lock()
         self.running = ""
+        self.rsi = DarkRSI(self)
 
     # ---- profiles ----------------------------------------------------------------------------------
     def _world_profiles(self) -> list[TestProfile]:
@@ -100,9 +113,10 @@ class QualityEngine:
                 for test_id in p.tests:
                     rid, check = self._one(run_id, p, test_id)
                     states.append(check.state)
-                    results.append({"result_id": rid, "object_id": p.object_id, "test": test_id, **vars(check)})
+                    results.append({"result_id": rid, "object_id": p.object_id, "object_type": p.object_type,
+                                    "test": test_id, **vars(check)})
                 self.store.set_status(p.object_id, self._overall(states), self.clock())
-            repaired = self._repair(results) if repair else []
+            repaired = self.rsi.repair(run_id, results, {p.object_id: p for p in profiles}) if repair else []
             summary = self._summarize(results, repaired)
             self.store.finish_run(run_id, summary, self.clock())
             return {"run": run_id, "scope": scope, **summary}
@@ -125,6 +139,14 @@ class QualityEngine:
             log.exception("quality test %s crashed", test_id)
             check = C.Check("FAILED", "the test runs", f"it crashed: {exc}", logs=repr(exc), repair="")
         check.measurements.setdefault("seconds", round(time.perf_counter() - started, 3))
+        now = self.clock()
+        self.store.register_test(test_id, p.object_type, CATEGORIES.get(test_id, "simulation"),
+                                 OWNERS.get(test_id.split(".")[0], p.object_type),
+                                 "the Jarvis source folder" if test_id == "software.suite" else "a started world",
+                                 now)
+        self.store.note_result(test_id, p.object_type, check.state, check.expected, now)
+        if check.state == "PASSED":
+            self.store.close_followups(p.object_id, test_id, now)
         rid = self.store.add_result(run_id, {
             "test_id": test_id, "object_id": p.object_id, "software_version": self.version(),
             "suite_version": SUITE_VERSION, "tested_at": self.clock(),
@@ -168,54 +190,58 @@ class QualityEngine:
         inv = next(i for i in state["inventions"] if i["id"] == p.object_id)
         return C.invention_fields(inv) if test_id == "invention.fields" else C.invention_evidence(inv)
 
-    # ---- repair ----------------------------------------------------------------------------------------
-    def _repair(self, results: list[dict]) -> list[dict]:
-        done, failed = [], [r for r in results if r["state"] == "FAILED"]
-        # only the world tests can be re-run on an old snapshot to prove it is good; other failures go to a person
-        world = [r for r in failed if r["repair"] == "rollback" and r["test"] in C.WORLD_TESTS]
-        if world:
-            done.append(self._rollback(world))
-        for r in failed:
-            if r["repair"] == "upgrade" and self.start_upgrade is not None:
-                request = ("Fix the failing Jarvis tests, then keep going until the full test suite passes:\n"
-                           + r["logs"][-4000:])
-                out = self.start_upgrade(request)
-                started = isinstance(out, dict) and out.get("started") is True
-                outcome = "started" if started else "not started"
-                self.store.add_repair(r["result_id"], r["object_id"], "self-upgrade", outcome, str(out)[:2000],
-                                      self.clock())
-                if not started:
-                    self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
-                done.append({"action": "self-upgrade", "object": r["object_id"], "outcome": outcome})
-            elif r["repair"] == "rollback" and r["test"] not in C.WORLD_TESTS:
-                self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
-                self.store.add_repair(r["result_id"], r["object_id"], "none", "needs a person",
-                                      "no snapshot can be checked against this test, so nothing was rolled back",
-                                      self.clock())
-            elif r["repair"] == "":
-                self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
-                self.store.add_repair(r["result_id"], r["object_id"], "none", "needs a person",
-                                      "no safe automatic repair for this test", self.clock())
-        return done
+    # ---- Dark RSI drill --------------------------------------------------------------------------------------
+    def drill(self) -> dict:
+        """A controlled failure on a throwaway copy of the world: a column of a new building is moved so it floats
+        and runs into a beam, then the structure tests and Dark RSI run on the copy. The player's world is never
+        touched, and the copy is deleted afterwards."""
+        if not self._run_lock.acquire(blocking=False):
+            return {"started": False, "why": f"a test run is already going ({self.running})"}
+        try:
+            self.running = "Dark RSI drill"
+            with tempfile.TemporaryDirectory(prefix="jarvis-rsi-drill-", ignore_cleanup_errors=True) as tmp:
+                return self._drill(Path(tmp))
+        finally:
+            self.running = ""
+            self._run_lock.release()
 
-    def _rollback(self, failed: list[dict]) -> dict:
-        """Restore the newest snapshot whose world passes the same tests; mark it so it is trusted next time."""
-        tests = sorted({r["test"] for r in failed})
-        for snap in reversed(self.game.store.snapshots()):
-            state = self.game.store.snapshot_state(snap["day"])
-            if all(C.WORLD_TESTS[t](state).state == "PASSED" for t in tests if t in C.WORLD_TESTS):
-                out = self.game.restore(snap["day"])
-                self.game.store.mark_snapshot(snap["day"], "passed")
-                for r in failed:
-                    self.store.add_repair(r["result_id"], r["object_id"], "rollback", "restored",
-                                          f"world restored to day {snap['day']}", self.clock())
-                    self.store.set_status(r["object_id"], "PASSED WITH LIMITATIONS", self.clock())
-                return {"action": "rollback", "outcome": "restored", **out}
-        for r in failed:
-            self.store.add_repair(r["result_id"], r["object_id"], "rollback", "no passing snapshot",
-                                  "kept the current world for a person to look at", self.clock())
-            self.store.set_status(r["object_id"], "REQUIRES HUMAN REVIEW", self.clock())
-        return {"action": "rollback", "outcome": "no passing snapshot"}
+    def _drill(self, tmp: Path) -> dict:
+        world = "a new test world"
+        if self.game is not None and self.game.started:
+            with self.game.lock:
+                self.game.store.backup(tmp / "matter.db")
+            world = "a copy of your world"
+        g = MatterGame(tmp / "matter.db", clock=self.game.clock if self.game is not None else self.clock, seed=7)
+        store = None
+        try:
+            g.start()
+            region = next(iter(g.state["regions"]))
+            sid = g.design_building(region, "Dark RSI drill hall", actor="Dark RSI drill", storeys=2, width="12 m",
+                                    depth="10 m", bays_x=2, bays_y=2)["id"]
+            col = next(c for c in g.model.find(parent=sid, type="component", limit=100_000)
+                       if c["attrs"]["class"] == "column")
+            x, y, z = col["position"]
+            with g.model.edit(g.state["day"], "Dark RSI drill") as ed:
+                ed.update(col["id"], position=(f"{x} m", f"{y} m", f"{z + 1.5} m"))
+            fault = f"column {col['attrs']['key']} of {sid} moved 1.5 m up, so it floats and runs into the beam above"
+            store = QualityStore(tmp / "quality.db")
+            q = QualityEngine(store, g, version=self.version, clock=self.clock)
+            run = q.run("structures")
+            rep = next((r for r in store.rsi_repairs(5) if r["strategy"] == "rebuild"), None)
+            after = g.check_structure(sid)
+            ok = rep is not None and rep["outcome"] == "rebuilt" and after["status"] == "geometry valid" \
+                and run["failed"] and all(st["ok"] for st in rep["stages"])
+            return {"drill": "passed" if ok else "failed",
+                    "world": f"{world}, deleted afterwards; your own world was not touched",
+                    "fault": fault, "found": [f["found"] for f in run["failed"]],
+                    "root_cause": rep["root_cause"] if rep else "", "repair": rep["outcome"] if rep else "none",
+                    "stages": [f"{st['stage']}: {'ok' if st['ok'] else 'FAILED'} - {st['detail']}"
+                               for st in (rep["stages"] if rep else [])],
+                    "after": after["status"]}
+        finally:
+            if store is not None:
+                store.close()
+            g.close()
 
     # ---- reports ----------------------------------------------------------------------------------------
     @staticmethod
@@ -237,6 +263,7 @@ class QualityEngine:
                                     for p in attention][:50],
                 "complete": bool(profiles) and not attention and counts["NOT TESTED"] == 0,
                 "last_run": last[0] if last else None,
+                "follow_ups": [f["title"] for f in self.store.followups(limit=10)],
                 "note": "Passing these tests is evidence, not proof: software can still have defects, and a "
                         "simulated design is not a real-world tested one."}
 
@@ -247,3 +274,20 @@ class QualityEngine:
     def human_review(self) -> list[dict]:
         return [{"object": p["object_id"], "type": p["object_type"], "purpose": p["purpose"]}
                 for p in self.store.profiles() if p["status"] == "REQUIRES HUMAN REVIEW"]
+
+    def library(self) -> list[dict]:
+        return [{"test": t["test_id"], "type": t["object_type"], "category": t["category"], "owner": t["component"],
+                 "preconditions": t["preconditions"], "expected": t["expected"], "runs": t["runs"],
+                 "caught": t["caught"], "protected": t["protected"], "last": t["last_state"], "repairs": t["repairs"]}
+                for t in self.store.library()]
+
+    def rsi_history(self, limit: int = 10) -> list[dict]:
+        return [{"id": r["id"], "strategy": r["strategy"], "component": r["component"], "objects": r["objects"],
+                 "tests": r["tests"], "root_cause": r["root_cause"], "checkpoint": r["checkpoint"],
+                 "outcome": r["outcome"],
+                 "stages": [f"{st['stage']}: {'ok' if st['ok'] else 'FAILED'} - {st['detail']}" for st in r["stages"]]}
+                for r in self.store.rsi_repairs(limit)]
+
+    def followups(self) -> list[dict]:
+        return [{"object": f["object_id"], "test": f["test_id"], "task": f["title"], "detail": f["detail"]}
+                for f in self.store.followups()]

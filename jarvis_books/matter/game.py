@@ -10,6 +10,7 @@ import random
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -52,7 +53,8 @@ class MatterGame:
         self.listeners: list[Callable[[list], None]] = []
 
     def close(self) -> None:
-        self.store.close()
+        with self.lock:  # waits for a Dark RSI repair being applied to the world to be kept or undone
+            self.store.close()
 
     # ---- life of a game ----------------------------------------------------------------------------
     @property
@@ -161,16 +163,25 @@ class MatterGame:
         return {"file": str(target), "bytes": target.stat().st_size, "format": fmt, "parts": len(d.parts)}
 
     # ---- backups -------------------------------------------------------------------------------------
-    def backup(self, auto: bool = False) -> dict:
-        """A full copy of the save in matter_backups/. Automatic ones keep the newest KEEP_BACKUPS."""
+    def backup(self, auto: bool = False, label: str = "matter") -> dict:
+        """A full copy of the save in matter_backups/. Automatic ones, and Dark RSI's checkpoints (label 'rsi'),
+        keep the newest KEEP_BACKUPS each."""
+        kind = "auto" if auto else label
+        if not kind.isalnum():
+            raise ValidationError("a backup label is letters and digits")
         with self.lock:
             s = self._need()
             self.backup_dir.mkdir(parents=True, exist_ok=True)
             stamp = dt.datetime.fromtimestamp(self.clock()).strftime("%Y%m%d-%H%M%S")
-            target = self.backup_dir / f"{'auto' if auto else 'matter'}-day{s['day']}-{stamp}.db"
+            # Dark RSI's checkpoints can come several a second, and pruning frees old names: each gets its own
+            target = self.backup_dir / (f"{kind}-day{s['day']}-{stamp}-{uuid.uuid4().hex[:6]}.db" if kind == "rsi"
+                                        else f"{kind}-day{s['day']}-{stamp}.db")
+            while target.exists():
+                target = self.backup_dir / f"{kind}-day{s['day']}-{stamp}-{uuid.uuid4().hex[:6]}.db"
             self.store.backup(target)
-        if auto:
-            for old in sorted(self.backup_dir.glob("auto-*.db"), key=lambda f: f.stat().st_mtime)[:-KEEP_BACKUPS]:
+        if kind in ("auto", "rsi"):
+            for old in sorted(self.backup_dir.glob(f"{kind}-*.db"), key=lambda f: f.stat().st_mtime_ns
+                              )[:-KEEP_BACKUPS]:
                 old.unlink(missing_ok=True)
         return {"backup": target.name, "day": s["day"], "bytes": target.stat().st_size}
 

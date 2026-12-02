@@ -729,3 +729,10 @@ game_tests_failures | what failed in the tests
 game_tests_failures | show me the failed tests
 game_tests_review | what needs my approval in the tests
 game_tests_review | what's waiting for human review
+game_tests_rsi | what did dark rsi repair
+game_tests_rsi | show [me] the dark rsi repairs
+game_tests_rsi | what follow-up tasks are open
+game_tests_library | show [me] the test library
+game_tests_library | which tests are protected
+game_tests_drill | run a dark rsi drill
+game_tests_drill | test [the|dark] rsi repair loop
