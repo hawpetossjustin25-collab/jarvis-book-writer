@@ -136,6 +136,7 @@ class InsanePrimeProgram:
             out = r.json()
         except ValueError as exc:
             raise ProgramError(f"InsanePrime answered with something that isn't JSON ({r.status_code})") from exc
-        if r.status_code != 200 or (isinstance(out, dict) and out.get("ok") is False):
-            raise ProgramError(out.get("error") if isinstance(out, dict) else f"InsanePrime said {r.status_code}")
+        error = out.get("error") if isinstance(out, dict) else None
+        if r.status_code != 200 or error:
+            raise ProgramError(str(error or f"InsanePrime said {r.status_code}"))
         return out
