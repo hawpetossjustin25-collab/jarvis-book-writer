@@ -93,7 +93,9 @@ class QualityEngine:
 
     def _asset_profiles(self) -> list[TestProfile]:
         out, v = [], self.version()
-        for f, kind, root in A.discover([Path(r) for r in self.asset_roots()]):
+        found = A.discover([Path(r) for r in self.asset_roots()], A.MAX_ASSETS)
+        self._assets_capped = len(found) >= A.MAX_ASSETS
+        for f, kind, root in found:
             rel = f.relative_to(root).as_posix()
             out.append(TestProfile(f"asset:{asset_tag(root)}/{rel}", kind, str(root), "Jarvis game studio", v,
                                    f"{kind}: {rel}", specs={"path": str(f), "root": str(root)}))
@@ -183,8 +185,10 @@ class QualityEngine:
 
     def _retire_assets(self, current: set[str]) -> None:
         """An asset file that is gone (or no longer found in a folder that was just scanned) stops counting: its
-        profile leaves the report and its open follow-ups close. Its old results stay in the history."""
-        scanned = {os.path.normcase(os.path.abspath(str(r))) for r in self.asset_roots()}
+        profile leaves the report and its open follow-ups close. Its old results stay in the history. When the scan
+        stopped at its file limit, only files that are really gone count."""
+        scanned = set() if getattr(self, "_assets_capped", False) else \
+            {os.path.normcase(os.path.abspath(str(r))) for r in self.asset_roots()}
         for p in self.store.profiles():
             oid, specs = p["object_id"], p.get("specs") or {}
             if not oid.startswith("asset:") or oid in current:
