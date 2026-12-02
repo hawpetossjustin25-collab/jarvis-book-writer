@@ -310,6 +310,24 @@ def test_apps_that_are_not_installed_are_blocked_never_passed(tmp_path, monkeypa
     assert all("isn't installed" in f["found"] for f in r["failed"])
 
 
+def test_the_app_the_author_chose_in_insaneprime_is_the_one_tested(tmp_path, monkeypatch):
+    monkeypatch.delenv("JARVIS_KRITA", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    exe = tmp_path / "apps" / "my-krita.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    picked = {"krita": str(exe), "godot": str(tmp_path / "gone.exe")}
+    a = Adapters(home=tmp_path, chosen=picked.get)
+    assert a.path("krita") == str(exe)
+    assert a.path("godot") is None  # a chosen file that is gone falls back to the usual search
+
+
+def test_everything_from_chat_leaves_the_studio_apps_out(tmp_path):
+    q = engine(tmp_path, [], adapters=Adapters(home=tmp_path))
+    assert not [p for p in q.profiles_for("everything", apps=False) if p.object_type == "studio app"]
+    assert len([p for p in q.profiles_for("everything") if p.object_type == "studio app"]) == 5
+
+
 needs_blender_godot = pytest.mark.skipif(not (find_app("blender") and find_app("godot")),
                                          reason="Blender and Godot aren't installed")
 

@@ -276,7 +276,8 @@ class Studio:
         self.quality = QualityEngine(QualityStore(self.home / "game" / "quality.db"), self.matter, app_root(),
                                      run_suite=run_tests, start_upgrade=self._quality_upgrade,
                                      version=lambda: (self.releases.current() or {}).get("commit") or __version__,
-                                     asset_roots=self._asset_roots, adapters=Adapters(workdir=self.home / "game" / "uqie"))
+                                     asset_roots=self._asset_roots,
+                                     adapters=Adapters(workdir=self.home / "game" / "uqie", chosen=self._chosen_app))
         self.quality_clock = QualityClock(self.quality, lambda: self.settings()["game_tests"] != "0",
                                           self.telegram.notify)
         self.tools.matter = self.war_tools.matter = self.matter
@@ -502,6 +503,10 @@ class Studio:
             if before and any(d.get("kind") == "agent" for d in self.phone.devices()):
                 note += f"\nSo I can keep using your Android, paste this into Termux: jarvis-link {host}"
             self.telegram.notify(note)
+
+    def _chosen_app(self, app: str) -> Optional[str]:
+        """The program the author picked for an app in InsanePrime, so the app tests use the same one."""
+        return self.insaneprime.settings()["tools"].get(app)
 
     def _asset_roots(self) -> list[Path]:
         """Where the games' asset tests look: the game project and every recent InsanePrime game."""

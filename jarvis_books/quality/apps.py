@@ -13,7 +13,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from jarvis_books.quality import assets as A
 from jarvis_books.quality.checks import Check
@@ -81,12 +81,24 @@ var meshes = root.find_children("*", "MeshInstance3D", true, false)
 if meshes.is_empty():
 \tdone({"error": "the imported scene has no mesh"})
 \treturn
-var size = meshes[0].get_aabb().size
+var mi = meshes[0]
+var t := Transform3D()
+var node = mi
+while node != null:
+	if node is Node3D:
+		t = node.transform * t
+	node = node.get_parent()
+var size = (t * mi.get_aabb()).size
+var painted := 0
+for i in mi.mesh.get_surface_count():
+	if mi.get_surface_override_material(i) != null or mi.mesh.surface_get_material(i) != null:
+		painted += 1
 var lengths := {}
 for p in root.find_children("*", "AnimationPlayer", true, false):
 \tfor n in p.get_animation_list():
 \t\tlengths[n] = p.get_animation(n).length
-done({"size": [size.x, size.y, size.z], "surfaces": meshes[0].mesh.get_surface_count(), "animations": lengths})
+done({"size": [size.x, size.y, size.z], "surfaces": mi.mesh.get_surface_count(), "materials": painted,
+	"animations": lengths})
 """
 
 
@@ -102,13 +114,19 @@ def _project(folder: Path) -> Path:
 
 
 class Adapters:
-    """Runs the app tests. `home` is where the apps are looked for (see studio_apps/locate.py)."""
+    """Runs the app tests. `chosen` gives the program the author picked for an app (InsanePrime's app paths), else
+    the app is looked for under `home` (see studio_apps/locate.py)."""
 
-    def __init__(self, home: Optional[Path] = None, workdir: Optional[Path] = None):
+    def __init__(self, home: Optional[Path] = None, workdir: Optional[Path] = None,
+                 chosen: Callable[[str], Optional[str]] = lambda app: None):
         self.home = home
         self.workdir = workdir
+        self.chosen = chosen
 
     def path(self, app: str) -> Optional[str]:
+        picked = self.chosen(app)
+        if picked and Path(picked).is_file():
+            return str(picked)
         if app == "horde3d":
             p = os.environ.get("JARVIS_HORDE3D")
             return p if p and Path(p).exists() else None
@@ -246,7 +264,8 @@ class Adapters:
 
     # ---- the pipeline -----------------------------------------------------------------------------------------------
     def pipeline(self) -> Check:
-        expected = ("Blender's export imports into Godot with the same size and orientation (within 1%), its material "
+        expected = ("Blender's export imports into Godot with the same size and orientation (within 1%, measured with "
+                    "every node's rotation and scale), its material "
                     "and its 1-second animation")
         if not self.path("blender") or not self.path("godot"):
             missing = [LABELS[a] for a in ("blender", "godot") if not self.path(a)]
@@ -275,6 +294,9 @@ class Adapters:
             problems.append(f"Godot sees {[round(v, 3) for v in got]} m, Blender exported {want} m")
         if res.get("surfaces", 0) < made.get("materials", 1):
             problems.append(f"Godot has {res.get('surfaces')} surfaces for {made.get('materials')} materials")
+        if res.get("materials", 0) < made.get("materials", 1):
+            problems.append(f"Godot has {res.get('materials', 0)} painted surfaces for {made.get('materials')} "
+                            "materials, so a material was lost")
         lengths = res.get("animations", {})
         if not any(abs(v - MODEL["seconds"]) < 0.05 for v in lengths.values()):
             problems.append(f"Godot's animations are {lengths}, expected one of {MODEL['seconds']} s")
