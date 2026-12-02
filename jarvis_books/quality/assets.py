@@ -518,6 +518,8 @@ def png_info(raw: bytes) -> dict:
         raise AssetError(f"the pixel data doesn't unpack: {exc}")
     if len(pixels) > need or unpack.unconsumed_tail:
         raise AssetError(f"the pixel data is bigger than the {need:,} bytes the header needs")
+    if not unpack.eof:
+        raise AssetError("the pixel data was cut off before its zlib checksum")
     if len(pixels) != need:
         raise AssetError(f"the pixel data is {len(pixels)} bytes, the header needs {need}")
     info.update(channels=channels, alpha=info["color_type"] in (4, 6) or "tRNS" in chunks,

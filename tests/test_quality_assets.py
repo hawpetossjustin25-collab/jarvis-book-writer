@@ -135,11 +135,11 @@ def test_png_integrity_color_space_and_normal_maps(tmp_path):
     assert "IEND" in A.texture_image(tmp_path / "cut.png").actual
 
 
-def _png(path: Path, w: int, h: int, pixels: bytes, interlace: int = 0) -> Path:
+def _png(path: Path, w: int, h: int, pixels: bytes, interlace: int = 0, cut: int = 0) -> Path:
     def chunk(kind: bytes, body: bytes) -> bytes:
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
     path.write_bytes(A.PNG_SIG + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, interlace))
-                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+                     + chunk(b"IDAT", zlib.compress(pixels)[:len(zlib.compress(pixels)) - cut]) + chunk(b"IEND", b""))
     return path
 
 
@@ -153,6 +153,8 @@ def test_png_pixels_are_never_unpacked_past_what_the_header_promises(tmp_path):
     ok = A.texture_image(_png(tmp_path / "laced.png", 5, 3, b"\x00" * need, interlace=1))
     assert ok.state.startswith("PASSED"), ok.actual
     assert "header needs" in A.texture_image(_png(tmp_path / "short.png", 5, 3, b"\x00" * (need - 1), 1)).actual
+    cut = A.texture_image(_png(tmp_path / "cut.png", 5, 3, b"\x00" * A._png_bytes(5, 3, 32, False), cut=4))
+    assert cut.state == "FAILED" and "zlib checksum" in cut.actual  # every row is there, only the checksum is lost
     assert A._png_bytes(A.MAX_TEXTURE, A.MAX_TEXTURE, 32, False) <= A.MAX_PIXEL_BYTES  # the biggest RGBA8 is read
 
 
