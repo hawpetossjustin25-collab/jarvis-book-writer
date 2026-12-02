@@ -156,8 +156,11 @@ class QualityEngine:
             if scope.strip().lower() in ("everything", "assets") or not scope.strip():
                 self._retire_assets({p.object_id for p in profiles})
             run_id = self.store.start_run(scope, SUITE_VERSION, self.clock())
-            results = []
+            results, stopped = [], False
             for p in profiles:
+                if stop():
+                    stopped = True
+                    break
                 self.store.put_profile(p, self.clock())
                 self.store.set_status(p.object_id, "TESTING", self.clock())
                 states = []
@@ -167,8 +170,11 @@ class QualityEngine:
                     results.append({"result_id": rid, "object_id": p.object_id, "object_type": p.object_type,
                                     "test": test_id, **vars(check)})
                 self.store.set_status(p.object_id, self._overall(states), self.clock())
-            repaired = self.rsi.repair(run_id, results, {p.object_id: p for p in profiles}) if repair else []
+            repaired = self.rsi.repair(run_id, results, {p.object_id: p for p in profiles}) \
+                if repair and not stopped else []
             summary = self._summarize(results, repaired)
+            if stopped:
+                summary.update(complete=False, stopped=f"stopped after {len(results)} tests because Jarvis is closing")
             self.store.finish_run(run_id, summary, self.clock())
             return {"run": run_id, "scope": scope, **summary}
         finally:

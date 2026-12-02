@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import struct
+import threading
+import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -330,7 +332,7 @@ class FakeEngine:
     def __init__(self, store):
         self.store, self.running, self.runs = store, "", []
 
-    def run(self, scope):
+    def run(self, scope, stop=lambda: False):
         self.runs.append(scope)
         rid = self.store.start_run(scope, "t", self.now)
         result = {"tests": 1, "counts": {"FAILED": 1} if scope == "apps" else {"PASSED": 1},
@@ -361,3 +363,33 @@ def test_the_scheduler_waits_for_an_idle_computer_and_reports_incomplete_runs(tm
     off = QualityClock(eng, lambda: False, measure=lambda: load, clock=lambda: eng.now, jobs=jobs)
     assert off.tick() is None
     store.close()
+
+
+def test_quitting_stops_a_scheduled_run_after_the_current_object_and_saves_it(tmp_path):
+    game = tmp_path / "game"
+    game.mkdir()
+    for n in range(3):
+        glb(game / f"box{n}.glb", normals=UP, uvs=UV)
+    q = engine(tmp_path, [game])
+    clock = QualityClock(q, lambda: True, measure=lambda: {"cpu_percent": 1.0, "memory_free_gb": 8.0},
+                         jobs=(Job("assets", 86_400, 50, 1),), start_delay=0)
+    real, seen = A.run_test, []
+
+    def slow(test_id, path, root):
+        seen.append(path.name)
+        if len(seen) == 1:
+            threading.Thread(target=clock.stop, daemon=True).start()  # Jarvis quits during the first object
+            time.sleep(0.3)
+        return real(test_id, path, root)
+
+    import jarvis_books.quality.coordinator as coord
+    coord.A.run_test = slow
+    try:
+        clock.start()
+        clock._thread.join(timeout=10)
+    finally:
+        coord.A.run_test = real
+    assert not clock._thread.is_alive()
+    last = q.store.runs(1)[0]
+    assert last["finished_at"] and set(seen) == {"box0.glb"}  # finished the object it was on, then stopped
+    assert "closing" in last["summary"]["stopped"] and last["summary"]["complete"] is False

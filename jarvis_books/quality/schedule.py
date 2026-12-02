@@ -51,8 +51,12 @@ class QualityClock:
         self._thread = threading.Thread(target=self._run, name="game-tests-clock", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, wait_s: float = 60.0) -> None:
+        """Asks a scheduled run to stop after the object it is testing, and waits for it so its result is saved
+        before the database closes."""
         self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=wait_s)
 
     def _run(self) -> None:
         if self._stop.wait(self.start_delay):
@@ -98,8 +102,8 @@ class QualityClock:
                 self.last_skip = f"{job.scope} waits: {why}"
                 continue
             self.last_skip = ""
-            result = self.q.run(job.scope)
-            if result.get("started", True) and not result.get("complete", False):
+            result = self.q.run(job.scope, stop=self._stop.is_set)
+            if result.get("started", True) and not result.get("complete", False) and not result.get("stopped"):
                 failed = "; ".join(f"{f['object']} {f['test']}: {f['found']}" for f in result.get("failed", [])[:3])
                 self.notify(f"The games' scheduled '{job.scope}' tests aren't complete: {result.get('tests', 0)} "
                             f"tests, {result.get('counts', {})}. {failed}".strip())
