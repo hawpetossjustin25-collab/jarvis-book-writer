@@ -38,6 +38,7 @@ ROUTES: dict[str, tuple[str, dict]] = {
     "insaneprime_app_run": ("run_game", {}), "insaneprime_app_check": ("check_game", {}),
     "insaneprime_app_playtest": ("playtest", {}),
 }
+KEEP_EMPTY = {"content"}  # an empty file is a real change; other empty args mean "not given"
 LONG = {"insaneprime_app_playtest", "insaneprime_app_check"}  # background jobs, so chat keeps going
 
 INSANEPRIME_APP_DECLARATIONS = [
@@ -82,6 +83,9 @@ INSANEPRIME_APP_DECLARATIONS = [
 ]
 assert {d["name"] for d in INSANEPRIME_APP_DECLARATIONS} == set(ROUTES) | {"insaneprime_app_status",
                                                                          "insaneprime_app_show"}
+# naming the program itself: its tools go first so a small local model doesn't drop them for the tab's
+PROGRAM_WORDS = ("insaneprime program", "insaneprime app", "insaneprime window", "game studio program",
+                 "play-test", "playtest", "play test")
 INSANEPRIME_APP_WORDS = ("insaneprime program", "insaneprime app", "insaneprime window", "insane prime",
                          "insaneprime", "game studio", "play-test", "playtest", "play test")
 
@@ -102,7 +106,7 @@ class InsanePrimeAppTools:
 
     def _ip_route(self, tool: str, args: dict) -> dict:
         call, rename = ROUTES[tool]
-        args = {rename.get(k, k): v for k, v in args.items() if v not in (None, "")}
+        args = {rename.get(k, k): v for k, v in args.items() if v is not None and (v != "" or k in KEEP_EMPTY)}
         jobs = getattr(self, "jobs", None)
         if tool not in LONG or jobs is None:
             return self._ip_call(call, args)
@@ -111,10 +115,18 @@ class InsanePrimeAppTools:
         return {"started": True, "job_id": job.id, "next": "check job_status for the result"}
 
     def _ip_job(self, call: str, args: dict, progress, cancel: threading.Event) -> str:
+        from jarvis_books.writer.pipeline import Cancelled
         progress(0.05, f"InsanePrime: {call.replace('_', ' ')}")
-        result = self._ip_call(call, args)
-        if result.get("ok") is False:
-            raise RuntimeError(result.get("error") or json.dumps(result)[:1500])
+        box: dict = {}
+        worker = threading.Thread(target=lambda: box.update(result=self._ip_call(call, args)), daemon=True,
+                                  name=f"insaneprime-{call}")
+        worker.start()
+        while worker.is_alive():
+            if cancel.wait(0.25):
+                raise Cancelled("stopped waiting; InsanePrime finishes the run it already started")
+        result = box.get("result") or {"ok": False, "error": "InsanePrime gave no answer"}
+        if result.get("error"):
+            raise RuntimeError(result["error"])
         return json.dumps(result, default=str)[:4000]
 
     def _t_insaneprime_app_status(self) -> dict:
