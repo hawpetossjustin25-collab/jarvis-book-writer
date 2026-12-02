@@ -337,8 +337,11 @@ def test_an_old_save_past_85_years_still_finds_an_unnamed_inventor():
     World(s)
     ppl = s["people"]
     assert ppl["marks"] == [ppl["issued"]] * 100
-    assert P.adults(ppl, s["day"]) == (1, ppl["issued"])
-    first, last = P.adults(ppl, s["day"])
+    assert P.adults(ppl, s["day"]) == (1, ppl["opening"])
+    ppl["issued"] += 5000  # babies born after the migration are never picked
+    ppl["marks"].append(ppl["issued"])
+    first, last = P.adults(ppl, s["day"] + 365)
+    assert last == ppl["opening"]
     assert last - first + 1 > len(ppl["named"])
 
 
