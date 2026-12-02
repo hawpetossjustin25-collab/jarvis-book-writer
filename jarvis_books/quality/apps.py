@@ -31,7 +31,7 @@ SIZE_TOL = 0.01  # 1% between Blender's export and Godot's import
 NO_GPU = re.compile(r"video card drivers? seems? not to support|required vulkan [^\n]*not found"
                     r"|(?:unable to|couldn't|could not|cannot|can't|failed to) (?:initiali[sz]e|create|open|connect"
                     r"|load)[^\n]{0,80}(?:vulkan|opengl|gles|display|video driver|rendering device|gpu|platform plugin)"
-                    r"|no (?:usable )?display", re.I)
+                    r"|no (?:usable )?display|display (?:server )?is not available|(?:x11|wayland)[^\n]{0,40}not available", re.I)
 # A 2 x 4 x 1 m box (Blender, Z up) that slides 3 m along X over 1 second at 24 frames a second.
 MODEL = {"size_blender": [2.0, 4.0, 1.0], "size_gltf": [2.0, 1.0, 4.0], "seconds": 1.0}
 BLENDER_SCRIPT = """

@@ -334,6 +334,8 @@ def test_apps_that_are_not_installed_are_blocked_never_passed(tmp_path, monkeypa
     ("ERROR: Required Vulkan instance extension VK_KHR_surface not found.", True),
     ("qt.qpa.xcb: could not connect to display", True),
     ("Unable to initialize Vulkan video driver.", True),
+    ("ERROR: X11 Display is not available", True),
+    ("Wayland display server is not available.", True),
     # Material Maker on a working laptop GPU prints its renderer, then stopped before writing the maps
     ("Godot Engine v4.7.2 - https://godotengine.org\nVulkan 1.3.215 - Forward+ - Using Device #0: Intel(R) HD "
      "Graphics 620\n\nCannot open user://export_targets\nExporting...\nCurrent dir: C:/Tools/MaterialMaker", False),
