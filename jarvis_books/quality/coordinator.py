@@ -6,7 +6,9 @@ checkpoint, and a failing Jarvis test goes to the self-upgrade loop that keeps f
 Anything else gets a follow-up task and waits for a person."""
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import platform
 import tempfile
 import threading
@@ -16,7 +18,9 @@ from typing import Callable, Optional
 
 from jarvis_books.matter import construct as K
 from jarvis_books.matter.game import MatterGame
+from jarvis_books.quality import assets as A
 from jarvis_books.quality import checks as C
+from jarvis_books.quality.apps import APPS, LABELS, Adapters
 from jarvis_books.quality.profiles import NEEDS_ATTENTION, STATES, TestProfile
 from jarvis_books.quality.rsi import DarkRSI
 from jarvis_books.quality.store import QualityStore
@@ -26,20 +30,39 @@ SUITE_VERSION = "uqie-2"
 # test id prefix -> the component that owns it, for the test library
 OWNERS = {"population": "civilization", "time": "time", "economy": "economy", "business": "economy",
           "compiler": "matter compiler", "research": "research", "invention": "research", "model": "world model",
-          "structure": "construction", "software": "jarvis software"}
+          "structure": "construction", "software": "jarvis software", "mesh": "assets", "texture": "assets",
+          "artwork": "assets", "material": "assets", "scene": "assets", "app": "studio apps",
+          "pipeline": "studio apps"}
 CATEGORIES = {"software.suite": "unit and integration", "model.integrity": "data integrity",
               "structure.geometry": "validation", "time.save_restore": "save and recovery",
-              "time.long_run": "long-duration simulation", "time.catch_up_matches": "simulation"}
+              "time.long_run": "long-duration simulation", "time.catch_up_matches": "simulation",
+              "mesh.geometry": "3D geometry", "mesh.export": "import and export", "mesh.animation": "animation",
+              "texture.image": "textures", "artwork.layers": "artwork", "material.graph": "materials",
+              "scene.references": "asset references", "app.integration": "application integration",
+              "pipeline.transfer": "cross-application integration"}
+PRECONDITIONS = {"software": "the Jarvis source folder", "mesh": "the asset file", "texture": "the asset file",
+                 "artwork": "the asset file", "material": "the asset file", "scene": "the asset file",
+                 "app": "the app installed on this computer", "pipeline": "Blender and Godot installed"}
 SCOPES = ("everything", "today", "software", "civilization", "economy", "compiler", "research", "inventions",
-          "long run", "world model", "structures")
+          "long run", "world model", "structures", "assets", "apps")
+HEAVY = ("everything", "software", "apps")  # scopes that start Blender, Godot or the full Jarvis suite
+
+
+def asset_tag(root: Path) -> str:
+    """The game folder's name plus a short fingerprint of its full path, so two games with the same folder name
+    never share test records."""
+    full = os.path.normcase(os.path.abspath(str(root)))
+    return f"{Path(root).name}-{hashlib.sha1(full.encode('utf-8')).hexdigest()[:6]}"
 
 
 class QualityEngine:
     def __init__(self, store: QualityStore, game=None, app_root: Optional[Path] = None,
                  run_suite: Optional[Callable[[Path], tuple[bool, str]]] = None,
                  start_upgrade: Optional[Callable[[str], dict]] = None, version: Callable[[], str] = lambda: "dev",
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, asset_roots: Callable[[], list[Path]] = lambda: [],
+                 adapters: Optional[Adapters] = None):
         self.store, self.game, self.app_root = store, game, app_root
+        self.asset_roots, self.adapters = asset_roots, adapters
         self.run_suite, self.start_upgrade, self.version, self.clock = run_suite, start_upgrade, version, clock
         self._run_lock = threading.Lock()
         self.running = ""
@@ -68,7 +91,28 @@ class QualityEngine:
                         "and road connections", safety=[K.SAFETY_NOTE], **base),
         ]
 
-    def profiles_for(self, scope: str) -> list[TestProfile]:
+    def _asset_profiles(self) -> list[TestProfile]:
+        out, v = [], self.version()
+        found = A.discover([Path(r) for r in self.asset_roots()], A.MAX_ASSETS)
+        self._assets_capped = len(found) >= A.MAX_ASSETS
+        for f, kind, root in found:
+            rel = f.relative_to(root).as_posix()
+            out.append(TestProfile(f"asset:{asset_tag(root)}/{rel}", kind, str(root), "Jarvis game studio", v,
+                                   f"{kind}: {rel}", specs={"path": str(f), "root": str(root)}))
+        return out
+
+    def _app_profiles(self) -> list[TestProfile]:
+        v = self.version()
+        out = [TestProfile(f"app:{a}", "studio app", self.adapters.path(a) or "not installed", LABELS[a], v,
+                           f"{LABELS[a]} runs and makes correct files for the game", specs={"app": a})
+               for a in APPS]
+        out.append(TestProfile("pipeline:blender-godot", "asset pipeline", "Blender -> Godot", "Jarvis game studio",
+                               v, "a model made in Blender arrives in Godot unchanged",
+                               dependencies=["Blender", "Godot 4.8"]))
+        return out
+
+    def profiles_for(self, scope: str, apps: bool = True) -> list[TestProfile]:
+        """`apps` False leaves out the studio app tests, which start Blender and Godot."""
         scope = scope.strip().lower() or "everything"
         if scope not in SCOPES:
             raise ValueError(f"test scopes: {', '.join(SCOPES)}")
@@ -85,6 +129,10 @@ class QualityEngine:
                  "world model": ("world model",), "civilization": ("civilization",),
                  "economy": ("economy",), "compiler": ("matter compiler",), "long run": ("long run",)}
         out += [world[t] for t in picks.get(scope, ()) if t in world]
+        if scope in ("everything", "assets"):
+            out += self._asset_profiles()
+        if apps and scope in ("everything", "apps") and self.adapters is not None:
+            out += self._app_profiles()
         if world and scope in ("everything", "today", "research", "inventions"):
             s = self.game.state
             since = s["day"] - 1 if scope == "today" else -1
@@ -98,15 +146,23 @@ class QualityEngine:
         return out
 
     # ---- running ----------------------------------------------------------------------------------------
-    def run(self, scope: str = "everything", repair: bool = True) -> dict:
+    def run(self, scope: str = "everything", repair: bool = True, apps: bool = True,
+            stop: Callable[[], bool] = lambda: False) -> dict:
+        """Runs every test in `scope`. `apps` False skips the studio app tests; `stop` is asked before each object
+        and ends the run early (recorded as stopped, never complete) when it says yes."""
         if not self._run_lock.acquire(blocking=False):
             return {"started": False, "why": f"a test run is already going ({self.running})"}
         try:
             self.running = scope
-            profiles = self.profiles_for(scope)
+            profiles = self.profiles_for(scope, apps)
+            if scope.strip().lower() in ("everything", "assets") or not scope.strip():
+                self._retire_assets({p.object_id for p in profiles})
             run_id = self.store.start_run(scope, SUITE_VERSION, self.clock())
-            results = []
+            results, stopped = [], False
             for p in profiles:
+                if stop():
+                    stopped = True
+                    break
                 self.store.put_profile(p, self.clock())
                 self.store.set_status(p.object_id, "TESTING", self.clock())
                 states = []
@@ -116,13 +172,30 @@ class QualityEngine:
                     results.append({"result_id": rid, "object_id": p.object_id, "object_type": p.object_type,
                                     "test": test_id, **vars(check)})
                 self.store.set_status(p.object_id, self._overall(states), self.clock())
-            repaired = self.rsi.repair(run_id, results, {p.object_id: p for p in profiles}) if repair else []
+            repaired = self.rsi.repair(run_id, results, {p.object_id: p for p in profiles}) \
+                if repair and not stopped else []
             summary = self._summarize(results, repaired)
+            if stopped:
+                summary.update(complete=False, stopped=f"stopped after {len(results)} tests because Jarvis is closing")
             self.store.finish_run(run_id, summary, self.clock())
             return {"run": run_id, "scope": scope, **summary}
         finally:
             self.running = ""
             self._run_lock.release()
+
+    def _retire_assets(self, current: set[str]) -> None:
+        """An asset file that is gone (or no longer found in a folder that was just scanned) stops counting: its
+        profile leaves the report and its open follow-ups close. Its old results stay in the history. When the scan
+        stopped at its file limit, only files that are really gone count."""
+        scanned = set() if getattr(self, "_assets_capped", False) else \
+            {os.path.normcase(os.path.abspath(str(r))) for r in self.asset_roots()}
+        for p in self.store.profiles():
+            oid, specs = p["object_id"], p.get("specs") or {}
+            if not oid.startswith("asset:") or oid in current:
+                continue
+            root = os.path.normcase(os.path.abspath(specs.get("root", "")))
+            if root in scanned or not Path(specs.get("path", "")).is_file():
+                self.store.retire(oid, self.clock())
 
     @staticmethod
     def _overall(states: list[str]) -> str:
@@ -142,7 +215,7 @@ class QualityEngine:
         now = self.clock()
         self.store.register_test(test_id, p.object_type, CATEGORIES.get(test_id, "simulation"),
                                  OWNERS.get(test_id.split(".")[0], p.object_type),
-                                 "the Jarvis source folder" if test_id == "software.suite" else "a started world",
+                                 PRECONDITIONS.get(test_id.split(".")[0], "a started world"),
                                  now)
         self.store.note_result(test_id, p.object_type, check.state, check.expected, now)
         if check.state == "PASSED":
@@ -163,6 +236,12 @@ class QualityEngine:
             ok, report = self.run_suite(self.app_root)
             return C.Check("PASSED" if ok else "FAILED", "every test file in the Jarvis test suite passes",
                            report.splitlines()[0] if report else "", logs=report, repair="" if ok else "upgrade")
+        if test_id in A.TESTS:
+            return A.run_test(test_id, Path(p.specs["path"]), Path(p.specs["root"]))
+        if test_id == "app.integration":
+            return self.adapters.integration(p.specs["app"])
+        if test_id == "pipeline.transfer":
+            return self.adapters.pipeline()
         if test_id == "model.integrity":
             return C.model_integrity(self.game.model.audit())
         if test_id == "structure.geometry":

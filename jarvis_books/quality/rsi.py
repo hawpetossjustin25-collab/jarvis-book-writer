@@ -20,10 +20,14 @@ from typing import Any, Callable, Optional
 
 from jarvis_books.matter import construct as K
 from jarvis_books.matter.game import MatterGame
+from jarvis_books.quality import assets as A
 from jarvis_books.quality import checks as C
 from jarvis_books.quality.store import QualityStore
 
 log = logging.getLogger(__name__)
+# Tests whose result no world repair can change, so they're never retested on the world's copy (the copy has no
+# Jarvis source, asset folders or studio apps to run them on).
+WORLD_FREE = frozenset({"software.suite", "app.integration", "pipeline.transfer", *A.TESTS})
 
 PROTECTED = frozenset({"identity", "permissions", "audit logs", "safety policies", "backups", "rollback",
                        "promotion"})
@@ -171,10 +175,10 @@ class DarkRSI:
             if p.object_type != "jarvis software":
                 pool.setdefault(p.object_id, p)
         regression = {k for k, st in before.items() if st == "PASSED" and k[0] not in objects
-                      and k[1] != "software.suite" and k[0] in pool}
+                      and k[1] not in WORLD_FREE and k[0] in pool}
         for lib in q.store.library(protected=True):
             p = next((p for p in pool.values() if p.object_type == lib["object_type"]), None)
-            if p is not None and lib["test_id"] != "software.suite" and lib["test_id"] in p.tests:
+            if p is not None and lib["test_id"] not in WORLD_FREE and lib["test_id"] in p.tests:
                 regression.add((p.object_id, lib["test_id"]))
         regression = sorted(regression - set(original) - set(integration))
         stage("detect", True, f"{len(failed)} failing: " + ", ".join(f"{o} {t}" for o, t in original))

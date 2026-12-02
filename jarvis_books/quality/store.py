@@ -62,6 +62,12 @@ class QualityStore:
                         "profile=excluded.profile, updated_at=excluded.updated_at",
                         (p.object_id, p.object_type, p.status, json.dumps(p.to_dict()), now))
 
+    def retire(self, object_id: str, now: float) -> None:
+        """The object no longer exists: it leaves the profiles and its open follow-ups close."""
+        self.db.execute("DELETE FROM profiles WHERE object_id=?", (object_id,))
+        self.db.execute("UPDATE followups SET status='done', closed_at=? WHERE status='open' AND object_id=?",
+                        (now, object_id))
+
     def set_status(self, object_id: str, status: str, now: float) -> None:
         self.db.execute("UPDATE profiles SET status=?, updated_at=? WHERE object_id=?", (status, now, object_id))
 
@@ -105,6 +111,15 @@ class QualityStore:
         for r in rows:
             r["summary"] = json.loads(r["summary"])
         return rows
+
+    def last_run(self, scope: str) -> Optional[dict]:
+        rows = self.db.query("SELECT * FROM runs WHERE scope=? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+                             (scope,))
+        if not rows:
+            return None
+        r = dict(rows[0])
+        r["summary"] = json.loads(r["summary"])
+        return r
 
     def add_repair(self, result_id: int, object_id: str, action: str, outcome: str, detail: str, now: float) -> None:
         self.db.execute("INSERT INTO repairs(result_id, object_id, action, outcome, detail, at) VALUES "

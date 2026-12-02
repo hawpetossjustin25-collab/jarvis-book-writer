@@ -6,12 +6,13 @@ import threading
 
 import pytest
 
-from jarvis_books.assistant.permissions import READ, SAFE, PermissionGate, level_of
+from jarvis_books.assistant.permissions import READ, SAFE, SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.jobs import JobManager
 from jarvis_books.matter import MatterGame
 from jarvis_books.matter import data as D
 from jarvis_books.quality import STATES, TEMPLATES, QualityEngine, QualityStore, TestProfile
+from jarvis_books.quality import assets as A
 from jarvis_books.quality import checks as C
 
 T0 = 1_800_000_000.0
@@ -49,7 +50,8 @@ def test_the_nine_official_states_and_type_templates():
     every = {t for ts in TEMPLATES.values() for t in ts}
     handled = set(C.WORLD_TESTS) | {"software.suite", "compiler.knowledge_memory", "compiler.failures_kept",
                                     "compiler.evidence_levels", "compiler.bounded_gains", "research.stage_order",
-                                    "invention.fields", "invention.evidence", "model.integrity", "structure.geometry"}
+                                    "invention.fields", "invention.evidence", "model.integrity", "structure.geometry",
+                                    "app.integration", "pipeline.transfer"} | set(A.TESTS)
     assert every <= handled
 
 
@@ -188,5 +190,7 @@ def test_jarvis_runs_the_tests_and_reads_the_report(library, tmp_path, world, cl
     r = box.call("game_tests_run", {"scope": "compiler"})
     assert r["complete"] and r["tests"] == 4
     assert box.call("game_tests_report", {})["objects"] == 1
+    assert level_of("game_tests_run_apps") == SYSTEM  # Blender and Godot run code, so that waits for a yes
+    assert "game_tests_run_apps" in box.call("game_tests_run", {"scope": "apps"})["error"]
     assert box.call("game_tests_failures", {}) == {"failures": []}
     assert box.call("game_tests_review", {}) == {"needs_review": []}

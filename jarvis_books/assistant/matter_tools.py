@@ -92,7 +92,9 @@ MATTER_DECLARATIONS = [
           "file is checked first; the world carries on from the backup's day.", {"name": S}, ["name"]),
     _decl("game_tests_run", "Run the games' test suite. scope: " + ", ".join(SCOPES) + ". \"test everything we "
           "created today\" is today; \"check whether the upgrade broke anything\" is software. It repairs what it "
-          "safely can.", {"scope": S, "repair": B}),
+          "safely can. The studio app tests (apps) aren't run here: use game_tests_run_apps.", {"scope": S, "repair": B}),
+    _decl("game_tests_run_apps", "Run the studio app tests: Blender, Godot 4.8, Krita, Material Maker and Horde3D each "
+          "really run in the background and make a test file, and a model goes from Blender into Godot."),
     _decl("game_tests_report", "The test suite's report: objects tested, how many in each state, what needs "
           "attention. Never call it complete when anything failed or waits for review."),
     _decl("game_tests_failures", "What failed in the games' test suite: each test, what was expected and found."),
@@ -231,7 +233,12 @@ class MatterTools:
         return self._mgame().restore_backup(name)
 
     def _t_game_tests_run(self, scope: str = "everything", repair: bool = True) -> dict:
-        return self._mq().run(scope or "everything", bool(repair))
+        if (scope or "").strip().lower() == "apps":
+            raise ValidationError("the studio app tests start Blender and Godot, so they use game_tests_run_apps")
+        return self._mq().run(scope or "everything", bool(repair), apps=False)
+
+    def _t_game_tests_run_apps(self) -> dict:
+        return self._mq().run("apps")
 
     def _t_game_tests_report(self) -> dict:
         return self._mq().report()

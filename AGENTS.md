@@ -42,7 +42,9 @@ jarvis_books/
                 day, births/deaths on the calendar, 3x population), game.py save + real-clock
                 pace (40 s a game day) + Real-World Acceleration, store.py matter.db, people.py
                 (everyone a permanent number; an invention rated 60+ earns a name and a place in the Collective)
-  quality/      the games' test suite (UQIE step 1): profiles by object type, 9 states, checks, repair, quality.db
+  quality/      the games' test suite (UQIE): profiles by object type, 9 states, checks, repair, quality.db;
+                assets.py (glTF/GLB, PNG, .kra, .ptex, Godot scene refs), apps.py (Blender/Godot/Krita/MM
+                adapters, Blender->Godot transfer test), schedule.py QualityClock (setting game_tests)
   research.py   24/7 background researcher (topics, interest detection, sourced findings, ResearchClock)
   upgrade.py    self-upgrade: edits a copy, runs the full test suite, retries until it passes
   writer/ craft/ memory/ storage/ audio/ voice/ publish/ export/ ui/   books, memory, narration, UI tabs

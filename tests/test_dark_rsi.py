@@ -15,6 +15,7 @@ from jarvis_books.matter import MatterGame
 from jarvis_books.matter import data as D
 from jarvis_books.matter.game import KEEP_BACKUPS
 from jarvis_books.quality import PROTECTED, STAGES, STRATEGIES, QualityEngine, QualityStore
+from jarvis_books.quality import checks as C
 from jarvis_books.quality import rsi as R
 from jarvis_books.quality.store import BACKFILL
 
@@ -263,3 +264,37 @@ def test_a_world_edited_during_the_proof_is_not_overwritten_by_it(tmp_path, game
     assert q.followups()[0]["object"] == "matter.buildings"
     monkeypatch.setitem(STRATEGIES, "rebuild", real)
     assert q.run("structures")["repairs"][0]["outcome"] == "rebuilt" and q.followups() == []
+
+
+class PassingApps:
+    """Studio app adapters whose tests pass, for proving world repairs aren't judged by app tests."""
+
+    def __init__(self):
+        self.runs = 0
+
+    def path(self, app):
+        return f"/apps/{app}"
+
+    def integration(self, app):
+        self.runs += 1
+        return C.Check("PASSED", f"{app} works", "it works")
+
+    def pipeline(self):
+        self.runs += 1
+        return C.Check("PASSED", "the transfer works", "it works")
+
+
+def test_passing_app_tests_never_block_a_world_repair(tmp_path, game, clock):
+    sid = _hall(game)
+    _float_a_column(game, sid)
+    apps = PassingApps()
+    q = engine(tmp_path, game, clock, adapters=apps)
+    whole = q.profiles_for  # "everything", without the slow world tests that have nothing to do with this
+    q.profiles_for = lambda scope, apps=True: [p for p in whole(scope, apps)
+                                               if p.object_type in ("building", "studio app", "asset pipeline")]
+    r = q.run("everything")
+    assert r["repairs"][0]["action"] == "rebuild" and r["repairs"][0]["outcome"] == "rebuilt", r["repairs"]
+    assert apps.runs == 6  # each app test ran once, on the real run, never on the world's copy
+    regression = next(st for st in q.store.rsi_repairs(1)[0]["stages"] if st["stage"] == "regression")
+    assert "app:" not in regression["detail"] and "pipeline:" not in regression["detail"]
+    assert game.check_structure(sid)["status"] == "geometry valid"
