@@ -110,6 +110,8 @@ class World:
         born = s["totals"]["births"]
         self._population()
         s["people"]["issued"] += s["totals"]["births"] - born  # each baby gets the next number
+        if day % 365 == 0:
+            s["people"]["marks"].append(s["people"]["issued"])
         self._named_aging(out)
         self._construction(rng, out)
         for shift in range(D.WORK_DAYS_PER_DAY):
@@ -134,6 +136,10 @@ class World:
             if rng.random() < P.mortality((s["day"] - p["born"]) / 365.25, s["health"]):
                 del people["named"][key]
                 people["collective"]["skill"] -= p["skill"]
+                if proj := people["collective"]["project"]:  # their work on the project still counts
+                    proj.setdefault("departed", []).append(
+                        {"work": p["skill"] * max(0, s["work_days"] - max(p["joined_wd"], proj["started_wd"])),
+                         "person": p})
                 p.update(status="died", died=s["day"])
                 s["totals"]["named_deaths"] += 1
                 out.append(("person", p))
@@ -149,8 +155,9 @@ class World:
         if people["named"] and rng.random() < D.REPEAT_INNOVATOR:
             p = people["named"][rng.choice(list(people["named"]))]
             return p["number"], p
+        first, last = P.adults(people, self.s["day"])
         while True:
-            n = rng.randrange(1, people["issued"] + 1)
+            n = rng.randint(first, last)
             if str(n) not in people["named"]:
                 return n, None
 
@@ -158,12 +165,15 @@ class World:
         """A numbered person made something innovative: they earn a permanent name and join the Collective."""
         s, people = self.s, self.s["people"]
         p = {"number": number, "name": P.name_for(people["names_given"]), "region": region,
-             "born": s["day"] - int(rng.uniform(*D.NAMED_AGE_YEARS) * 365.25), "named_day": s["day"],
+             "born": P.born_day(people, number, s["day"], rng), "named_day": s["day"],
              "named_for": inv["id"], "inventions": [], "best": 0.0, "skill": round(rng.uniform(0.6, 1.6), 3),
              "joined_wd": s["work_days"], "projects": 0, "status": "alive", "died": None}
         people["names_given"] += 1
         people["named"][str(number)] = p
         people["collective"]["skill"] += p["skill"]
+        if proj := people["collective"]["project"]:  # joining doesn't shorten the project, only shares the work
+            left = max(0, proj["started_wd"] + proj["work_days"] - s["work_days"] + 1)  # this shift counts too
+            proj["need"] = round(proj["need"] + p["skill"] * left, 3)
         s["totals"]["named"] += 1
         out.append(("person", p))
         self._event(out, "person", f"Person {P.tag(number)} in {region} made {inv['name']}, rated "
@@ -172,8 +182,9 @@ class World:
         return p
 
     def _collective(self, rng: random.Random, out: list) -> None:
-        """Every named person works on the Collective's one project. A project takes the same number of work
-        days whatever the Collective's size; more and more skilled members make a better result."""
+        """Every named person works on the Collective's one project. A project takes its planned work days
+        whatever the Collective's size (newcomers take on a share of what's left, a death slows it down); more and
+        more skilled members make a better result."""
         s, c = self.s, self.s["people"]["collective"]
         named = self.s["people"]["named"]
         p = c["project"]
@@ -197,16 +208,17 @@ class World:
         mean = sum(m["skill"] for m in members) / len(members)
         boost = min(D.TECH_CAP, s["tech"][p["sector"]]) ** 0.3
         lead = max(members, key=lambda m: (m["skill"], -m["number"]))
-        credit = sorted(((m["skill"] * (s["work_days"] - max(m["joined_wd"], p["started_wd"])), m)
-                         for m in members), key=lambda t: (-t[0], t[1]["number"]))
+        departed = p.pop("departed", [])
+        credit = sorted([(m["skill"] * (s["work_days"] - max(m["joined_wd"], p["started_wd"])), m) for m in members]
+                        + [(d["work"], d["person"]) for d in departed], key=lambda t: (-t[0], t[1]["number"]))
         total = sum(w for w, _ in credit) or 1.0
         inv = self.invent(rng, out, p["category"], p["name"], f"the Collective ({len(members)} named members)",
                           lead["region"], performance=P.collective_performance(len(members), mean, boost, rng),
                           collective=p["id"])
-        for m in members:
+        for m in members + [d["person"] for d in departed]:
             m["projects"] += 1
             out.append(("person", m))
-        p.update(finished=s["day"], members=len(members), performance=inv["performance"], invention=inv["id"],
+        p.update(finished=s["day"], finished_wd=s["work_days"], members=len(members), performance=inv["performance"], invention=inv["id"],
                  top=[{"number": m["number"], "name": m["name"], "share": round(w / total, 4)}
                       for w, m in credit[:10]])
         out.append(("collective", p))

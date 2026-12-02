@@ -6,6 +6,7 @@ every named person works together on one project at a time. Named people are par
 their aging and death are tracked on top of it without changing the population totals."""
 from __future__ import annotations
 
+import bisect
 import math
 import random
 
@@ -39,7 +40,8 @@ def name_for(k: int) -> str:
 
 
 def new_people(population: int) -> dict:
-    return {"issued": int(population), "named": {}, "names_given": 0,
+    # marks[i]: numbers issued by the end of game year i + 1, so a number tells the year its owner was born
+    return {"issued": int(population), "opening": int(population), "marks": [], "named": {}, "names_given": 0,
             "collective": {"skill": 0.0, "project": None, "finished": 0, "last": None}}
 
 
@@ -48,10 +50,36 @@ def migrate(state: dict) -> None:
     had a number."""
     if "people" not in state:
         alive = sum(r["pop"] for r in state["regions"].values())
-        state["people"] = new_people(alive + state["totals"]["deaths"])
+        state["people"] = new_people(alive + state["totals"]["deaths"])  # babies so far count as opening
+        state["people"]["marks"] = [state["people"]["issued"]] * (state["day"] // 365)
     state["next"].setdefault("C", 1)
     for k in ("named", "named_deaths", "collective_projects"):
         state["totals"].setdefault(k, 0)
+
+
+def issued_by(people: dict, day: int) -> int:
+    """How many numbers had been issued by `day` (to the nearest game year)."""
+    year = day // 365
+    if year < 1 or not people["marks"]:
+        return people["opening"]
+    return people["marks"][min(year, len(people["marks"])) - 1]
+
+
+def adults(people: dict, day: int) -> tuple[int, int]:
+    """The first and last number that belong to someone between D.ADULT_YEARS and D.OLDEST_YEARS old."""
+    first = issued_by(people, day - int(D.OLDEST_YEARS * 365.25)) + 1 if day >= D.OLDEST_YEARS * 365.25 else 1
+    last = issued_by(people, day - int(D.ADULT_YEARS * 365.25)) if day >= D.ADULT_YEARS * 365.25 else \
+        people["opening"]
+    return first, max(first, last)
+
+
+def born_day(people: dict, number: int, day: int, rng: random.Random) -> int:
+    """When the owner of `number` was born: before distribution day for the opening numbers, otherwise in the
+    game year their number was issued."""
+    if number <= people["opening"]:
+        return min(0, day - int(rng.uniform(*D.NAMED_AGE_YEARS) * 365.25))
+    year = bisect.bisect_left(people["marks"], number)
+    return year * 365 + rng.randrange(365)
 
 
 def display(p: dict) -> str:

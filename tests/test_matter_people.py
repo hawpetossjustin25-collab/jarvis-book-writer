@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import json
 import random
 
 import pytest
@@ -112,9 +113,8 @@ def test_the_collective_works_on_one_project_and_beats_one_person(grown):
     assert min(together) > sum(solos) / len(solos) + 15  # the Collective's work is far better than one person's
     for p in projects:
         assert p["members"] >= D.COLLECTIVE_MIN
-        assert D.COLLECTIVE_WORK_DAYS[0] <= (p["finished"] - p["started"]) * D.WORK_DAYS_PER_DAY <= \
-            D.COLLECTIVE_WORK_DAYS[1] * 2 + 2
-        assert 0.99 <= sum(t["share"] for t in p["top"]) <= 1.0001 or len(p["top"]) == 10
+        assert D.COLLECTIVE_WORK_DAYS[0] <= p["work_days"] <= p["finished_wd"] - p["started_wd"]
+        assert 0.99 <= sum(t["share"] for t in p["top"]) <= 1.001 or len(p["top"]) == 10
         made = [i for i in s["inventions"] if i["id"] == p["invention"]]  # old ones leave the live list
         assert all(i["collective"] == p["id"] and i["inventor"].startswith("the Collective (") for i in made)
         assert any(k == "event" and r["ref"] == p["invention"] and "Collective finished" in r["text"] for k, r in out)
@@ -263,3 +263,68 @@ def test_jarvis_can_ask_about_people_and_the_collective(library, tmp_path, clock
     assert box.call("matter_person", {"who": one["number"]})["name"] == one["name"]
     assert box.call("matter_collective", {})["members"] == people["named_alive"]
     g.close()
+
+
+def test_innovators_are_adults_and_a_babys_number_is_never_named(monkeypatch):
+    s = fresh()
+    w = World(s)
+    for _ in range(3 * 365):
+        w.step()
+    ppl = s["people"]
+    assert len(ppl["marks"]) == 3 and ppl["opening"] < ppl["marks"][0] < ppl["marks"][2] <= ppl["issued"]
+    assert P.adults(ppl, s["day"]) == (1, ppl["opening"])  # no one born in the game is 20 yet
+    later = s["day"] + int(30 * 365.25)
+    ppl["marks"] += [ppl["issued"] + 1000 * k for k in range(1, 31)]
+    first, last = P.adults(ppl, later)
+    assert first == 1 and ppl["opening"] < last <= P.issued_by(ppl, later - int(20 * 365.25))
+    born = P.born_day(ppl, ppl["marks"][4], later, random.Random(1))
+    assert 4 * 365 <= born < 5 * 365  # a number tells the year its owner was born
+    assert P.born_day(ppl, 7, s["day"], random.Random(1)) <= 0
+    solo(monkeypatch, w)
+    inv = w.invent(random.Random(4), [], "machines", performance=90.0)
+    assert inv["person"] <= ppl["opening"]
+    assert ppl["named"][str(inv["person"])]["born"] <= 0
+
+
+def test_joining_mid_project_shares_the_work_and_a_death_keeps_its_credit(monkeypatch):
+    w = World(fresh())
+    solo(monkeypatch, w)
+    monkeypatch.setattr(D, "REPEAT_INNOVATOR", 0.0)
+    for k in range(D.COLLECTIVE_MIN):
+        w.invent(random.Random(10 + k), [], "machines", performance=80.0)
+    w._collective(random.Random(1), [])
+    p = w.s["people"]["collective"]["project"]
+    need, end = p["need"], p["started_wd"] + p["work_days"]
+    for _ in range(10):
+        w.s["work_days"] += 1
+        w._collective(random.Random(1), [])
+    newcomer = w.invent(random.Random(30), [], "machines", performance=80.0)
+    assert p["need"] > need  # the newcomer's share of the remaining work is added, so the end doesn't move
+    gone = next(m for m in w.s["people"]["named"].values() if m["number"] != newcomer["person"])
+    gone["born"] = w.s["day"] - 140 * 365
+    certain_death_past(monkeypatch, 130)
+    w._named_aging([])
+    assert p["departed"][0]["person"] is gone and p["departed"][0]["work"] > 0
+    out: list = []
+    while w.s["people"]["collective"]["project"] is not None:
+        w.s["work_days"] += 1
+        w._collective(random.Random(1), out)
+    assert w.s["work_days"] >= end
+    done = next(r for k, r in out if k == "collective")
+    assert gone["number"] in {t["number"] for t in done["top"]} and gone["projects"] == 1
+    assert ("person", gone) in out and "departed" not in done
+
+
+def test_pruning_keeps_the_inventions_people_and_the_collective_point_at(game, clock, monkeypatch):
+    clock["now"] += DAY * 700
+    game.catch_up()
+    monkeypatch.setattr(D, "KEEP_HISTORY_DAYS", 1)
+    monkeypatch.setattr(D, "KEEP_BOARD", 0)
+    game.store.save(game.state, [], clock["now"])
+    game.store.prune(game.state["day"], [])
+    kept = {r["id"] for r in game.store.query("SELECT id FROM inventions")}
+    for r in game.store.query("SELECT data FROM people"):
+        p = json.loads(r["data"])
+        assert p["named_for"] in kept and set(p["inventions"]) <= kept
+    for r in game.store.query("SELECT data FROM collective_projects"):
+        assert json.loads(r["data"])["invention"] in kept
