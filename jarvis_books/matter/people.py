@@ -70,7 +70,9 @@ def adults(people: dict, day: int) -> tuple[int, int]:
     first = issued_by(people, day - int(D.OLDEST_YEARS * 365.25)) + 1 if day >= D.OLDEST_YEARS * 365.25 else 1
     last = issued_by(people, day - int(D.ADULT_YEARS * 365.25)) if day >= D.ADULT_YEARS * 365.25 else \
         people["opening"]
-    return first, max(first, last)
+    if last - first + 1 <= len(people["named"]):  # e.g. a save from before births were numbered
+        return 1, people["issued"]
+    return first, last
 
 
 def born_day(people: dict, number: int, day: int, rng: random.Random) -> int:
