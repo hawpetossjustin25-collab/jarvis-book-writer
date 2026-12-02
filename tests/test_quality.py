@@ -12,6 +12,7 @@ from jarvis_books.jobs import JobManager
 from jarvis_books.matter import MatterGame
 from jarvis_books.matter import data as D
 from jarvis_books.quality import STATES, TEMPLATES, QualityEngine, QualityStore, TestProfile
+from jarvis_books.quality import assets as A
 from jarvis_books.quality import checks as C
 
 T0 = 1_800_000_000.0
@@ -49,7 +50,8 @@ def test_the_nine_official_states_and_type_templates():
     every = {t for ts in TEMPLATES.values() for t in ts}
     handled = set(C.WORLD_TESTS) | {"software.suite", "compiler.knowledge_memory", "compiler.failures_kept",
                                     "compiler.evidence_levels", "compiler.bounded_gains", "research.stage_order",
-                                    "invention.fields", "invention.evidence", "model.integrity", "structure.geometry"}
+                                    "invention.fields", "invention.evidence", "model.integrity", "structure.geometry",
+                                    "app.integration", "pipeline.transfer"} | set(A.TESTS)
     assert every <= handled
 
 

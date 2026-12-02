@@ -264,7 +264,8 @@ class GameTestsTab(QWidget):
         self.buttons = {}
         for scope, label in (("everything", "Test everything"), ("today", "Test what was made today"),
                              ("civilization", "Civilization"), ("economy", "Economy"), ("compiler", "Compiler"),
-                             ("long run", "1 day to 100 years"), ("software", "Jarvis program (slow)")):
+                             ("long run", "1 day to 100 years"), ("assets", "Game assets"),
+                             ("apps", "Studio apps (slow)"), ("software", "Jarvis program (slow)")):
             b = QPushButton(label)
             b.clicked.connect(lambda _c=False, s=scope: self.run(s))
             row.addWidget(b)

@@ -106,6 +106,15 @@ class QualityStore:
             r["summary"] = json.loads(r["summary"])
         return rows
 
+    def last_run(self, scope: str) -> Optional[dict]:
+        rows = self.db.query("SELECT * FROM runs WHERE scope=? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+                             (scope,))
+        if not rows:
+            return None
+        r = dict(rows[0])
+        r["summary"] = json.loads(r["summary"])
+        return r
+
     def add_repair(self, result_id: int, object_id: str, action: str, outcome: str, detail: str, now: float) -> None:
         self.db.execute("INSERT INTO repairs(result_id, object_id, action, outcome, detail, at) VALUES "
                         "(?, ?, ?, ?, ?, ?)", (result_id, object_id, action, outcome, detail, now))

@@ -16,7 +16,9 @@ from typing import Callable, Optional
 
 from jarvis_books.matter import construct as K
 from jarvis_books.matter.game import MatterGame
+from jarvis_books.quality import assets as A
 from jarvis_books.quality import checks as C
+from jarvis_books.quality.apps import APPS, LABELS, Adapters
 from jarvis_books.quality.profiles import NEEDS_ATTENTION, STATES, TestProfile
 from jarvis_books.quality.rsi import DarkRSI
 from jarvis_books.quality.store import QualityStore
@@ -26,20 +28,32 @@ SUITE_VERSION = "uqie-2"
 # test id prefix -> the component that owns it, for the test library
 OWNERS = {"population": "civilization", "time": "time", "economy": "economy", "business": "economy",
           "compiler": "matter compiler", "research": "research", "invention": "research", "model": "world model",
-          "structure": "construction", "software": "jarvis software"}
+          "structure": "construction", "software": "jarvis software", "mesh": "assets", "texture": "assets",
+          "artwork": "assets", "material": "assets", "scene": "assets", "app": "studio apps",
+          "pipeline": "studio apps"}
 CATEGORIES = {"software.suite": "unit and integration", "model.integrity": "data integrity",
               "structure.geometry": "validation", "time.save_restore": "save and recovery",
-              "time.long_run": "long-duration simulation", "time.catch_up_matches": "simulation"}
+              "time.long_run": "long-duration simulation", "time.catch_up_matches": "simulation",
+              "mesh.geometry": "3D geometry", "mesh.export": "import and export", "mesh.animation": "animation",
+              "texture.image": "textures", "artwork.layers": "artwork", "material.graph": "materials",
+              "scene.references": "asset references", "app.integration": "application integration",
+              "pipeline.transfer": "cross-application integration"}
+PRECONDITIONS = {"software": "the Jarvis source folder", "mesh": "the asset file", "texture": "the asset file",
+                 "artwork": "the asset file", "material": "the asset file", "scene": "the asset file",
+                 "app": "the app installed on this computer", "pipeline": "Blender and Godot installed"}
 SCOPES = ("everything", "today", "software", "civilization", "economy", "compiler", "research", "inventions",
-          "long run", "world model", "structures")
+          "long run", "world model", "structures", "assets", "apps")
+HEAVY = ("everything", "software", "apps")  # scopes that start Blender, Godot or the full Jarvis suite
 
 
 class QualityEngine:
     def __init__(self, store: QualityStore, game=None, app_root: Optional[Path] = None,
                  run_suite: Optional[Callable[[Path], tuple[bool, str]]] = None,
                  start_upgrade: Optional[Callable[[str], dict]] = None, version: Callable[[], str] = lambda: "dev",
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, asset_roots: Callable[[], list[Path]] = lambda: [],
+                 adapters: Optional[Adapters] = None):
         self.store, self.game, self.app_root = store, game, app_root
+        self.asset_roots, self.adapters = asset_roots, adapters
         self.run_suite, self.start_upgrade, self.version, self.clock = run_suite, start_upgrade, version, clock
         self._run_lock = threading.Lock()
         self.running = ""
@@ -68,6 +82,24 @@ class QualityEngine:
                         "and road connections", safety=[K.SAFETY_NOTE], **base),
         ]
 
+    def _asset_profiles(self) -> list[TestProfile]:
+        out, v = [], self.version()
+        for f, kind, root in A.discover([Path(r) for r in self.asset_roots()]):
+            rel = f.relative_to(root).as_posix()
+            out.append(TestProfile(f"asset:{root.name}/{rel}", kind, str(root), "Jarvis game studio", v,
+                                   f"{kind}: {rel}", specs={"path": str(f), "root": str(root)}))
+        return out
+
+    def _app_profiles(self) -> list[TestProfile]:
+        v = self.version()
+        out = [TestProfile(f"app:{a}", "studio app", self.adapters.path(a) or "not installed", LABELS[a], v,
+                           f"{LABELS[a]} runs and makes correct files for the game", specs={"app": a})
+               for a in APPS]
+        out.append(TestProfile("pipeline:blender-godot", "asset pipeline", "Blender -> Godot", "Jarvis game studio",
+                               v, "a model made in Blender arrives in Godot unchanged",
+                               dependencies=["Blender", "Godot 4.8"]))
+        return out
+
     def profiles_for(self, scope: str) -> list[TestProfile]:
         scope = scope.strip().lower() or "everything"
         if scope not in SCOPES:
@@ -85,6 +117,10 @@ class QualityEngine:
                  "world model": ("world model",), "civilization": ("civilization",),
                  "economy": ("economy",), "compiler": ("matter compiler",), "long run": ("long run",)}
         out += [world[t] for t in picks.get(scope, ()) if t in world]
+        if scope in ("everything", "assets"):
+            out += self._asset_profiles()
+        if scope in ("everything", "apps") and self.adapters is not None:
+            out += self._app_profiles()
         if world and scope in ("everything", "today", "research", "inventions"):
             s = self.game.state
             since = s["day"] - 1 if scope == "today" else -1
@@ -142,7 +178,7 @@ class QualityEngine:
         now = self.clock()
         self.store.register_test(test_id, p.object_type, CATEGORIES.get(test_id, "simulation"),
                                  OWNERS.get(test_id.split(".")[0], p.object_type),
-                                 "the Jarvis source folder" if test_id == "software.suite" else "a started world",
+                                 PRECONDITIONS.get(test_id.split(".")[0], "a started world"),
                                  now)
         self.store.note_result(test_id, p.object_type, check.state, check.expected, now)
         if check.state == "PASSED":
@@ -163,6 +199,12 @@ class QualityEngine:
             ok, report = self.run_suite(self.app_root)
             return C.Check("PASSED" if ok else "FAILED", "every test file in the Jarvis test suite passes",
                            report.splitlines()[0] if report else "", logs=report, repair="" if ok else "upgrade")
+        if test_id in A.TESTS:
+            return A.run_test(test_id, Path(p.specs["path"]), Path(p.specs["root"]))
+        if test_id == "app.integration":
+            return self.adapters.integration(p.specs["app"])
+        if test_id == "pipeline.transfer":
+            return self.adapters.pipeline()
         if test_id == "model.integrity":
             return C.model_integrity(self.game.model.audit())
         if test_id == "structure.geometry":

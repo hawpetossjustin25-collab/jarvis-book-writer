@@ -14,7 +14,8 @@ from jarvis_books.betting import BettingStore, Feeds, Simulator, Tracker, Tracke
 from jarvis_books.betting.feeds import ODDS_KEY_NAME
 from jarvis_books import __version__
 from jarvis_books.matter import MatterClock, MatterGame
-from jarvis_books.quality import QualityEngine, QualityStore
+from jarvis_books.quality import Adapters, QualityClock, QualityEngine, QualityStore
+from jarvis_books.studio_apps.locate import find_project
 from jarvis_books.insaneprime import StudioHub
 from jarvis_books.insaneprime.work import Desk
 from jarvis_books.assistant.self_fix import SETTING as SELF_FIX_SETTING, SelfFixer
@@ -274,7 +275,10 @@ class Studio:
         self.matter_clock = MatterClock(self.matter)
         self.quality = QualityEngine(QualityStore(self.home / "game" / "quality.db"), self.matter, app_root(),
                                      run_suite=run_tests, start_upgrade=self._quality_upgrade,
-                                     version=lambda: (self.releases.current() or {}).get("commit") or __version__)
+                                     version=lambda: (self.releases.current() or {}).get("commit") or __version__,
+                                     asset_roots=self._asset_roots, adapters=Adapters(workdir=self.home / "game" / "uqie"))
+        self.quality_clock = QualityClock(self.quality, lambda: self.settings()["game_tests"] != "0",
+                                          self.telegram.notify)
         self.tools.matter = self.war_tools.matter = self.matter
         self.tools.quality = self.war_tools.quality = self.quality
         self.ready = threading.Event()
@@ -287,7 +291,7 @@ class Studio:
                 "wake_word": "1", "voice_helper": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
                 "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
-                "rsi": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
+                "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
         """Gemini looks at an image (LFM3 can't see, so this never falls back to it)."""
@@ -361,6 +365,7 @@ class Studio:
             self.lab_clock.start()
         if MATTER_AUTOSTART:
             self.matter_clock.start()
+            self.quality_clock.start()
         self.trading_clock.start()
         if self.settings()["telegram"] != "0":
             self.telegram.start()
@@ -498,6 +503,11 @@ class Studio:
                 note += f"\nSo I can keep using your Android, paste this into Termux: jarvis-link {host}"
             self.telegram.notify(note)
 
+    def _asset_roots(self) -> list[Path]:
+        """Where the games' asset tests look: the game project and every recent InsanePrime game."""
+        roots = [find_project()] + [Path(f) for f in self.insaneprime.settings()["recent"]]
+        return [r for r in roots if r is not None and Path(r).is_dir()]
+
     def _quality_upgrade(self, request: str) -> dict:
         """A failing Jarvis test found by the games' test suite goes to the self-upgrade loop, which keeps fixing
         and re-running the full suite until it passes; the install itself still waits for Justin's yes."""
@@ -632,6 +642,7 @@ class Studio:
         self.scout_clock.stop()
         self.betting_clock.stop()
         self.matter_clock.stop()
+        self.quality_clock.stop()
         self.lab_clock.stop()
         self.trading_clock.stop()
         self.reminder_clock.stop()

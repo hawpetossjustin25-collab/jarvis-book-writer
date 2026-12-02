@@ -24,6 +24,13 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
     "world model": ("model.integrity",),
     "building": ("structure.geometry",),
     "bridge": ("structure.geometry",),
+    "3d model": ("mesh.geometry", "mesh.export", "mesh.animation"),
+    "texture": ("texture.image",),
+    "artwork": ("artwork.layers",),
+    "material": ("material.graph",),
+    "game scene": ("scene.references",),
+    "studio app": ("app.integration",),
+    "asset pipeline": ("pipeline.transfer",),
 }
 
 
