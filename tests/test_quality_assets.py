@@ -153,6 +153,7 @@ def test_png_pixels_are_never_unpacked_past_what_the_header_promises(tmp_path):
     ok = A.texture_image(_png(tmp_path / "laced.png", 5, 3, b"\x00" * need, interlace=1))
     assert ok.state.startswith("PASSED"), ok.actual
     assert "header needs" in A.texture_image(_png(tmp_path / "short.png", 5, 3, b"\x00" * (need - 1), 1)).actual
+    assert A._png_bytes(A.MAX_TEXTURE, A.MAX_TEXTURE, 32, False) <= A.MAX_PIXEL_BYTES  # the biggest RGBA8 is read
 
 
 def test_jpeg_header_is_read(tmp_path):

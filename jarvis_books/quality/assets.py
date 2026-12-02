@@ -25,7 +25,7 @@ from jarvis_books.quality.checks import Check
 MAX_TRIANGLES = 500_000
 MIN_SIZE_M, MAX_SIZE_M = 0.001, 10_000.0
 MAX_TEXTURE = 16_384
-MAX_PIXEL_BYTES = 1 << 30  # 16,384 x 16,384 RGBA, 8-bit
+MAX_PIXEL_BYTES = MAX_TEXTURE * (MAX_TEXTURE * 4 + 1)  # 16,384 x 16,384 RGBA, 8-bit, plus each row's filter byte
 ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 NORMAL_TOL = 0.01
 SKIP_DIRS = {".git", ".godot", ".import", ".worldcraft", "__pycache__", "node_modules", ".jarvis-uqie"}
