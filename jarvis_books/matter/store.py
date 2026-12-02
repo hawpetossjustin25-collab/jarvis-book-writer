@@ -97,8 +97,12 @@ class MatterStore:
                 self._write(con, "business", b)
             for p in state["research"]:
                 self._write(con, "research", p)
-            for p in state.get("people", {}).get("named", {}).values():
+            people = state.get("people", {})
+            for p in people.get("named", {}).values():
                 self._write(con, "person", p)
+            # people who died during the active project: a rollback must take back credit for its future end
+            for d in ((people.get("collective") or {}).get("project") or {}).get("departed", []):
+                self._write(con, "person", d["person"])
 
     @staticmethod
     def _write(con, kind: str, r: dict) -> None:

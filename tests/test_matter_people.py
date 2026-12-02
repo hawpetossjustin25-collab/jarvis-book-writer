@@ -328,3 +328,26 @@ def test_pruning_keeps_the_inventions_people_and_the_collective_point_at(game, c
         assert p["named_for"] in kept and set(p["inventions"]) <= kept
     for r in game.store.query("SELECT data FROM collective_projects"):
         assert json.loads(r["data"])["invention"] in kept
+
+
+def test_an_old_save_past_85_years_still_finds_an_unnamed_inventor():
+    s = fresh()
+    del s["people"]
+    s["day"] = 100 * 365
+    World(s)
+    ppl = s["people"]
+    assert ppl["marks"] == [ppl["issued"]] * 100
+    assert P.adults(ppl, s["day"]) == (1, ppl["issued"])
+    first, last = P.adults(ppl, s["day"])
+    assert last - first + 1 > len(ppl["named"])
+
+
+def test_saving_puts_back_the_record_of_someone_who_died_during_the_active_project(game):
+    s = game.state
+    gone = {"number": 77, "name": "Ada Abara", "region": next(iter(s["regions"])), "named_day": 0,
+            "status": "dead", "projects": 0, "inventions": [], "named_for": ""}
+    s["people"]["collective"]["project"] = {"departed": [{"work": 5.0, "person": dict(gone)}]}
+    game.store.save(s, [("person", dict(gone, projects=1))], 0)
+    game.store.save(s, [], 0)
+    row = game.store.query("SELECT data FROM people WHERE number=77")[0]
+    assert json.loads(row["data"])["projects"] == 0
