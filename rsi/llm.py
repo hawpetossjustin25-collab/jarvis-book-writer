@@ -71,11 +71,15 @@ class Gemini:
         if not self._keys:
             raise LLMError("no Gemini key (set the GEMINI_API_KEY secret)", "off")
         self._k = 0
+        self._dead: set[int] = set()  # keys Gemini refused (revoked or wrong): skipped for the rest of the run
         self._http, self.prefer, self.max_calls, self._sleep = http, tuple(prefer), max_calls, sleep
         self.calls = 0
         self._models: Optional[list[Model]] = None
         self._at = 0
         self.log: list[dict] = []
+
+    def _live(self, start: int) -> Optional[int]:
+        return next((i for i in range(start, len(self._keys)) if i not in self._dead), None)
 
     def _headers(self) -> dict:
         return {"x-goog-api-key": self._keys[self._k], "Content-Type": "application/json"}
@@ -83,11 +87,20 @@ class Gemini:
     @property
     def models(self) -> list[Model]:
         if self._models is None:
-            status, body = self._http("GET", f"{API}/models?pageSize=1000", None, self._headers())
-            while status == 429 and self._k + 1 < len(self._keys):
-                self._k += 1
-                status, body = self._http("GET", f"{API}/models?pageSize=1000", None, self._headers())
             self._k = 0
+            while True:
+                status, body = self._http("GET", f"{API}/models?pageSize=1000", None, self._headers())
+                if status == 200:
+                    break
+                if _refused(status, body):
+                    self._dead.add(self._k)
+                nxt = self._live(self._k + 1)
+                if nxt is None:
+                    break
+                self._k = nxt
+            self._k = self._live(0) if self._live(0) is not None else 0
+            if status != 200 and len(self._dead) == len(self._keys):
+                raise LLMError("Gemini refused every key (check the GEMINI_API_KEY secrets)", "off")
             if status != 200:
                 raise LLMError(f"Gemini's model list answered {status}", "quota" if status == 429 else "down")
             self._models = choose(json.loads(body).get("models", []), self.prefer)
@@ -125,7 +138,7 @@ class Gemini:
                     raise
                 status, raw = 0, type(exc).__name__.encode()
             self.log.append({"model": m.name, "status": status, "prompt_chars": len(prompt), "key": self._k + 1})
-            if status not in (404, 429):  # a retired model or an empty quota costs nothing and isn't counted
+            if status not in (401, 403, 404, 429):  # a retired model, a refused key or an empty quota costs nothing and isn't counted
                 self.calls += 1
             if status == 200:
                 try:
@@ -145,9 +158,26 @@ class Gemini:
                 tried += 1
                 self._sleep(5 * tried)
                 continue
-            if status == 429 and self._k + 1 < len(self._keys):  # this key's quota is used up: the next key
-                self._k, tried = self._k + 1, 0
+            if _refused(status, raw):  # a revoked or wrong key: never used again this run
+                self._dead.add(self._k)
+                nxt = self._live(0)
+                if nxt is None:
+                    raise LLMError("Gemini refused every key (check the GEMINI_API_KEY secrets)", "off")
+                self._k, tried = nxt, 0
                 continue
-            self._k = 0
+            nxt = self._live(self._k + 1)
+            if status == 429 and nxt is not None:  # this key's quota is used up: the next key
+                self._k, tried = nxt, 0
+                continue
+            self._k = self._live(0) if self._live(0) is not None else 0
             self._at, tried = self._at + 1, 0  # 404 retired, 429 out of quota, 400 too big, or still failing
         raise LLMError("every Gemini model is out of quota or failing right now", "quota")
+
+
+def _refused(status: int, body) -> bool:
+    """Gemini turned the key itself down: 401/403, or 400 with API_KEY_INVALID."""
+    if status in (401, 403):
+        return True
+    raw = body if isinstance(body, (bytes, str)) else b""
+    raw = raw.encode() if isinstance(raw, str) else raw
+    return status == 400 and (b"API_KEY_INVALID" in raw or b"API key not valid" in raw)
