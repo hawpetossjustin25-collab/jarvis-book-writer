@@ -24,6 +24,7 @@ ENV = ("JARVIS_HORDE3D", "INSANEPRIME_HORDE3D")
 EXE = ".exe" if sys.platform == "win32" else ""
 SIZE_TOL = 0.01  # 1% of the model's largest side
 MAX_GLB = 256 * 1024 * 1024
+SUPPORTED_EXTENSIONS = ("KHR_materials_emissive_strength", "KHR_texture_transform")
 TRIANGLE_MODES = (4, 5, 6)  # triangles, strips, fans
 MAX_ELEMENTS = 4_000_000  # per accessor; elements never overlap, so the file size bounds them too
 COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -148,6 +149,10 @@ def read_glb(path: str | Path) -> list[Mesh]:
         at += 8 + size
     if not isinstance(gltf, dict):
         raise Horde3DError(f"{p.name} has no glTF description")
+    unsupported = [e for e in gltf.get("extensionsRequired", []) if e not in SUPPORTED_EXTENSIONS]
+    if unsupported:  # e.g. Draco or meshopt compression: the raw accessors don't hold the real vertices
+        raise Horde3DError(f"{p.name} needs {', '.join(map(str, unsupported))}, which this check can't read "
+                           "(export it from Blender without mesh compression)")
     nodes = gltf.get("nodes", [])
     scenes = gltf.get("scenes") or [{"nodes": list(range(len(nodes)))}]
     roots = scenes[gltf.get("scene", 0)].get("nodes", [])
