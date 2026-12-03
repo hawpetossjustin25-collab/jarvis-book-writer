@@ -555,6 +555,13 @@ scout_finds | [show|list] the top {limit:n} [github|] projects [you found|]
 scout_watch | [keep looking|watch github] for {topic:topic} projects
 scout_watch | add {topic:topic} to the [github|] scout
 scout_skip | [skip|hide] the project {repo:repo}
+rsi_suggest | [suggest|send a suggestion] to your self-improver: {text:idea}
+rsi_suggest | [tell|send] the rsi [to|that] {text:idea}
+rsi_suggest | i have a suggestion for jarvis: {text:idea}
+rsi_suggestions | [what happened to|show] my suggestions [for you|for the self-improver|]
+rsi_suggestions | did the self-improver build my suggestions
+rsi_sign_in | sign in to github so you can send suggestions
+rsi_sign_in | [connect|log in to] github for suggestions
 take_part | take {paths:text} from {repo:repo} as the part {name:text}
 take_part | [grab|copy] just {paths:text} out of {repo:repo} [and call it|as] {name:text}
 find_parts | [search|look in] the parts catalog for {query:topic}
