@@ -552,3 +552,61 @@ def test_quantized_skinned_models_use_their_bind_pose(tmp_path):
                   + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
     with pytest.raises(Horde3DError, match="skin 0 is broken"):
         read_glb(p)
+
+
+def _skinned_glb(path: Path, joints: list, ibms: list, sets: list, nodes: list) -> Path:
+    """A float cube skinned to `joints`; `sets` is one (joints, weights) VEC4 pair per JOINTS_n/WEIGHTS_n, per vertex."""
+    pb = b"".join(struct.pack("<3f", *p) for p in CUBE)
+    ib = struct.pack(f"<{len(TRIS)}H", *TRIS)
+    parts = [pb, ib, b"".join(struct.pack("<16f", *m) for m in ibms)]
+    accs = [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": len(TRIS), "type": "SCALAR"},
+            {"bufferView": 2, "componentType": 5126, "count": len(ibms), "type": "MAT4"}]
+    attrs = {"POSITION": 0}
+    for n, (j, w) in enumerate(sets):
+        parts += [b"".join(struct.pack("<4B", *v) for v in j), b"".join(struct.pack("<4f", *v) for v in w)]
+        accs += [{"bufferView": len(parts) - 2, "componentType": 5121, "count": 8, "type": "VEC4"},
+                 {"bufferView": len(parts) - 1, "componentType": 5126, "count": 8, "type": "VEC4"}]
+        attrs[f"JOINTS_{n}"], attrs[f"WEIGHTS_{n}"] = len(accs) - 2, len(accs) - 1
+    views, off = [], 0
+    for b in parts:
+        views.append({"buffer": 0, "byteOffset": off, "byteLength": len(b)})
+        off += len(b)
+    blob = b"".join(parts)
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes,
+            "skins": [{"joints": joints, "inverseBindMatrices": 2}],
+            "meshes": [{"primitives": [{"attributes": attrs, "indices": 1}]}],
+            "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accs}
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A)
+                     + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+    return path
+
+
+IDENT16 = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+
+
+def test_more_than_four_joint_influences_are_all_used(tmp_path):
+    joints = list(range(1, 6))
+    nodes = [{"mesh": 0, "skin": 0}] + [{"translation": [0, 0, 0]}] * 4 + [{"translation": [5, 0, 0]}]
+    sets = [([(0, 1, 2, 3)] * 8, [(0.1, 0.1, 0.1, 0.1)] * 8), ([(4, 0, 0, 0)] * 8, [(0.6, 0, 0, 0)] * 8)]
+    (m,) = read_glb(_skinned_glb(tmp_path / "five.glb", joints, [IDENT16] * 5, sets, nodes))
+    xs = [p[0] for p in m.positions]
+    assert (round(min(xs), 6), round(max(xs), 6)) == (2, 4)  # 0.6 of the way to the joint at x = 5
+
+
+def test_only_triangles_moved_by_a_mirrored_joint_are_turned(tmp_path):
+    mirror = (-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    nodes = [{"mesh": 0, "skin": 0}, {}, {}]
+    side = [1 if p[0] < 0 else 0 for p in CUBE]  # the first corner (x = -1) follows the mirrored joint, x = +1 the plain one
+    sets = [([(j, 0, 0, 0) for j in side], [(1, 0, 0, 0)] * 8)]
+    (m,) = read_glb(_skinned_glb(tmp_path / "mirror.glb", [1, 2], [IDENT16, mirror], sets, nodes))
+    (plain,) = read_glb(make_glb(tmp_path / "plain.glb", nodes=[{"mesh": 0}]))
+    for t in range(0, 36, 3):
+        corners = TRIS[t:t + 3]
+        tri, ref = m.positions[t:t + 3], plain.positions[t:t + 3]
+        if all(CUBE[i][0] > 0 for i in corners):  # untouched by the mirror: same winding as the plain cube
+            assert tri == ref
+        elif all(CUBE[i][0] < 0 for i in corners):  # mirrored: turned back so it still faces out
+            assert tri == [(-x, y, z) for x, y, z in (ref[0], ref[2], ref[1])]

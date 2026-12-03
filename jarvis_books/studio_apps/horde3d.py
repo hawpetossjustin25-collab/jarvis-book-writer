@@ -227,9 +227,15 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: O
         pos = _accessor(gltf, binary, a["POSITION"])
         m = Mesh(name=f"{name}_{k}" if k else name)
         if skin and "JOINTS_0" in a and "WEIGHTS_0" in a:
-            js, ws = _accessor(gltf, binary, a["JOINTS_0"]), _accessor(gltf, binary, a["WEIGHTS_0"])
-            if len(js) < len(pos) or len(ws) < len(pos):
-                raise Horde3DError(f"mesh {m.name} has fewer joints or weights than vertices")
+            js, ws = [()] * len(pos), [()] * len(pos)
+            n = 0
+            while f"JOINTS_{n}" in a and f"WEIGHTS_{n}" in a:  # more than 4 influences come in sets of 4
+                jn, wn = _accessor(gltf, binary, a[f"JOINTS_{n}"]), _accessor(gltf, binary, a[f"WEIGHTS_{n}"])
+                if len(jn) < len(pos) or len(wn) < len(pos):
+                    raise Horde3DError(f"mesh {m.name} has fewer joints or weights than vertices")
+                js = [x + y for x, y in zip(js, jn)]
+                ws = [x + y for x, y in zip(ws, wn)]
+                n += 1
             mats = [_blend(skin, j, w) or world for j, w in zip(js, ws)]
         else:
             mats = [world] * len(pos)
@@ -248,8 +254,10 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: O
         idx = _triangle_list(idx, mode)
         if len(idx) % 3 or any(i >= len(pos) for i in idx):
             raise Horde3DError(f"mesh {m.name} has broken triangles")
-        if _det3(mats[0] if mats else world) < 0:  # a mirroring transform turns the triangles inside out
-            idx = [i for t in range(0, len(idx), 3) for i in (idx[t], idx[t + 2], idx[t + 1])]
+        mirrored = [_det3(t) < 0 for t in mats]  # a mirroring transform turns a triangle inside out
+        idx = [i for t in range(0, len(idx), 3)
+               for i in ((idx[t], idx[t + 2], idx[t + 1]) if sum(mirrored[j] for j in idx[t:t + 3]) >= 2
+                         else idx[t:t + 3])]
         m.indices = idx
         if not m.normals:
             _flat_normals(m)
