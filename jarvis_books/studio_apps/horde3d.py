@@ -24,7 +24,9 @@ ENV = ("JARVIS_HORDE3D", "INSANEPRIME_HORDE3D")
 EXE = ".exe" if sys.platform == "win32" else ""
 SIZE_TOL = 0.01  # 1% of the model's largest side
 MAX_GLB = 256 * 1024 * 1024
-SUPPORTED_EXTENSIONS = ("KHR_materials_emissive_strength", "KHR_mesh_quantization", "KHR_texture_transform")
+SUPPORTED_EXTENSIONS = ("KHR_mesh_quantization",)
+# Required extensions that only change how surfaces look: the geometry is still checked, the look is reported unchecked.
+LOOK_EXTENSIONS = ("KHR_materials_", "KHR_texture_", "EXT_texture_")
 TRIANGLE_MODES = (4, 5, 6)  # triangles, strips, fans
 MAX_ELEMENTS = 4_000_000  # per accessor; elements never overlap, so the file size bounds them too
 COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -149,7 +151,9 @@ def read_glb(path: str | Path) -> list[Mesh]:
         at += 8 + size
     if not isinstance(gltf, dict):
         raise Horde3DError(f"{p.name} has no glTF description")
-    unsupported = [e for e in gltf.get("extensionsRequired", []) if e not in SUPPORTED_EXTENSIONS]
+    required = [str(e) for e in gltf.get("extensionsRequired", [])]
+    looks = [e for e in required if e.startswith(LOOK_EXTENSIONS)]
+    unsupported = [e for e in required if e not in SUPPORTED_EXTENSIONS and e not in looks]
     if unsupported:  # e.g. Draco or meshopt compression: the raw accessors don't hold the real vertices
         raise Horde3DError(f"{p.name} needs {', '.join(map(str, unsupported))}, which this check can't read "
                            "(export it from Blender without mesh compression)")
@@ -187,6 +191,8 @@ def read_glb(path: str | Path) -> list[Mesh]:
         raise Horde3DError(f"the model's node tree is broken ({e})") from None
     if not meshes:
         raise Horde3DError(f"{p.name} has no triangle meshes")
+    for m in meshes:
+        m.unchecked += [e for e in looks if e not in m.unchecked]
     return meshes
 
 
