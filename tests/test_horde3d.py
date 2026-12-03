@@ -613,3 +613,14 @@ def test_only_triangles_moved_by_a_mirrored_joint_are_turned(tmp_path):
             assert tri == ref
         elif all(CUBE[i][0] < 0 for i in corners):  # mirrored: turned back so it still faces out
             assert tri == [(-x, y, z) for x, y, z in (ref[0], ref[2], ref[1])]
+
+
+def test_a_triangle_whose_joints_disagree_is_turned_only_if_it_faces_away_from_its_normals():
+    m = horde3d.Mesh(name="t")
+    m.positions = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]  # faces +z
+    m.normals = [(0, 0, 1)] * 3
+    assert not horde3d._turned(m, [True, True, False], [0, 1, 2])  # two mirrored corners, still front-facing
+    m.normals = [(0, 0, -1)] * 3
+    assert horde3d._turned(m, [True, False, False], [0, 1, 2])
+    m.normals = []
+    assert horde3d._turned(m, [True, True, False], [0, 1, 2]) and not horde3d._turned(m, [False] * 3, [0, 1, 2])
