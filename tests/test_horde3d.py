@@ -623,5 +623,7 @@ def test_a_triangle_whose_joints_disagree_is_turned_only_if_its_face_really_flip
     assert not horde3d._turned(raw, raw, mats, [True, True, False], [0, 1, 2])
     moved = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]  # corners swapped: the face now points the other way
     assert horde3d._turned(raw, moved, [flip_x, same, same], [True, False, False], [0, 1, 2])
+    wide_flip = [[50, 0, 0, 0], [0, 50, 0, 0], [0, 0, -1, 0], [0, 0, 0, 1]]  # a scaled mirror still counts as one corner
+    assert not horde3d._turned(raw, raw, [same, same, wide_flip], [False, False, True], [0, 1, 2])
     assert horde3d._turned(raw, raw, [flip_x] * 3, [True] * 3, [0, 1, 2])
     assert not horde3d._turned(raw, raw, [same] * 3, [False] * 3, [0, 1, 2])
