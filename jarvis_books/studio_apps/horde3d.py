@@ -158,25 +158,66 @@ def read_glb(path: str | Path) -> list[Mesh]:
     roots = scenes[gltf.get("scene", 0)].get("nodes", [])
     meshes: list[Mesh] = []
 
-    def visit(i: int, parent: list, depth: int) -> None:
+    ident = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    parents = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    worlds: dict[int, list] = {}
+
+    def world_of(i: int, depth: int = 0) -> list:
+        if depth > 64:
+            raise Horde3DError("the model's node tree is too deep (a loop?)")
+        if i not in worlds:
+            up = world_of(parents[i], depth + 1) if i in parents else ident
+            worlds[i] = _mul(up, _matrix(nodes[i]))
+        return worlds[i]
+
+    def visit(i: int, depth: int) -> None:
         if depth > 64:
             raise Horde3DError("the model's node tree is too deep (a loop?)")
         node = nodes[i]
-        world = _mul(parent, _matrix(node))
         if "mesh" in node:
-            meshes.extend(_mesh(gltf, binary, node["mesh"], world, node.get("name") or f"node{i}"))
+            skin = _skin(gltf, binary, node["skin"], world_of) if "skin" in node else None
+            meshes.extend(_mesh(gltf, binary, node["mesh"], world_of(i), node.get("name") or f"node{i}", skin))
         for c in node.get("children", []):
-            visit(c, world, depth + 1)
+            visit(c, depth + 1)
 
-    ident = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
-    for r in roots:
-        visit(r, ident, 0)
+    try:
+        for r in roots:
+            visit(r, 0)
+    except (KeyError, IndexError, TypeError) as e:
+        raise Horde3DError(f"the model's node tree is broken ({e})") from None
     if not meshes:
         raise Horde3DError(f"{p.name} has no triangle meshes")
     return meshes
 
 
-def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str) -> list[Mesh]:
+def _skin(gltf: dict, binary: bytes, index: int, world_of) -> list:
+    """Each joint's world matrix times its inverse bind matrix: a skinned mesh's bind pose (glTF ignores the mesh
+    node's own transform, and quantized models put their dequantization in the inverse bind matrices)."""
+    try:
+        skin = gltf["skins"][index]
+        joints = [int(j) for j in skin["joints"]]
+        ibms = (_accessor(gltf, binary, skin["inverseBindMatrices"]) if "inverseBindMatrices" in skin
+                else [tuple(float(r == c) for c in range(4) for r in range(4))] * len(joints))
+        if len(ibms) < len(joints) or any(len(m) != 16 for m in ibms):
+            raise Horde3DError(f"the model's skin {index} has too few inverse bind matrices")
+        return [_mul(world_of(j), [[float(m[c * 4 + r]) for c in range(4)] for r in range(4)])
+                for j, m in zip(joints, ibms)]
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise Horde3DError(f"the model's skin {index} is broken ({e})") from None
+
+
+def _blend(skin: list, joints: tuple, weights: tuple) -> Optional[list]:
+    total = sum(weights)
+    if total <= 0:
+        return None
+    try:
+        return [[sum(w * skin[int(j)][r][c] for j, w in zip(joints, weights) if w) / total for c in range(4)]
+                for r in range(4)]
+    except IndexError:
+        raise Horde3DError("a skinned vertex uses a joint the skin doesn't have") from None
+
+
+def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: Optional[list] = None) -> list[Mesh]:
     out = []
     for k, prim in enumerate(gltf["meshes"][index].get("primitives", [])):
         mode = prim.get("mode", 4)
@@ -185,10 +226,19 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str) -> list
         a = prim["attributes"]
         pos = _accessor(gltf, binary, a["POSITION"])
         m = Mesh(name=f"{name}_{k}" if k else name)
-        m.positions = [tuple(sum(world[r][c] * v[c] for c in range(3)) + world[r][3] for r in range(3)) for v in pos]
+        if skin and "JOINTS_0" in a and "WEIGHTS_0" in a:
+            js, ws = _accessor(gltf, binary, a["JOINTS_0"]), _accessor(gltf, binary, a["WEIGHTS_0"])
+            if len(js) < len(pos) or len(ws) < len(pos):
+                raise Horde3DError(f"mesh {m.name} has fewer joints or weights than vertices")
+            mats = [_blend(skin, j, w) or world for j, w in zip(js, ws)]
+        else:
+            mats = [world] * len(pos)
+        m.positions = [tuple(sum(t[r][c] * v[c] for c in range(3)) + t[r][3] for r in range(3))
+                       for t, v in zip(mats, pos)]
         if "NORMAL" in a:
-            nm = _normal_matrix(world)
-            for v in _accessor(gltf, binary, a["NORMAL"]):
+            nms = {id(t): _normal_matrix(t) for t in mats}
+            for t, v in zip(mats, _accessor(gltf, binary, a["NORMAL"])):
+                nm = nms[id(t)]
                 n = [sum(nm[r][c] * v[c] for c in range(3)) for r in range(3)]
                 ln = math.sqrt(sum(x * x for x in n)) or 1.0
                 m.normals.append(tuple(x / ln for x in n))
@@ -198,7 +248,7 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str) -> list
         idx = _triangle_list(idx, mode)
         if len(idx) % 3 or any(i >= len(pos) for i in idx):
             raise Horde3DError(f"mesh {m.name} has broken triangles")
-        if _det3(world) < 0:  # a mirroring transform turns the triangles inside out
+        if _det3(mats[0] if mats else world) < 0:  # a mirroring transform turns the triangles inside out
             idx = [i for t in range(0, len(idx), 3) for i in (idx[t], idx[t + 2], idx[t + 1])]
         m.indices = idx
         if not m.normals:
