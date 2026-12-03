@@ -1,0 +1,433 @@
+"""Horde3D model checker: the .glb reader and COLLADA writer offline, then real ColladaConv + h3dcheck runs with
+the official engine where the Horde3D kit is installed (a real OpenGL screen is needed to draw)."""
+from __future__ import annotations
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from jarvis_books.studio_apps import horde3d
+from jarvis_books.studio_apps.api import StudioApps
+from jarvis_books.studio_apps.horde3d import (EXE, Horde3DControl, Horde3DError, bounds, box_glb, find_horde3d,
+                                              read_glb, write_dae)
+
+KIT = find_horde3d()
+needs_kit = pytest.mark.skipif(not KIT, reason="the Horde3D kit isn't installed here")
+CUBE = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
+TRIS = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3]
+
+
+def make_glb(path: Path, nodes=None, color=(0.8, 0.3, 0.1, 1.0), uvs=False, json_patch=None) -> Path:
+    pb = b"".join(struct.pack("<3f", *p) for p in CUBE)
+    ib = struct.pack(f"<{len(TRIS)}H", *TRIS)
+    ib += b"\0" * (-len(ib) % 4)
+    tb = b"".join(struct.pack("<2f", (p[0] + 1) / 2, (p[1] + 1) / 2) for p in CUBE) if uvs else b""
+    blob = pb + ib + tb
+    attrs = {"POSITION": 0}
+    views = [{"buffer": 0, "byteOffset": 0, "byteLength": len(pb)},
+             {"buffer": 0, "byteOffset": len(pb), "byteLength": len(TRIS) * 2}]
+    accs = [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": len(TRIS), "type": "SCALAR"}]
+    if uvs:
+        attrs["TEXCOORD_0"] = 2
+        views.append({"buffer": 0, "byteOffset": len(pb) + len(ib), "byteLength": len(tb)})
+        accs.append({"bufferView": 2, "componentType": 5126, "count": 8, "type": "VEC2"})
+    nodes = nodes or [{"mesh": 0, "name": "Crate"}]
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes,
+            "meshes": [{"primitives": [{"attributes": attrs, "indices": 1, "material": 0}]}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorFactor": list(color)}}],
+            "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accs}
+    if json_patch:
+        json_patch(gltf)
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A)
+                     + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+    return path
+
+
+# ---- reading .glb ---------------------------------------------------------------------------------------------------
+def test_reads_triangles_colour_and_flat_normals(tmp_path):
+    (m,) = read_glb(make_glb(tmp_path / "c.glb"))
+    assert m.name == "Crate" and m.color == (0.8, 0.3, 0.1, 1.0)
+    assert len(m.indices) == 36 and len(m.positions) == 36 and len(m.normals) == 36  # one corner set per face
+    assert m.normals[0] == (0.0, 0.0, -1.0)
+    assert bounds([m]) == ([-1, -1, -1], [1, 1, 1])
+
+
+def test_applies_parent_and_child_transforms(tmp_path):
+    nodes = [{"name": "Root", "translation": [10, 0, 0], "scale": [2, 2, 2], "children": [1]},
+             {"name": "Crate", "mesh": 0, "translation": [0, 1, 0], "rotation": [0, 0.7071068, 0, 0.7071068]}]
+    lo, hi = bounds(read_glb(make_glb(tmp_path / "c.glb", nodes=nodes)))
+    assert [round(x, 4) for x in lo] == [8, 0, -2] and [round(x, 4) for x in hi] == [12, 4, 2]
+
+
+def test_matrix_nodes_are_column_major(tmp_path):
+    nodes = [{"name": "Crate", "mesh": 0, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1]}]
+    lo, hi = bounds(read_glb(make_glb(tmp_path / "c.glb", nodes=nodes)))
+    assert lo == [4, 5, 6] and hi == [6, 7, 8]
+
+
+def test_texture_v_is_flipped_for_collada(tmp_path):
+    (m,) = read_glb(make_glb(tmp_path / "c.glb", uvs=True))
+    assert len(m.uvs) == 36 and m.uvs[0] == (0.0, 1.0)  # corner 0 is (0, 0) in glTF
+
+
+@pytest.mark.parametrize("data, why", [(b"not a model at all", "isn't a .glb"),
+                                       (b"glTF" + struct.pack("<II", 1, 20) + b"\0" * 8, "complete glTF 2.0")])
+def test_rejects_files_that_are_not_glb(tmp_path, data, why):
+    (tmp_path / "x.glb").write_bytes(data)
+    with pytest.raises(Horde3DError, match=why):
+        read_glb(tmp_path / "x.glb")
+
+
+def test_rejects_broken_models(tmp_path):
+    def no_mesh(g):
+        g["nodes"] = [{"name": "Empty"}]
+
+    def past_end(g):
+        g["accessors"][0]["count"] = 9999
+
+    def bad_index(g):
+        g["accessors"][1]["count"] = 35
+
+    def loop(g):
+        g["nodes"] = [{"name": "A", "children": [0]}]
+
+    for patch, why in [(no_mesh, "no triangle meshes"), (past_end, "past the end"), (bad_index, "broken triangles"),
+                       (loop, "too deep")]:
+        with pytest.raises(Horde3DError, match=why):
+            read_glb(make_glb(tmp_path / "x.glb", json_patch=patch))
+
+
+def test_collada_is_valid_xml_with_y_up_and_every_input(tmp_path):
+    meshes = read_glb(make_glb(tmp_path / "c.glb", uvs=True))
+    root = ET.parse(write_dae(meshes, tmp_path / "out" / "c.dae")).getroot()
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    assert root.find("c:asset/c:up_axis", ns).text == "Y_UP"
+    tri = root.find(".//c:triangles", ns)
+    assert tri.get("count") == "12"
+    assert {i.get("semantic") for i in tri.findall("c:input", ns)} == {"VERTEX", "NORMAL", "TEXCOORD"}
+    assert len(tri.find("c:p", ns).text.split()) == 36
+    assert root.find(".//c:diffuse/c:color", ns).text == "0.8 0.3 0.1 1"
+
+
+def test_self_test_box_has_its_size_and_colour(tmp_path):
+    (m,) = read_glb(box_glb(tmp_path / "b.glb", size=(2, 4, 1), color=(0.1, 0.2, 0.3, 1)))
+    assert bounds([m]) == ([-1, -2, -0.5], [1, 2, 0.5]) and m.color == pytest.approx((0.1, 0.2, 0.3, 1))
+
+
+# ---- InsanePrime's control surface ----------------------------------------------------------------------------------
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    for n in horde3d.ENV:
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("JARVIS_BOOKS_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(horde3d, "default_root", lambda home=None: tmp_path / "no-kit")
+    project = tmp_path / "game"
+    project.mkdir()
+    (project / "project.godot").write_text("config_version=5\n")
+    monkeypatch.setenv("JARVIS_GAME_PROJECT", str(project))
+    return StudioApps(home=tmp_path)
+
+
+def test_status_lists_the_checker(studio):
+    want = {"label": "Horde3D model checker", "path": None, "ready": False}
+    assert studio.call("studio_status")["checkers"]["horde3d"] == want
+
+
+def test_check_call_explains_a_missing_kit_and_wrong_files(studio, tmp_path):
+    assert "wasn't found" in studio.call("horde3d_check")["error"]
+    (tmp_path / "game" / "art.blend").write_text("")
+    assert "isn't a .glb" in studio.call("horde3d_check", {"model": "art.blend"})["error"]
+    assert "isn't a .glb" in studio.call("horde3d_check", {"model": "missing.glb"})["error"]
+    assert "unknown argument" in studio.call("horde3d_check", {"file": "x"})["error"]
+
+
+# ---- finding the kit ------------------------------------------------------------------------------------------------
+def test_finds_the_kit_from_the_setting_only_when_both_programs_are_there(tmp_path, monkeypatch):
+    monkeypatch.setattr(horde3d, "default_root", lambda home=None: tmp_path / "none")
+    for n in horde3d.ENV:
+        monkeypatch.delenv(n, raising=False)
+    kit = tmp_path / "kit"
+    kit.mkdir()
+    (kit / f"h3dcheck{EXE}").write_bytes(b"")
+    monkeypatch.setenv("JARVIS_HORDE3D", str(kit))
+    assert find_horde3d() is None
+    (kit / f"ColladaConv{EXE}").write_bytes(b"")
+    assert find_horde3d() == str(kit)
+
+
+def test_check_says_when_horde3d_is_missing(tmp_path):
+    with pytest.raises(Horde3DError, match="wasn't found"):
+        Horde3DControl(None).check_model(make_glb(tmp_path / "c.glb"), tmp_path / "w")
+
+
+def test_reads_the_last_report_line_after_engine_logs():
+    assert horde3d._last_json("[h3d] Loading\n{\"ok\": true}\n") == {"ok": True}
+    assert horde3d._last_json("[h3d] crashed") is None
+
+
+# ---- the real engine ------------------------------------------------------------------------------------------------
+def _h3dcheck(*args):
+    env = dict(os.environ, LD_LIBRARY_PATH=KIT)
+    r = subprocess.run([str(Path(KIT) / f"h3dcheck{EXE}"), *args], capture_output=True, text=True, timeout=120,
+                       env=env)
+    return r.returncode, horde3d._last_json(r.stdout)
+
+
+@needs_kit
+def test_h3dcheck_refuses_missing_arguments():
+    code, rep = _h3dcheck("--scene", "x.scene.xml")
+    assert code == 2 and rep["ok"] is False and "--content" in rep["why"]
+
+
+@needs_kit
+def test_real_horde3d_draws_a_model_at_its_size(tmp_path):
+    node = {"mesh": 0, "name": "Crate", "translation": [3, 0, 0], "scale": [1, 2, 0.5]}
+    glb = make_glb(tmp_path / "crate.glb", nodes=[node])
+    r = Horde3DControl(KIT, timeout_s=120).check_model(glb, tmp_path / "work")
+    if r["no_gpu"]:
+        pytest.skip(f"no OpenGL screen here: {r['why']}")
+    assert r["ok"], r
+    assert r["loaded"] and not r["errors"] and r["size_ok"] and r["expected_size"] == [2, 4, 1]
+    assert r["coverage"] > 0.05 and r["brightness"] > 0.1 and r["triangles"] == 12
+    shot = Path(r["screenshot"])
+    assert shot.read_bytes()[2] == 2 and shot.stat().st_size == 18 + r["width"] * r["height"] * 3  # 24-bit TGA
+
+
+@needs_kit
+def test_real_horde3d_frames_the_whole_model_and_sees_its_colour(tmp_path):
+    ctl = Horde3DControl(KIT, timeout_s=120)
+    bright = ctl.check_model(make_glb(tmp_path / "orange.glb"), tmp_path / "w1")
+    if bright["no_gpu"]:
+        pytest.skip(f"no OpenGL screen here: {bright['why']}")
+    dark = ctl.check_model(make_glb(tmp_path / "dark.glb", color=(0, 0, 0, 1)), tmp_path / "w2")
+    assert 0.05 < bright["coverage"] < 0.6  # the whole crate is in view, with background around it
+    assert dark["brightness"] < bright["brightness"] / 2  # the material's colour reaches the picture
+
+
+@needs_kit
+def test_real_horde3d_reports_a_scene_that_wont_load(tmp_path):
+    code, rep = _h3dcheck("--content", str(tmp_path), "--scene", "models/nothere/x.scene.xml", "--out",
+                          str(tmp_path / "x.tga"))
+    if code == 2:
+        pytest.skip(f"no OpenGL screen here: {rep and rep['why']}")
+    assert code == 1 and rep["loaded"] is False and any("nothere" in w for w in rep["warnings"])
+
+
+@needs_kit
+def test_real_check_through_the_studio_keeps_the_screenshot(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_BOOKS_HOME", str(tmp_path / "data"))
+    project = tmp_path / "game"
+    box_glb(project / "assets" / "export" / "crate.glb", size=(1, 1, 1))
+    (project / "project.godot").write_text("config_version=5\n")
+    monkeypatch.setenv("JARVIS_GAME_PROJECT", str(project))
+    monkeypatch.setenv("JARVIS_HORDE3D", KIT)
+    s = StudioApps(home=tmp_path)
+    r = s.call("horde3d_check", {"model": "assets/export/crate.glb"})
+    if r.get("no_gpu"):
+        pytest.skip(f"no OpenGL screen here: {r['why']}")
+    assert r["ok"], r
+    assert Path(r["screenshot"]).is_file() and Path(r["screenshot"]).is_relative_to(tmp_path / "data")
+    assert s.call("horde3d_check")["ok"] and s.call("studio_status")["checkers"]["horde3d"]["ready"]
+
+
+# ---- installing the kit ---------------------------------------------------------------------------------------------
+def _kit_zip(tmp_path: Path, files: dict) -> tuple[Path, str]:
+    import hashlib
+    import zipfile
+    z = tmp_path / "kit.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        for name, data in files.items():
+            f.writestr(name, data)
+    return z, hashlib.sha256(z.read_bytes()).hexdigest()
+
+
+GOOD_KIT = {f"h3dcheck{EXE}": "a", f"ColladaConv{EXE}": "b", "Content/shaders/model.shader": "c",
+            "kit.json": json.dumps({"horde3d": "v2.1.0", "commit": "8c1e91f"})}
+
+
+def test_install_checks_the_sha_and_replaces_the_old_kit(tmp_path):
+    dest = tmp_path / "InsanePrimeStudio" / "horde3d"
+    dest.mkdir(parents=True)
+    (dest / "old.txt").write_text("old")
+    z, sha = _kit_zip(tmp_path, GOOD_KIT)
+    with pytest.raises(Horde3DError, match="doesn't match"):
+        horde3d.install_kit(z, "0" * 64, dest)
+    with pytest.raises(Horde3DError, match="SHA-256 is needed"):
+        horde3d.install_kit(z, "", dest)
+    assert (dest / "old.txt").is_file()  # a refused kit leaves the old one alone
+    r = horde3d.install_kit(z, sha.upper(), dest)
+    assert r == {"ok": True, "kit": str(dest), "horde3d": "v2.1.0", "commit": "8c1e91f"}
+    assert not (dest / "old.txt").exists() and (dest / "Content/shaders/model.shader").read_text() == "c"
+    assert not dest.with_name("horde3d.new").exists() and not dest.with_name("horde3d.old").exists()
+
+
+@pytest.mark.parametrize("files, why", [({"Content/x": "1"}, "no h3dcheck or ColladaConv"),
+                                        ({**GOOD_KIT, "../escape.txt": "x"}, "outside its folder")])
+def test_install_refuses_kits_without_programs_or_with_escaping_paths(tmp_path, files, why):
+    dest = tmp_path / "kit"
+    z, sha = _kit_zip(tmp_path, files)
+    with pytest.raises(Horde3DError, match=why):
+        horde3d.install_kit(z, sha, dest)
+    assert not dest.exists() and not (tmp_path / "escape.txt").exists()
+
+
+def test_command_line_installs_and_checks(tmp_path, monkeypatch, capsys):
+    from jarvis_books.studio_apps.__main__ import main
+    monkeypatch.setattr(horde3d, "default_root", lambda home=None: tmp_path / "kit")
+    for n in horde3d.ENV:
+        monkeypatch.delenv(n, raising=False)
+    z, sha = _kit_zip(tmp_path, GOOD_KIT)
+    assert main(["horde3d_install", json.dumps({"zip": str(z), "sha256": sha})]) == 0
+    assert json.loads(capsys.readouterr().out)["kit"] == str(tmp_path / "kit")
+    (tmp_path / "kit" / f"h3dcheck{EXE}").unlink()
+    assert main(["horde3d_check"]) == 1
+    assert "wasn't found" in json.loads(capsys.readouterr().out)["error"]
+
+
+# ---- review fixes: bounded reads, mirrored and stretched models, odd names, folders --------------------------------
+def test_refuses_accessors_whose_elements_overlap_or_are_too_many(tmp_path):
+    def overlap(g):
+        g["bufferViews"][0]["byteStride"] = 4
+    with pytest.raises(Horde3DError, match="bad stride"):
+        read_glb(make_glb(tmp_path / "o.glb", json_patch=overlap))
+
+    def huge(g):
+        g["accessors"][0]["count"] = horde3d.MAX_ELEMENTS + 1
+    with pytest.raises(Horde3DError, match="too many elements"):
+        read_glb(make_glb(tmp_path / "h.glb", json_patch=huge))
+
+
+def _outward(m) -> bool:
+    for t in range(0, len(m.indices), 3):
+        a, b, c = (m.positions[i] for i in m.indices[t:t + 3])
+        u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        if sum(n[k] * (a[k] + b[k] + c[k]) for k in range(3)) <= 0:
+            return False
+    return True
+
+
+@pytest.mark.parametrize("scale", [(1, 1, 1), (-1, 1, 1), (2, -3, 0.5)])
+def test_mirrored_models_keep_their_faces_pointing_out(tmp_path, scale):
+    (m,) = read_glb(make_glb(tmp_path / "m.glb", nodes=[{"mesh": 0, "name": "Crate", "scale": list(scale)}]))
+    assert _outward(m)
+
+
+def test_stretched_models_keep_normals_at_right_angles():
+    nm = horde3d._normal_matrix([[2, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+    n = [sum(nm[r][c] * v for c, v in enumerate((1, 1, 0))) for r in range(3)]
+    assert n[0] / n[1] == pytest.approx(0.5) and n[2] == 0  # the plane x + y = 0 becomes x/2 + y = 0
+    mirrored = horde3d._normal_matrix([[-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+    assert [mirrored[r][r] for r in range(3)] == [-1, 1, 1]
+
+
+def test_names_with_quotes_still_make_valid_collada(tmp_path):
+    meshes = read_glb(make_glb(tmp_path / "q.glb", nodes=[{"mesh": 0, "name": 'Big "Crate" <1> & co'}]))
+    root = ET.parse(write_dae(meshes, tmp_path / "q.dae")).getroot()
+    geo = root.find(".//{http://www.collada.org/2005/11/COLLADASchema}geometry")
+    assert geo.get("name") == 'Big "Crate" <1> & co'
+
+
+def test_textures_and_transparency_are_marked_as_not_checked(tmp_path):
+    def textured(g):
+        g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+        g["materials"][0]["alphaMode"] = "MASK"
+    (m,) = read_glb(make_glb(tmp_path / "t.glb", json_patch=textured))
+    assert m.unchecked == ["texture", "transparency"]
+    (plain,) = read_glb(make_glb(tmp_path / "p.glb"))
+    assert plain.unchecked == []
+
+
+def test_a_relative_kit_path_still_works_from_the_scratch_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert Horde3DControl("kit").root == tmp_path / "kit"
+
+
+def test_each_model_gets_its_own_check_folder(tmp_path):
+    a, b = tmp_path / "a" / "crate.glb", tmp_path / "b" / "crate.glb"
+    names = {horde3d.check_folder(a), horde3d.check_folder(b), horde3d.check_folder(tmp_path / "selftest.glb"),
+             horde3d.check_folder(None)}
+    assert len(names) == 4 and horde3d.check_folder(a) == horde3d.check_folder(a)
+    assert horde3d.check_folder(a).startswith("crate-")
+
+
+@needs_kit
+@pytest.mark.parametrize("gl, glsl, fell_back", [("3.3", "330", False), ("4.3", "130", True)])
+def test_real_horde3d_falls_back_to_opengl2(tmp_path, monkeypatch, gl, glsl, fell_back):
+    """3.3: no OpenGL 4 window at all. 4.3 with old GLSL: the window opens but Horde3D's OpenGL 4 start-up fails,
+    so it is released and started again on OpenGL 2."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Mesa (Linux) can pretend to be an older OpenGL driver; other drivers can't")
+    monkeypatch.setenv("MESA_GL_VERSION_OVERRIDE", gl)
+    monkeypatch.setenv("MESA_GLSL_VERSION_OVERRIDE", glsl)
+    r = Horde3DControl(KIT, timeout_s=120).check_model(make_glb(tmp_path / "c.glb"), tmp_path / "work")
+    if r["no_gpu"]:
+        pytest.skip(r["why"])
+    assert r["device"] == "OpenGL2" and r["ok"] and r["errors"] == [], r
+    assert any("OpenGL 4 didn't start" in w for w in r["warnings"]) == fell_back
+
+
+@needs_kit
+def test_real_check_warns_that_textures_are_not_checked(tmp_path):
+    def textured(g):
+        g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    r = Horde3DControl(KIT, timeout_s=120).check_model(make_glb(tmp_path / "t.glb", json_patch=textured),
+                                                       tmp_path / "work")
+    if r["no_gpu"]:
+        pytest.skip(r["why"])
+    assert r["ok"] and any("texture aren't checked" in w for w in r["warnings"])
+
+
+# ---- Jarvis's Game Tests (UQIE app adapters) -------------------------------------------------------------------------
+def test_game_tests_block_horde3d_when_the_kit_is_missing(tmp_path, monkeypatch):
+    from jarvis_books.quality.apps import Adapters
+    for n in horde3d.ENV:
+        monkeypatch.delenv(n, raising=False)
+    c = Adapters(home=tmp_path, workdir=tmp_path / "w").integration("horde3d")
+    assert c.state == "BLOCKED" and "isn't installed" in c.actual
+
+
+def test_game_tests_block_horde3d_without_a_screen(tmp_path, monkeypatch):
+    from jarvis_books.quality.apps import Adapters
+    monkeypatch.setattr(Horde3DControl, "self_test", lambda self, work: {"ok": False, "no_gpu": True,
+                                                                         "why": "no OpenGL 2 context"})
+    kit = tmp_path / "kit"
+    kit.mkdir()
+    for n in ("h3dcheck", "ColladaConv"):
+        (kit / f"{n}{EXE}").write_text("")
+    monkeypatch.setenv("JARVIS_HORDE3D", str(kit))
+    c = Adapters(home=tmp_path, workdir=tmp_path / "w").integration("horde3d")
+    assert c.state == "BLOCKED" and "OpenGL 2 screen" in c.actual
+
+
+def test_game_tests_fail_a_horde3d_check_that_goes_wrong(tmp_path, monkeypatch):
+    from jarvis_books.quality.apps import Adapters
+    monkeypatch.setattr(Horde3DControl, "self_test", lambda self, work: {
+        "ok": False, "no_gpu": False, "why": "the picture is black: lighting or materials are broken",
+        "errors": ["shader failed"]})
+    kit = tmp_path / "kit"
+    kit.mkdir()
+    for n in ("h3dcheck", "ColladaConv"):
+        (kit / f"{n}{EXE}").write_text("")
+    monkeypatch.setenv("JARVIS_HORDE3D", str(kit))
+    c = Adapters(home=tmp_path, workdir=tmp_path / "w").integration("horde3d")
+    assert c.state == "FAILED" and "black" in c.actual and "shader failed" in c.actual
+
+
+@needs_kit
+def test_real_game_test_draws_the_box_with_horde3d(tmp_path):
+    from jarvis_books.quality.apps import Adapters
+    c = Adapters(workdir=tmp_path).integration("horde3d")
+    if c.state == "BLOCKED":
+        pytest.skip(c.actual)
+    assert c.state == "PASSED", c.actual
+    assert c.measurements["size_m"] == [2, 4, 1] and c.measurements["coverage"] > 0.05

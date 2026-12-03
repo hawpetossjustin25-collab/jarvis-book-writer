@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Callable, Optional
 from jarvis_books.studio_apps.proc import run as run_app
 from jarvis_books.studio_apps.blender import BlenderControl, BlenderError
 from jarvis_books.studio_apps.godot import GodotControl, GodotError
+from jarvis_books.studio_apps.horde3d import Horde3DControl, Horde3DError, check_folder, find_horde3d, install_kit
 from jarvis_books.studio_apps.locate import APPS, LABELS, find_app, find_project, inventory
 from jarvis_books.studio_apps.paint import KritaControl, MaterialMakerControl, PaintError
 
@@ -23,7 +25,7 @@ APP_WORDS = {"godot": ("godot", "game engine", "scene", "gdscript", "game studio
              "material_maker": ("material maker", "texture", "material", "ptex")}
 BOOK_STEPS = ("read", "design", "build")
 RIGHTS = ("original", "licensed", "restricted", "needs_review")
-ERRORS = (GodotError, BlenderError, PaintError, ValueError)
+ERRORS = (GodotError, BlenderError, PaintError, Horde3DError, ValueError)
 
 
 class StudioError(Exception):
@@ -115,7 +117,26 @@ class StudioApps:
         for a, v in inv["apps"].items():
             v["ready"] = bool(v["path"])
             v["guide_topics"] = guide_topics(a)
+        kit = find_horde3d(self.home)
+        inv["checkers"] = {"horde3d": {"label": "Horde3D model checker", "path": kit, "ready": bool(kit)}}
         return inv
+
+    def horde3d(self) -> Horde3DControl:
+        return Horde3DControl(find_horde3d(self.home))
+
+    def horde3d_check(self, model: str = "") -> dict:
+        """Draws a .glb with the official Horde3D engine; without a model it draws its own test box. The converted
+        files and the screenshot are kept in JarvisBooks\\horde3d_checks (one folder per model, replaced each run)."""
+        from jarvis_books.paths import data_dir
+        glb = self.path(model) if model else None
+        if glb is not None and (not glb.is_file() or glb.suffix.lower() != ".glb"):
+            raise StudioError(f"{glb.name} isn't a .glb file here (export it from Blender first)")
+        work = data_dir() / "horde3d_checks" / check_folder(glb)
+        shutil.rmtree(work, ignore_errors=True)
+        ctl = self.horde3d()
+        report = ctl.check_model(glb, work) if glb else ctl.self_test(work)
+        report["model"] = str(glb) if glb else "Horde3D test box (2 x 4 x 1 m)"
+        return report
 
     def open_app(self, app: str, file: str = "") -> dict:
         if app == "godot":
@@ -298,6 +319,8 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
                               ("source", "out_dir", "name", "size")),
     "send_art_to_game": (lambda s, force=False, size=1024: s.send_art_to_game(bool(force), int(size)),
                          ("force", "size")),
+    "horde3d_check": (lambda s, model="": s.horde3d_check(model), ("model",)),
+    "horde3d_install": (lambda s, zip, sha256: install_kit(zip, sha256), ("zip", "sha256")),
     "finished_books": (lambda s: s.finished_books(), ()),
     "book_to_game": (lambda s, book, step="all", max_chapters=0, seed=1: s.book_to_game(book, step, max_chapters, seed),
                      ("book", "step", "max_chapters", "seed")),
