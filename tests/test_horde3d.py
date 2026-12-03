@@ -510,6 +510,9 @@ def test_compressed_models_are_refused_instead_of_drawn_flat(tmp_path):
         read_glb(make_glb(tmp_path / "d.glb", json_patch=draco))
     assert read_glb(make_glb(tmp_path / "t.glb", json_patch=lambda g: g.update(
         extensionsRequired=["KHR_texture_transform", "KHR_mesh_quantization"])))  # integer vertices are read
+    (m,) = read_glb(make_glb(tmp_path / "u.glb", json_patch=lambda g: g.update(
+        extensionsRequired=["KHR_materials_unlit", "KHR_texture_basisu"])))  # looks only: geometry still checked
+    assert len(m.indices) == 36 and {"KHR_materials_unlit", "KHR_texture_basisu"} <= set(m.unchecked)
 
 
 def test_quantized_skinned_models_use_their_bind_pose(tmp_path):
