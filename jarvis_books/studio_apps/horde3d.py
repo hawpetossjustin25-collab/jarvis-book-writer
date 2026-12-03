@@ -262,8 +262,7 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: O
             raise Horde3DError(f"mesh {m.name} has broken triangles")
         mirrored = [_det3(t) < 0 for t in mats]  # a mirroring transform turns a triangle inside out
         idx = [i for t in range(0, len(idx), 3)
-               for i in ((idx[t], idx[t + 2], idx[t + 1]) if sum(mirrored[j] for j in idx[t:t + 3]) >= 2
-                         else idx[t:t + 3])]
+               for i in ((idx[t], idx[t + 2], idx[t + 1]) if _turned(m, mirrored, idx[t:t + 3]) else idx[t:t + 3])]
         m.indices = idx
         if not m.normals:
             _flat_normals(m)
@@ -277,6 +276,18 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: O
                                            ("transparency", mt.get("alphaMode", "OPAQUE") != "OPAQUE")) if on]
         out.append(m)
     return out
+
+
+def _turned(m: Mesh, mirrored: list, tri: list) -> bool:
+    """Whether a triangle is inside out after its transforms. All corners mirrored (or none) decides it; a triangle
+    whose joints disagree is turned only when its face points away from its own normals (else most corners decide)."""
+    n = sum(mirrored[i] for i in tri)
+    if n in (0, 3) or not m.normals:
+        return n >= 2
+    a, b, c = (m.positions[i] for i in tri)
+    u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
+    face = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    return sum(face[k] * sum(m.normals[i][k] for i in tri) for k in range(3)) < 0
 
 
 def _triangle_list(idx: list, mode: int) -> list:
