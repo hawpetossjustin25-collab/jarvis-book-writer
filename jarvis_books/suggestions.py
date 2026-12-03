@@ -237,23 +237,25 @@ class SuggestionBox:
         return (f"{item['text']}\n\n---\nSent to Jarvis Book Writer's self-improver by Jarvis{made}.\n"
                 f"<!-- {MARK}{item['id']} -->")
 
-    def sync(self, interactive: bool = False) -> dict:
+    def sync(self, interactive: bool = False, cancel: Optional[threading.Event] = None) -> dict:
         """Send what's waiting and read back what the self-improver did. Never raises for GitHub or network
         trouble: the reason is kept on the suggestions and returned."""
         if not self._sync.acquire(blocking=False):
             return {"ok": False, "busy": True, "why": "A sync is already running."}
         try:
-            return self._sync_now(interactive)
+            return self._sync_now(interactive, cancel)
         finally:
             self._sync.release()
 
-    def _sync_now(self, interactive: bool) -> dict:
+    def _sync_now(self, interactive: bool, cancel: Optional[threading.Event] = None) -> dict:
         get = self._token or git_token
         if interactive and self._denied:  # signing in again must not hand back the account GitHub just refused
             (self._forget or forget_token)(self._denied)
             self._denied = None
         token = get(interactive)
         items = self.items()
+        if cancel is not None and cancel.is_set():  # cancelled while the browser sign-in was open: send nothing
+            return {"ok": False, "cancelled": True, "why": "The sign-in was cancelled.", "sent": 0, "items": items}
         if not token:
             why = NO_GIT if self._token is None and shutil.which("git") is None else \
                 "Not signed in to GitHub yet. Click Sign in to GitHub."

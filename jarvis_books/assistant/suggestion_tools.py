@@ -70,7 +70,7 @@ class SuggestionTools:
         box = self._box()
 
         def run(progress=None, cancel=None) -> str:  # waits for the browser sign-in: never on the window's thread
-            synced = box.sync(interactive=True)
+            synced = box.sync(interactive=True, cancel=cancel)
             return json.dumps({"ok": bool(synced.get("ok")), "why": synced.get("why", ""),
                                "suggestions": [self._shown(i) for i in synced.get("items", [])]})
         jobs = getattr(self, "jobs", None)

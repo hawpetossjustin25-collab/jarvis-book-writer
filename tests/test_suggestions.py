@@ -385,3 +385,16 @@ def test_signing_in_runs_in_the_background_not_on_the_window_thread(tools):
     r = tools.call("rsi_sign_in")
     started = tools.gate.answer(True, r["request_id"])["result"]
     assert started["started"] and started["job_id"]
+
+
+def test_a_cancelled_sign_in_sends_nothing(tmp_path, gh):
+    import threading
+    cancel = threading.Event()
+
+    def sign_in(interactive):
+        cancel.set()  # the author cancelled while the browser was open
+        return "tok"
+    box = SuggestionBox(tmp_path / "home", repo=REPO, http=gh, token=sign_in)
+    box.add("Make the caves brighter")
+    out = box.sync(interactive=True, cancel=cancel)
+    assert out["cancelled"] and out["sent"] == 0 and box.items()[0]["state"] == "unsent"
