@@ -431,3 +431,61 @@ def test_real_game_test_draws_the_box_with_horde3d(tmp_path):
         pytest.skip(c.actual)
     assert c.state == "PASSED", c.actual
     assert c.measurements["size_m"] == [2, 4, 1] and c.measurements["coverage"] > 0.05
+
+
+# ---- review fixes: sparse accessors, strips and fans, broken kit.json ----------------------------------------------
+def _raw_glb(path: Path, prims: list, accs: list, views: list, blob: bytes) -> Path:
+    blob += b"\0" * (-len(blob) % 4)
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": "M"}],
+            "meshes": [{"primitives": prims}], "buffers": [{"byteLength": len(blob)}], "bufferViews": views,
+            "accessors": accs}
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A)
+                     + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+    return path
+
+
+QUAD = [(0, 0, 0), (1, 0, 0), (0, 2, 0), (1, 2, 0)]
+
+
+def test_sparse_positions_are_applied_with_and_without_a_base_buffer(tmp_path):
+    base = b"".join(struct.pack("<3f", *p) for p in QUAD)
+    ids, vals = struct.pack("<2H", 1, 3), struct.pack("<6f", 5, 0, 0, 5, 2, 0)
+    views = [{"buffer": 0, "byteOffset": 0, "byteLength": 48}, {"buffer": 0, "byteOffset": 48, "byteLength": 4},
+             {"buffer": 0, "byteOffset": 52, "byteLength": 24}]
+    sparse = {"count": 2, "indices": {"bufferView": 1, "componentType": 5123}, "values": {"bufferView": 2}}
+    acc = {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "sparse": sparse}
+    m, = read_glb(_raw_glb(tmp_path / "s.glb", [{"attributes": {"POSITION": 0}, "mode": 5}], [acc], views,
+                           base + ids + vals))
+    assert bounds([m])[1] == pytest.approx((5, 2, 0))  # the overridden corners move the model to x = 5
+    zero = {k: v for k, v in acc.items() if k != "bufferView"}
+    m, = read_glb(_raw_glb(tmp_path / "z.glb", [{"attributes": {"POSITION": 0}, "mode": 5}], [zero], views,
+                           base + ids + vals))
+    assert bounds([m]) == (pytest.approx((0, 0, 0)), pytest.approx((5, 2, 0)))
+    bad = dict(acc, sparse=dict(sparse, count=9))
+    with pytest.raises(Horde3DError, match="sparse"):
+        read_glb(_raw_glb(tmp_path / "b.glb", [{"attributes": {"POSITION": 0}}], [bad], views, base + ids + vals))
+
+
+@pytest.mark.parametrize("mode, tris", [(5, [0, 1, 2, 1, 3, 2]), (6, [1, 2, 0, 2, 3, 0])])
+def test_triangle_strips_and_fans_are_drawn_too(tmp_path, mode, tris):
+    pos = b"".join(struct.pack("<3f", *p) for p in QUAD)
+    views = [{"buffer": 0, "byteOffset": 0, "byteLength": 48}]
+    accs = [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"}]
+    prims = [{"attributes": {"POSITION": 0}, "mode": mode}, {"attributes": {"POSITION": 0}, "mode": 1}]
+    meshes = read_glb(_raw_glb(tmp_path / "q.glb", prims, accs, views, pos))
+    assert len(meshes) == 1 and len(meshes[0].indices) == 6  # lines (mode 1) still aren't triangles
+    corners = [tuple(meshes[0].positions[i]) for i in meshes[0].indices]
+    assert corners == [QUAD[i] for i in tris]
+    assert horde3d._triangle_list([0, 1, 1, 2, 3], 5) == [1, 2, 3]  # degenerate strip joins are dropped
+
+
+def test_a_kit_with_a_broken_kit_json_keeps_the_old_kit(tmp_path):
+    dest = tmp_path / "horde3d"
+    dest.mkdir()
+    (dest / "old.txt").write_text("old")
+    z, sha = _kit_zip(tmp_path, {**GOOD_KIT, "kit.json": "{broken"})
+    with pytest.raises(Horde3DError, match="kit.json is broken"):
+        horde3d.install_kit(z, sha, dest)
+    assert (dest / "old.txt").is_file() and not dest.with_name("horde3d.new").exists()

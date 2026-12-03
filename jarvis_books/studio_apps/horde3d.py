@@ -24,6 +24,7 @@ ENV = ("JARVIS_HORDE3D", "INSANEPRIME_HORDE3D")
 EXE = ".exe" if sys.platform == "win32" else ""
 SIZE_TOL = 0.01  # 1% of the model's largest side
 MAX_GLB = 256 * 1024 * 1024
+TRIANGLE_MODES = (4, 5, 6)  # triangles, strips, fans
 MAX_ELEMENTS = 4_000_000  # per accessor; elements never overlap, so the file size bounds them too
 COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 FORMATS = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
@@ -77,23 +78,50 @@ def _mul(a: list, b: list) -> list:
     return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
 
 
-def _accessor(gltf: dict, binary: bytes, index: int) -> list:
+def _elements(gltf: dict, binary: bytes, index: int, view_i, offset, fmt: str, n: int, count: int) -> list:
     try:
-        acc = gltf["accessors"][index]
-        view = gltf["bufferViews"][acc["bufferView"]]
-        n, count = COMPONENTS[acc["type"]], int(acc["count"])
-        fmt = FORMATS[acc["componentType"]]
-    except (KeyError, IndexError, TypeError) as e:
+        view = gltf["bufferViews"][view_i]
+        start = view.get("byteOffset", 0) + int(offset)
+    except (KeyError, IndexError, TypeError, ValueError) as e:
         raise Horde3DError(f"the model's accessor {index} is broken ({e})") from None
     size = struct.calcsize(fmt)
     stride = view.get("byteStride") or size * n
-    start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
     if not isinstance(stride, int) or stride < size * n or count > MAX_ELEMENTS:
         raise Horde3DError(f"the model's accessor {index} has a bad stride or too many elements")
-    if count < 0 or start + stride * max(count - 1, 0) + size * n > len(binary):
+    if count < 0 or start < 0 or start + stride * max(count - 1, 0) + size * n > len(binary):
         raise Horde3DError(f"the model's accessor {index} runs past the end of its data")
-    out = [struct.unpack_from(f"<{n}{fmt}", binary, start + i * stride) for i in range(count)]
+    return [struct.unpack_from(f"<{n}{fmt}", binary, start + i * stride) for i in range(count)]
+
+
+def _accessor(gltf: dict, binary: bytes, index: int) -> list:
+    """One accessor's elements, with glTF sparse overrides applied (no bufferView means all zeros before them)."""
+    try:
+        acc = gltf["accessors"][index]
+        n, count = COMPONENTS[acc["type"]], int(acc["count"])
+        fmt = FORMATS[acc["componentType"]]
+        sparse = acc.get("sparse")
+        if sparse:
+            k, si, sv = int(sparse["count"]), sparse["indices"], sparse["values"]
+            ifmt = FORMATS[si["componentType"]]
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise Horde3DError(f"the model's accessor {index} is broken ({e})") from None
+    if count < 0 or count > MAX_ELEMENTS:
+        raise Horde3DError(f"the model's accessor {index} has a bad stride or too many elements")
+    if "bufferView" in acc:
+        out = _elements(gltf, binary, index, acc["bufferView"], acc.get("byteOffset", 0), fmt, n, count)
+    else:
+        out = [(0,) * n] * count
+    if sparse:
+        if not 0 < k <= count or ifmt not in "BHI":
+            raise Horde3DError(f"the model's accessor {index} has broken sparse data")
+        ids = _elements(gltf, binary, index, si.get("bufferView"), si.get("byteOffset", 0), ifmt, 1, k)
+        vals = _elements(gltf, binary, index, sv.get("bufferView"), sv.get("byteOffset", 0), fmt, n, k)
+        for (i,), v in zip(ids, vals):
+            if i >= count:
+                raise Horde3DError(f"the model's accessor {index} has broken sparse data")
+            out[i] = v
     if acc.get("normalized") and fmt != "f":
+        size = struct.calcsize(fmt)
         top = float(2 ** (8 * size - (0 if fmt.isupper() else 1)) - 1)
         out = [tuple(max(v / top, -1.0) for v in t) for t in out]
     return out
@@ -145,7 +173,8 @@ def read_glb(path: str | Path) -> list[Mesh]:
 def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str) -> list[Mesh]:
     out = []
     for k, prim in enumerate(gltf["meshes"][index].get("primitives", [])):
-        if prim.get("mode", 4) != 4 or "POSITION" not in prim.get("attributes", {}):
+        mode = prim.get("mode", 4)
+        if mode not in TRIANGLE_MODES or "POSITION" not in prim.get("attributes", {}):
             continue
         a = prim["attributes"]
         pos = _accessor(gltf, binary, a["POSITION"])
@@ -160,6 +189,7 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str) -> list
         if "TEXCOORD_0" in a:
             m.uvs = [(u, 1.0 - v) for u, v in _accessor(gltf, binary, a["TEXCOORD_0"])]  # COLLADA's V points up
         idx = [t[0] for t in _accessor(gltf, binary, prim["indices"])] if "indices" in prim else list(range(len(pos)))
+        idx = _triangle_list(idx, mode)
         if len(idx) % 3 or any(i >= len(pos) for i in idx):
             raise Horde3DError(f"mesh {m.name} has broken triangles")
         if _det3(world) < 0:  # a mirroring transform turns the triangles inside out
@@ -177,6 +207,17 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str) -> list
                                            ("transparency", mt.get("alphaMode", "OPAQUE") != "OPAQUE")) if on]
         out.append(m)
     return out
+
+
+def _triangle_list(idx: list, mode: int) -> list:
+    """Triangle strips (mode 5) and fans (mode 6) as a plain list, in glTF's winding; degenerate joins are dropped."""
+    if mode == 4:
+        return idx
+    if mode == 5:
+        tris = [(idx[i], idx[i + 1 + i % 2], idx[i + 2 - i % 2]) for i in range(len(idx) - 2)]
+    else:
+        tris = [(idx[i + 1], idx[i + 2], idx[0]) for i in range(len(idx) - 2)]
+    return [v for t in tris if len(set(t)) == 3 for v in t]
 
 
 def _det3(m: list) -> float:
@@ -397,6 +438,13 @@ def install_kit(zip_path: str | Path, sha256: str, dest: Optional[Path] = None) 
     if not all((new / f"{n}{EXE}").is_file() for n in ("h3dcheck", "ColladaConv")):
         shutil.rmtree(new, ignore_errors=True)
         raise Horde3DError("the kit has no h3dcheck or ColladaConv for this computer")
+    try:
+        kit = json.loads((new / "kit.json").read_text()) if (new / "kit.json").is_file() else {}
+        if not isinstance(kit, dict):
+            raise ValueError("not an object")
+    except (ValueError, UnicodeDecodeError) as e:
+        shutil.rmtree(new, ignore_errors=True)
+        raise Horde3DError(f"the kit's kit.json is broken ({e})") from None
     if not sys.platform == "win32":
         for n in ("h3dcheck", "ColladaConv"):
             (new / n).chmod(0o755)
@@ -410,5 +458,4 @@ def install_kit(zip_path: str | Path, sha256: str, dest: Optional[Path] = None) 
             old.rename(dest)
         raise
     shutil.rmtree(old, ignore_errors=True)
-    kit = json.loads((dest / "kit.json").read_text()) if (dest / "kit.json").is_file() else {}
     return {"ok": True, "kit": str(dest), "horde3d": kit.get("horde3d"), "commit": kit.get("commit")}
