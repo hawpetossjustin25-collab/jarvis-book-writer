@@ -510,3 +510,45 @@ def test_compressed_models_are_refused_instead_of_drawn_flat(tmp_path):
         read_glb(make_glb(tmp_path / "d.glb", json_patch=draco))
     assert read_glb(make_glb(tmp_path / "t.glb", json_patch=lambda g: g.update(
         extensionsRequired=["KHR_texture_transform", "KHR_mesh_quantization"])))  # integer vertices are read
+
+
+def test_quantized_skinned_models_use_their_bind_pose(tmp_path):
+    """KHR_mesh_quantization: a skinned mesh dequantizes through its inverse bind matrices, not its node."""
+    pb = b"".join(struct.pack("<3h", *(100 * c for c in p)) for p in CUBE)
+    pb += b"\0" * (-len(pb) % 4)
+    ib = struct.pack(f"<{len(TRIS)}H", *TRIS)
+    jb = struct.pack("<4B", 0, 0, 0, 0) * 8
+    wb = struct.pack("<4f", 1, 0, 0, 0) * 8
+    ibm = struct.pack("<16f", 0.01, 0, 0, 0, 0, 0.02, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1)  # column-major
+    parts, views, off = [pb, ib, jb, wb, ibm], [], 0
+    for b in parts:
+        views.append({"buffer": 0, "byteOffset": off, "byteLength": len(b)})
+        off += len(b)
+    blob = b"".join(parts)
+    accs = [{"bufferView": 0, "componentType": 5122, "count": 8, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": len(TRIS), "type": "SCALAR"},
+            {"bufferView": 2, "componentType": 5121, "count": 8, "type": "VEC4"},
+            {"bufferView": 3, "componentType": 5126, "count": 8, "type": "VEC4"},
+            {"bufferView": 4, "componentType": 5126, "count": 1, "type": "MAT4"}]
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1]}],
+            "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],
+            "nodes": [{"mesh": 0, "skin": 0, "scale": [50, 50, 50]}, {"name": "Root", "translation": [0, 3, 0]}],
+            "skins": [{"joints": [1], "inverseBindMatrices": 4}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 2, "WEIGHTS_0": 3}, "indices": 1}]}],
+            "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accs}
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    p = tmp_path / "skinned.glb"
+    p.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A)
+                  + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+    (m,) = read_glb(p)
+    xs, ys, zs = zip(*m.positions)
+    assert tuple(round(v, 6) for v in (min(xs), max(xs), min(zs), max(zs))) == (-1, 1, -1, 1)  # 100 * 0.01, the node's scale of 50 is ignored
+    assert (round(min(ys), 6), round(max(ys), 6)) == (1, 5)  # 100 * 0.02 around the joint at y = 3
+    gltf["skins"][0]["joints"] = [7]
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    p.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A)
+                  + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+    with pytest.raises(Horde3DError, match="skin 0 is broken"):
+        read_glb(p)
