@@ -489,3 +489,15 @@ def test_a_kit_with_a_broken_kit_json_keeps_the_old_kit(tmp_path):
     with pytest.raises(Horde3DError, match="kit.json is broken"):
         horde3d.install_kit(z, sha, dest)
     assert (dest / "old.txt").is_file() and not dest.with_name("horde3d.new").exists()
+
+
+def test_sparse_values_past_their_buffer_view_are_refused(tmp_path):
+    base = b"".join(struct.pack("<3f", *p) for p in QUAD)
+    ids, vals = struct.pack("<2H", 1, 3), struct.pack("<6f", 5, 0, 0, 5, 2, 0)
+    views = [{"buffer": 0, "byteOffset": 0, "byteLength": 48}, {"buffer": 0, "byteOffset": 48, "byteLength": 4},
+             {"buffer": 0, "byteOffset": 52, "byteLength": 12}]  # room for one value, not two
+    sparse = {"count": 2, "indices": {"bufferView": 1, "componentType": 5123}, "values": {"bufferView": 2}}
+    acc = {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "sparse": sparse}
+    with pytest.raises(Horde3DError, match="runs past the end"):
+        read_glb(_raw_glb(tmp_path / "s.glb", [{"attributes": {"POSITION": 0}, "mode": 5}], [acc], views,
+                          base + ids + vals))

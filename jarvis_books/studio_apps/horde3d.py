@@ -88,7 +88,8 @@ def _elements(gltf: dict, binary: bytes, index: int, view_i, offset, fmt: str, n
     stride = view.get("byteStride") or size * n
     if not isinstance(stride, int) or stride < size * n or count > MAX_ELEMENTS:
         raise Horde3DError(f"the model's accessor {index} has a bad stride or too many elements")
-    if count < 0 or start < 0 or start + stride * max(count - 1, 0) + size * n > len(binary):
+    span = stride * max(count - 1, 0) + size * n
+    if count < 0 or start < 0 or start + span > len(binary) or int(offset) + span > view.get("byteLength", span):
         raise Horde3DError(f"the model's accessor {index} runs past the end of its data")
     return [struct.unpack_from(f"<{n}{fmt}", binary, start + i * stride) for i in range(count)]
 
