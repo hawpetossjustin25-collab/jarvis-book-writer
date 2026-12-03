@@ -501,3 +501,12 @@ def test_sparse_values_past_their_buffer_view_are_refused(tmp_path):
     with pytest.raises(Horde3DError, match="runs past the end"):
         read_glb(_raw_glb(tmp_path / "s.glb", [{"attributes": {"POSITION": 0}, "mode": 5}], [acc], views,
                           base + ids + vals))
+
+
+def test_compressed_models_are_refused_instead_of_drawn_flat(tmp_path):
+    def draco(g):
+        g["extensionsRequired"] = g["extensionsUsed"] = ["KHR_draco_mesh_compression"]
+    with pytest.raises(Horde3DError, match="KHR_draco_mesh_compression.*without mesh compression"):
+        read_glb(make_glb(tmp_path / "d.glb", json_patch=draco))
+    assert read_glb(make_glb(tmp_path / "t.glb", json_patch=lambda g: g.update(
+        extensionsRequired=["KHR_texture_transform"])))
