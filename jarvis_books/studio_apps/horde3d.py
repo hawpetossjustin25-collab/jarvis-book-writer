@@ -291,7 +291,12 @@ def _turned(raw: list, moved: list, mats: list, mirrored: list, tri: list) -> bo
     face0 = _cross(*(raw[i] for i in tri))
     if n in (0, 3) or not any(face0):
         return n >= 2
-    carried = [sum(_normal_matrix(mats[i])[r][c] * face0[c] for i in tri for c in range(3)) for r in range(3)]
+    carried = [0.0, 0.0, 0.0]
+    for i in tri:  # each corner's direction counts once, however much its joint stretches it
+        nm = _normal_matrix(mats[i])
+        d = [sum(nm[r][c] * face0[c] for c in range(3)) for r in range(3)]
+        ln = math.sqrt(sum(x * x for x in d)) or 1.0
+        carried = [carried[r] + d[r] / ln for r in range(3)]
     return sum(f * w for f, w in zip(_cross(*(moved[i] for i in tri)), carried)) < 0
 
 
