@@ -379,3 +379,9 @@ def test_an_offline_suggestion_is_kept_for_later(tools, gh):
 def test_suggestion_words_offer_the_suggestion_tools(tools):
     names = [d["name"] for d in tools.select("send a suggestion to your self-improver")]
     assert "rsi_suggest" in names
+
+
+def test_signing_in_runs_in_the_background_not_on_the_window_thread(tools):
+    r = tools.call("rsi_sign_in")
+    started = tools.gate.answer(True, r["request_id"])["result"]
+    assert started["started"] and started["job_id"]

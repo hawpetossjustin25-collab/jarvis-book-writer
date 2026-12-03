@@ -589,3 +589,48 @@ def test_a_removed_goal_and_a_green_repair_arent_carried_on_and_goals_come_befor
     ids = [c.id for c in eng.candidates((0, ""))]
     assert "goal:0000000000" not in ids and "tests:1111111111" not in ids
     assert ids[-1] == "idea:2222222222" and ids[0].startswith("goal:")
+
+
+def test_a_revoked_key_is_skipped_for_the_backup_key():
+    seen = []
+
+    def http(method, url, body, headers):
+        key = headers["x-goog-api-key"]
+        if key == "sk-revoked":
+            seen.append(("revoked", method))
+            return 400, b'{"error": {"status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}}'
+        if method == "GET":
+            return 200, json.dumps({"models": _models("gemini-2.5-flash")}).encode()
+        seen.append(("good", method))
+        return 200, json.dumps({"candidates": [{"content": {"parts": [{"text": "{\"ok\": 1}"}]}}]}).encode()
+    g = llm.Gemini(["sk-revoked", "sk-good"], http=http, sleep=lambda s: None)
+    assert g.json("s", "p", {}) == {"ok": 1} and g.json("s", "p", {}) == {"ok": 1}
+    assert seen == [("revoked", "GET"), ("good", "POST"), ("good", "POST")] and g.calls == 2
+    dead = llm.Gemini(["sk-revoked"], http=http, sleep=lambda s: None)
+    with pytest.raises(llm.LLMError) as e:
+        dead.json("s", "p", {})
+    assert e.value.kind == "off"
+
+
+def test_tests_cant_write_the_runners_step_outputs(monkeypatch):
+    for name in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
+        monkeypatch.setenv(name, "/tmp/x")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "me/calc")
+    env = engine.scrubbed_env()
+    assert not {"GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"} & set(env)
+    assert env["GITHUB_REPOSITORY"] == "me/calc"
+
+
+def test_ideas_keep_taking_turns_with_scouting_after_fifty_rounds(repo, tmp_path):
+    e = make(repo, FakeLLM([SUB_OK]), tmp_path)
+    state = e.state_path
+    e.state["runs"] = [{"at": 1, "result": "nothing", "candidate": None, "summary": ""}] * 50
+    e.state["rounds"] = 51
+    called = []
+    monkey = lambda: called.append("scout")
+    e.scout_candidate = monkey
+    e.cfg.goals.clear()
+    e.run()
+    assert called == []  # round 51 is odd: Gemini's own idea, not GitHub scouting
+    saved = json.loads(state.read_text())
+    assert saved["rounds"] == 52 and len(saved["runs"]) == 50

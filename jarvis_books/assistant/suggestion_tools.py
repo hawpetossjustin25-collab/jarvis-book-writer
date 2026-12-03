@@ -4,6 +4,7 @@ while offline or signed out goes out on the next send. Mixed into the ToolBox; t
 jarvis_books.suggestions."""
 from __future__ import annotations
 
+import json
 from typing import Optional
 
 from jarvis_books.paths import data_dir
@@ -66,6 +67,14 @@ class SuggestionTools:
                 "why": "" if synced.get("ok") else synced.get("why", "")}
 
     def _t_rsi_sign_in(self) -> dict:
-        synced = self._box().sync(interactive=True)
-        return {"ok": bool(synced.get("ok")), "why": synced.get("why", ""),
-                "suggestions": [self._shown(i) for i in synced.get("items", [])]}
+        box = self._box()
+
+        def run(progress=None, cancel=None) -> str:  # waits for the browser sign-in: never on the window's thread
+            synced = box.sync(interactive=True)
+            return json.dumps({"ok": bool(synced.get("ok")), "why": synced.get("why", ""),
+                               "suggestions": [self._shown(i) for i in synced.get("items", [])]})
+        jobs = getattr(self, "jobs", None)
+        if jobs is None:
+            return json.loads(run())
+        job = jobs.submit("suggestions", "Sign in to GitHub for suggestions", run)
+        return {"started": True, "job_id": job.id, "next": "finish the GitHub sign-in in the browser; check job_status"}
