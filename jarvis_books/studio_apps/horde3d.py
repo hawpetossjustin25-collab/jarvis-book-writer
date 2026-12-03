@@ -24,7 +24,7 @@ ENV = ("JARVIS_HORDE3D", "INSANEPRIME_HORDE3D")
 EXE = ".exe" if sys.platform == "win32" else ""
 SIZE_TOL = 0.01  # 1% of the model's largest side
 MAX_GLB = 256 * 1024 * 1024
-SUPPORTED_EXTENSIONS = ("KHR_materials_emissive_strength", "KHR_texture_transform")
+SUPPORTED_EXTENSIONS = ("KHR_materials_emissive_strength", "KHR_mesh_quantization", "KHR_texture_transform")
 TRIANGLE_MODES = (4, 5, 6)  # triangles, strips, fans
 MAX_ELEMENTS = 4_000_000  # per accessor; elements never overlap, so the file size bounds them too
 COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}

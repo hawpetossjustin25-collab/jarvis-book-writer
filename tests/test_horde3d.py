@@ -509,4 +509,4 @@ def test_compressed_models_are_refused_instead_of_drawn_flat(tmp_path):
     with pytest.raises(Horde3DError, match="KHR_draco_mesh_compression.*without mesh compression"):
         read_glb(make_glb(tmp_path / "d.glb", json_patch=draco))
     assert read_glb(make_glb(tmp_path / "t.glb", json_patch=lambda g: g.update(
-        extensionsRequired=["KHR_texture_transform"])))
+        extensionsRequired=["KHR_texture_transform", "KHR_mesh_quantization"])))  # integer vertices are read
