@@ -24,7 +24,8 @@ FAIL_LIMIT = 2  # a candidate that failed twice waits COOL_DOWN_S before it's tr
 COOL_DOWN_S = 7 * 86400
 SECRET = re.compile(r"AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_\-]{30,}|gh[pousr]_[0-9A-Za-z]{30,}|github_pat_\w{30,}|"
                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abpr]-[0-9A-Za-z-]{10,}|sk-[0-9A-Za-z]{32,}")
-SCRUB = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|ACTIONS_RUNTIME|ACTIONS_ID_TOKEN|ACTIONS_CACHE", re.I)
+SCRUB = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|ACTIONS_RUNTIME|ACTIONS_ID_TOKEN|ACTIONS_CACHE"
+                   r"|^GITHUB_(?:OUTPUT|ENV|PATH|STATE|STEP_SUMMARY)$", re.I)  # tests can't steer the later CI jobs
 RSI_AUTHOR = {"GIT_AUTHOR_NAME": "Jarvis RSI", "GIT_AUTHOR_EMAIL": "rsi@users.noreply.github.com",
               "GIT_COMMITTER_NAME": "Jarvis RSI", "GIT_COMMITTER_EMAIL": "rsi@users.noreply.github.com"}
 
@@ -169,6 +170,7 @@ class Engine:
     def save_state(self, outcome: Outcome) -> None:
         if not self.state_path:
             return
+        self.state["rounds"] = self.state.get("rounds", len(self.state["runs"])) + 1
         self.state["runs"] = (self.state["runs"] + [{"at": int(self.now()), "result": outcome.result,
                                                       "candidate": (outcome.candidate or {}).get("id"),
                                                       "summary": outcome.summary[:300]}])[-50:]
@@ -365,7 +367,7 @@ class Engine:
             repo_map = self.repo_map(where)
             docs = self._files_text(where, self.cfg.always_read, self._budget() // 6)
             if not cands:
-                runs = len(self.state["runs"])
+                runs = self.state.get("rounds", len(self.state["runs"]))  # "runs" keeps only the last 50
                 scouted = self.scout_candidate() if runs % 2 == 0 else None
                 cands = [scouted] if scouted else [self.idea_candidate(repo_map, docs)]
                 if cands[0].kind == "idea" and self._cooling(cands[0].id):
