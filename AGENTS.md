@@ -186,6 +186,12 @@ It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1
   changes need a yes, running code inside Godot or Blender is System. Material Maker needs a GPU (Vulkan or
   OpenGL 3); on a headless machine its export fails and says so. Tests: tests/test_studio_apps.py (real Godot
   and Blender runs where installed).
+- **Horde3D model checker** (`studio_apps/horde3d.py`, tools `horde3d_check` (Safe) and `horde3d_install`
+  (System)): the official Horde3D v2.1.0 engine as an extra check next to Godot. A .glb is written as COLLADA,
+  converted by Horde3D's ColladaConv and drawn by `h3dcheck` (built by InsanePrime's `horde3d/build_kit.py`; CI
+  there keeps the Windows kit as the `horde3d-kit-win-x64` artifact). The kit is shared with InsanePrime in
+  `%LOCALAPPDATA%\InsanePrimeStudio\horde3d` (or `JARVIS_HORDE3D`). Game Tests' Horde3D adapter draws a 2 x 4 x 1 m
+  box and passes only when it loads cleanly, is drawn lit and has that size. Tests: tests/test_horde3d.py.
 - **Self-fixing** (`assistant/self_fix.py`): an "I can't" answer from Jarvis or a failed Agent S task starts an
   upgrade (upgrade.py) that finds the missing code and builds it until the full suite passes; a limit that stops
   Justin twice starts an upgrade that removes or loosens it. Counts are in meta `self_fix.blocks`; one upgrade

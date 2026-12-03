@@ -8,7 +8,6 @@ successful export doesn't mean a successful import. An app that isn't installed,
 BLOCKED with the reason, never passed."""
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import tempfile
@@ -19,6 +18,7 @@ from jarvis_books.quality import assets as A
 from jarvis_books.quality.checks import Check
 from jarvis_books.studio_apps.blender import BlenderControl, BlenderError
 from jarvis_books.studio_apps.godot import GodotControl, GodotError
+from jarvis_books.studio_apps.horde3d import Horde3DControl, Horde3DError, find_horde3d
 from jarvis_books.studio_apps.locate import find_app
 from jarvis_books.studio_apps.paint import KritaControl, MaterialMakerControl, PaintError
 
@@ -128,8 +128,7 @@ class Adapters:
         if picked and Path(picked).is_file():
             return str(picked)
         if app == "horde3d":
-            p = os.environ.get("JARVIS_HORDE3D")
-            return p if p and Path(p).exists() else None
+            return find_horde3d(self.home)
         return find_app(app, self.home)
 
     def installed(self) -> dict:
@@ -255,12 +254,25 @@ class Adapters:
 
     # ---- Horde3D ----------------------------------------------------------------------------------------------------
     def _horde3d(self) -> Check:
-        expected = "Horde3D builds and renders a test scene"
-        p = self.path("horde3d")
-        if not p:
-            return _blocked(expected, "Horde3D isn't installed on this computer (set JARVIS_HORDE3D to its folder)")
-        return _blocked(expected, f"Horde3D is at {p}, but it is a C++ library with no command-line renderer, so "
-                        "Jarvis can't drive it yet", app=p)
+        expected = ("Horde3D converts a 2 x 4 x 1 m box with ColladaConv, loads it without errors and draws it lit, at "
+                    "the same size")
+        kit = self.path("horde3d")
+        if not kit:
+            return _blocked(expected, "Horde3D isn't installed on this computer (the InsanePrime Horde3D kit, or set "
+                            "JARVIS_HORDE3D to its folder)")
+        with self._tmp() as tmp:
+            try:
+                r = Horde3DControl(kit, timeout_s=300).self_test(Path(tmp))
+            except Horde3DError as exc:
+                return Check("FAILED", expected, str(exc), logs=str(exc), repair="")
+        if r.get("no_gpu"):
+            return _blocked(expected, f"Horde3D can't draw without an OpenGL 2 screen here: {r.get('why')}", app=kit)
+        problems = [] if r.get("ok") else [r.get("why") or "Horde3D's check failed"]
+        problems += [f"Horde3D: {e}" for e in (r.get("errors") or [])[:4]]
+        return A._verdict(expected, problems, [], f"drew {r.get('triangles')} triangles at {r.get('size')} m, "
+                          f"{r.get('coverage', 0):.0%} of the picture, brightness {r.get('brightness', 0):.2f}",
+                          app=kit, device=r.get("device"), size_m=r.get("size"), coverage=r.get("coverage"),
+                          brightness=r.get("brightness"))
 
     # ---- the pipeline -----------------------------------------------------------------------------------------------
     def pipeline(self) -> Check:
