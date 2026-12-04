@@ -696,3 +696,18 @@ def test_line_ends_are_the_same_on_windows_and_never_count_as_a_change(game):
     d = drafts.propose(game, "design/story.md", "# Story\nLine one.\nLine two.\n")
     drafts.apply(game, d["draft"])
     assert (game.root / "design/story.md").read_bytes() == b"# Story\nLine one.\nLine two.\n"
+
+
+def test_saving_a_draft_never_follows_a_link_left_in_the_folder(tmp_path):
+    from jarvis_books.insaneprime.drafts import _write_json
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    target = tmp_path / "game" / "notes" / "tasks.json"
+    target.parent.mkdir(parents=True)
+    try:
+        (target.parent / "tasks.json.tmp").symlink_to(outside)
+    except OSError:
+        pytest.skip("this computer can't make links")
+    _write_json(target, '{"tasks": []}')
+    assert outside.read_text() == "keep me" and target.read_text() == '{"tasks": []}'
+    assert not [p for p in target.parent.iterdir() if p.name.startswith(".tasks.json.")]

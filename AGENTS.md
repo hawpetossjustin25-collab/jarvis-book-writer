@@ -109,6 +109,18 @@ old file kept in notes/backups. `guides/game_making.md` holds the lessons. Tools
 the workspace. Draft paths are judged after resolving `..` and links, and everything under notes/ must stay inside
 the game. `insaneprime_check` is Outside world because Godot's import runs project code. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
 
+## InsanePrime program (its own window)
+
+Justin also asked for InsanePrime as its own program (https://github.com/hawpetossjustin25-collab/insaneprime,
+installed in `%LOCALAPPDATA%\InsanePrimeStudio\app`, icon "InsanePrime Game Studio" on the OneDrive desktop) while
+the tab stays here, and for Jarvis to control it from Book Writer. `insaneprime/program.py` (`InsanePrimeProgram`)
+reads the program's `%LOCALAPPDATA%\InsanePrime\control.json` (port + a fresh key each start), calls its control
+API on 127.0.0.1 and starts it hidden (`-m insaneprime --background`) when it isn't running. Tools:
+`assistant/insaneprime_app_tools.py` (`insaneprime_app_*`, levels in permissions.py; play-tests and checks run as
+jobs). The program asks Jarvis's brain through the NEXUS API with the `game`-role key `JarvisBooks\nexus_insaneprime.key`
+that the Studio makes at start. Tests: tests/test_insaneprime_program.py (a real control API test runs when the
+InsanePrime checkout sits next to this one, or `INSANEPRIME_SRC` points to it).
+
 ## Tell Jarvis queue and plan gate
 
 All of Jarvis's bigger jobs (books, upgrades, research, computer jobs) go through one persistent queue: the

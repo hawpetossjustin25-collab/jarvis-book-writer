@@ -102,6 +102,14 @@ TOOL_LEVELS = MappingProxyType({
     "insaneprime_run": OUTSIDE, "insaneprime_open_art": OUTSIDE,
     "insaneprime_tell": SAFE, "insaneprime_queue": READ, "insaneprime_work": SAFE, "insaneprime_checkpoint": SAFE,
     "insaneprime_work_plan": SAFE, "insaneprime_work_review": SAFE, "insaneprime_check_updates": READ,
+    # the InsanePrime program (its own window), controlled from Book Writer
+    "insaneprime_app_status": READ, "insaneprime_app_games": READ, "insaneprime_app_game": READ,
+    "insaneprime_app_plan": READ, "insaneprime_app_changes": READ, "insaneprime_app_change": READ,
+    "insaneprime_app_queue": READ, "insaneprime_app_playtests": READ, "insaneprime_app_output": READ,
+    "insaneprime_app_show": SAFE, "insaneprime_app_tell": SAFE, "insaneprime_app_propose_change": SAFE,
+    "insaneprime_app_reject_change": SAFE, "insaneprime_app_new": CHANGE, "insaneprime_app_apply_change": CHANGE,
+    "insaneprime_app_save_plan": CHANGE, "insaneprime_app_open_godot": OUTSIDE, "insaneprime_app_open_art": OUTSIDE,
+    "insaneprime_app_run": OUTSIDE, "insaneprime_app_check": OUTSIDE, "insaneprime_app_playtest": OUTSIDE,
     # Jarvis's own work queue and plan gate (books, upgrades, research, computer jobs)
     "jarvis_tell": SAFE, "jarvis_queue": READ, "jarvis_work": SAFE, "jarvis_checkpoint": SAFE,
     "jarvis_work_plan": SAFE, "jarvis_work_review": SAFE,
