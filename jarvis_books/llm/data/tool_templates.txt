@@ -752,3 +752,26 @@ game_tests_library | show [me] the test library
 game_tests_library | which tests are protected
 game_tests_drill | run a dark rsi drill
 game_tests_drill | test [the|dark] rsi repair loop
+# ---- ai tutor
+tutor_courses | [show|list] my [tutor|] courses
+tutor_courses | what am i learning [with the tutor|]
+tutor_courses | how far am i in my [tutor|] courses
+tutor_start | [teach me|i want to learn|start a course on] {subject:subject}
+tutor_start | teach me {subject:subject} so i can {goal:tgoal}
+tutor_start | start an [advanced|expert] course on {subject:subject} | {"level": "advanced"}
+tutor_start | i know a bit about {subject:subject}, teach me more | {"level": "intermediate"}
+tutor_start | teach me {subject:subject} without looking it up | {"research": false}
+tutor_lesson | [teach me|give me] the next lesson [in|on|of] {course:subject}
+tutor_lesson | [teach me|show me] lesson {number:n} of {course:subject}
+tutor_lesson | teach lesson {number:n} of {course:subject} again | {"fresh": true}
+tutor_answer | my answer to [question|quiz question] {question:tqid} is {answer:tanswer}
+tutor_answer | for question {question:tqid} [i say|the answer is] {answer:tanswer}
+tutor_ask | in [my|the] {course:subject} course, {question:tquestion}
+tutor_ask | ask the [tutor|teacher] about {course:subject}: {question:tquestion}
+tutor_ask | look it up: in {course:subject}, {question:tquestion} | {"research": true}
+tutor_research | research more for [my|the] {course:subject} course
+tutor_research | [look up|find] more about {query:tquestion} for {course:subject}
+tutor_sources | [show|list] the sources for [my|the] {course:subject} course
+tutor_sources | where did the [tutor|teacher] learn {course:subject} from
+tutor_delete | delete [my|the] {course:subject} course
+tutor_delete | [remove|drop] the {course:subject} [course|lessons] from the tutor
