@@ -671,13 +671,16 @@ class _Source:
     def __init__(self, state=None):
         from PyQt6.QtMultimedia import QAudio
         self._state = state or QAudio.State.ActiveState
-        self.stopped = False
+        self.stopped = self.deleted = False
 
     def state(self):
         return self._state
 
     def stop(self):
         self.stopped = True
+
+    def deleteLater(self):
+        self.deleted = True
 
 
 def _watched_bridge(opens):
@@ -701,7 +704,7 @@ def test_a_mic_that_went_quiet_after_sleep_is_opened_again(qapp):
     bridge._check_mic(now=100.0 + voice_bridge.MIC_STALL_S - 1)
     assert bridge.source is old and not old.stopped  # still sending: left alone
     bridge._check_mic(now=100.0 + voice_bridge.MIC_STALL_S + 1)
-    assert old.stopped and bridge.source is new
+    assert old.stopped and old.deleted and bridge.source is new
 
 
 def test_a_mic_windows_stopped_is_opened_again_at_once(qapp):

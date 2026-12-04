@@ -208,6 +208,7 @@ class VoiceBridge(QObject):
             log.warning("microphone sent nothing for %.0f s (%s); opening it again", now - self._mic_seen,
                         "stopped" if stopped else "silent")
             self.source.stop()
+            self.source.deleteLater()  # parented to the bridge, so dropping it alone would keep it alive
             self.source = self.mic_io = None
         try:
             self._open_mic()
@@ -228,6 +229,7 @@ class VoiceBridge(QObject):
         for dev in (self.source, self.sink):
             if dev is not None:
                 dev.stop()
+                dev.deleteLater()
         self.source = self.sink = None
         self.mic_io = self.sink_io = None
         self._out.clear()
