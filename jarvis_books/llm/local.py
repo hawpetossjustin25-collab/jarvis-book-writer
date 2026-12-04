@@ -477,7 +477,9 @@ class LocalEngine:
         self._tools_sent = tools
         return tools
 
-    def build(self, request: LLMRequest) -> dict:
+    def build(self, request: LLMRequest, trimmed: Optional[list] = None) -> dict:
+        """The request's payload; the prompt sections cut or left out to fit go in trimmed (dropped ones as
+        'dropped:<name>', like the engine reports them)."""
         if self.fit_request:
             self._fit_context(request)
         cpt = self.chars_per_token
@@ -508,6 +510,8 @@ class LocalEngine:
                 raise LLMError(f"{self.label} has room for about {budget_in} tokens with the memory free on this "
                                f"computer right now, and this needs about {used + must}; closing other "
                                f"programs frees more", kind="too_big")
+            if trimmed is not None:
+                trimmed += fit.trimmed + [f"dropped:{d}" for d in fit.dropped]
             contents.append({"role": "user", "parts": [{"text": fit.text}]})
         if not contents:
             raise LLMError("empty request", kind="invalid")
@@ -530,7 +534,8 @@ class LocalEngine:
         if not self.available and not self.initialize():
             raise LLMError(self.problem, kind="unavailable")
         with self._lock:  # one request at a time: a small CPU gets slower, not faster, with two
-            payload = self.build(request)
+            trimmed: list[str] = []
+            payload = self.build(request, trimmed)
             for attempt in (1, 2):
                 start = time.perf_counter()
                 try:
@@ -568,7 +573,7 @@ class LocalEngine:
                 return LLMResponse(text=text, model=f"{self.label} ({self.model})", data=data, function_calls=calls,
                                    content={"role": "model", "parts": parts},
                                    finish_reason=body.get("done_reason"), prompt_tokens=body.get("prompt_eval_count"),
-                                   output_tokens=body.get("eval_count"), latency_s=latency, attempts=attempt)
+                                   output_tokens=body.get("eval_count"), latency_s=latency, attempts=attempt, trimmed=trimmed)
         raise LLMError("generation failed", kind="unknown")
 
     def _measure(self, body: dict) -> None:

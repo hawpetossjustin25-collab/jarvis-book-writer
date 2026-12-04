@@ -104,6 +104,14 @@ def test_requests_fit_the_free_plan():
     assert [t["function"]["name"] for t in short["tools"]] == ["t0", "t1", "t2"]
 
 
+def test_the_reply_says_which_prompt_sections_were_left_out_to_fit():
+    from jarvis_books.llm.models import PromptSection
+    eng = GroqEngine(lambda: "gsk_test", session=Session(ok("fine")), input_tokens=1000)
+    sections = [PromptSection("first", "a " * 200, priority=60), PromptSection("second", "b " * 20000, priority=50)]
+    resp = eng.generate(LLMRequest(role="chat", instruction="answer", sections=sections))
+    assert resp.text == "fine" and "dropped:second" in resp.trimmed and "dropped:first" not in resp.trimmed
+
+
 def test_json_answers_are_checked_and_retried_once():
     schema = {"type": "OBJECT", "properties": {"question": {"type": "STRING"}}, "required": ["question"]}
     eng = engine(ok("not json"), ok('{"question": "solar"}'))

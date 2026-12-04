@@ -27,6 +27,7 @@ class Brain:
     def __init__(self):
         self.answers: dict[str, list] = {}
         self.asked = []
+        self.trimmed = []  # what the reply says was left out of the prompt to fit
 
     def queue(self, purpose, *answers):
         self.answers.setdefault(purpose, []).extend(answers)
@@ -39,7 +40,7 @@ class Brain:
         got = q.pop(0)
         if isinstance(got, Exception):
             raise got
-        return LLMResponse(text="", model="fake", data=got)
+        return LLMResponse(text="", model="fake", data=got, trimmed=list(self.trimmed))
 
 
 class Web:
@@ -192,6 +193,17 @@ def test_a_subject_the_researcher_already_studies_is_left_as_it_was(store, resea
     Teacher(store, brain, Web([page(1)]), researcher).start_course("fractions", goal="add them")
     t = researcher.topic(project["id"])
     assert (t["kind"], t["status"], t["focus"]) == ("project", "paused", "for my book")
+
+
+def test_a_source_left_out_of_the_prompt_to_fit_is_never_cited(store):
+    brain = Brain()
+    brain.queue("tutor course plan", PLAN)
+    teacher = Teacher(store, brain, Web([page(1), page(2), page(3)]))
+    course = teacher.start_course("fractions")
+    brain.queue("tutor lesson", lesson(sources=[1, 2, 3]))
+    brain.trimmed = ["Source [2] Fractions page 2", "dropped:Source [3] Fractions page 3"]
+    taught = teacher.teach(course["id"])
+    assert [s["title"] for s in taught["sources"]] == ["Fractions page 1", "Fractions page 2"]
 
 
 def test_a_new_subject_becomes_a_researcher_topic(store, researcher):

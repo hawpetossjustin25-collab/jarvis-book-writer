@@ -74,16 +74,21 @@ class Teacher:
 
     def _think(self, system: str, ask: str, schema: dict, purpose: str, temperature: float = 0.4,
                role: str = "writer", sources: Optional[list[dict]] = None) -> dict:
-        """Sources go in as numbered prompt sections, so the engine trims the last ones first to fit the model."""
+        """Sources go in as numbered prompt sections, so the engine trims the last ones first to fit the model;
+        a citation of a source left out to fit is dropped, since the model never read it."""
         sections = self._sections(sources) if sources is not None else []
         if sources is not None:
             ask += ("\n\nSources: the numbered 'Source [n]' sections above; cite them by number." if sections else
                     "\n\nSources: (no sources: teach from general knowledge and say so)")
-        data = self.brain.generate(LLMRequest(role=role, system=system, instruction=ask, sections=sections,
-                                              json_schema=schema, temperature=temperature,
-                                              purpose=purpose)).data
+        reply = self.brain.generate(LLMRequest(role=role, system=system, instruction=ask, sections=sections,
+                                               json_schema=schema, temperature=temperature, purpose=purpose))
+        data = reply.data
         if not isinstance(data, dict):
             raise ValidationError("the teacher's answer couldn't be read; try again")
+        left_out = {t[len("dropped:"):] for t in reply.trimmed or [] if t.startswith("dropped:")}
+        unseen = {i + 1 for i, s in enumerate(sections) if s.name in left_out}
+        if unseen and isinstance(data.get("sources"), list):
+            data["sources"] = [n for n in data["sources"] if n not in unseen]
         return data
 
     # ---- research ----------------------------------------------------------------------
