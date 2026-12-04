@@ -115,6 +115,23 @@ class Teacher:
         self.store.touch(c["id"])
         return {"query": query, "added": added, "sources": total, "note": "" if added else note}
 
+    def _study(self, subject: str, goal: str) -> None:
+        """A new subject becomes a researcher topic; one it already studies is left exactly as it is."""
+        if self.researcher is None:
+            return
+        try:
+            self.researcher.topic(subject)
+            return
+        except NotFound:
+            pass
+        except Exception as exc:
+            log.info("couldn't read the researcher's topics: %s", exc)
+            return
+        try:
+            self.researcher.add_topic(subject, focus=goal, why="a course in the AI Tutor", source="AI Tutor")
+        except Exception as exc:
+            log.info("couldn't give the researcher the course: %s", exc)
+
     @staticmethod
     def _listing(sources: list[dict]) -> str:
         return "\n\n".join(f"[{i + 1}] {s['title']}\nurl: {s['url']}\n{s['text'][:SOURCE_CHARS]}"
@@ -140,11 +157,6 @@ class Teacher:
             raise ValidationError("what do you want to learn?")
         level = level if level in LEVELS else "beginner"
         goal = _clean(goal, 300)
-        if research and self.researcher is not None:
-            try:
-                self.researcher.add_topic(subject, focus=goal, why="a course in the AI Tutor", source="AI Tutor")
-            except Exception as exc:
-                log.info("couldn't give the researcher the course: %s", exc)
         pages, notes, note = self._gather(subject, f"{subject} explained for {level}s") if research else \
             ([], [], "not researched")
         sources = (pages + notes)[:TEACH_SOURCES]
@@ -157,6 +169,8 @@ class Teacher:
             raise ValidationError("the teacher's course plan was too short; try again")
         course = self.store.create_course(subject, _clean(plan.get("title"), 120) or subject, level, goal,
                                           lessons[:MAX_LESSONS], research_note="" if pages or notes else note)
+        if research:
+            self._study(subject, goal)
         # oldest first, so the numbered list the lessons are taught from starts with the web pages
         self.store.add_sources(course["id"], list(reversed(notes)), "researcher")
         self.store.add_sources(course["id"], list(reversed(pages)), "web")

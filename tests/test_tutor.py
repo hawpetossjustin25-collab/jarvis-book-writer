@@ -143,7 +143,6 @@ def test_deleting_a_course_removes_everything_in_it(store):
 
 
 def test_a_course_named_exactly_wins_and_deleting_by_a_shared_name_is_refused(store):
-    from jarvis_books.errors import ValidationError
     old = store.create_course("algebra", "Algebra", "beginner", "", [{"title": "One"}])
     new = store.create_course("linear algebra", "Linear algebra", "beginner", "", [{"title": "One"}])
     assert store.find_course("Algebra")["id"] == old["id"]  # exact name, though the newer one contains it
@@ -176,6 +175,19 @@ def test_a_course_is_planned_from_web_pages_and_the_researchers_notes(store, res
                                         "https://notes/1"]
     assert [s["origin"] for s in kept] == ["web", "web", "researcher"]
     assert [x["name"] for x in researcher.topics()] == ["fractions"]  # the researcher keeps studying it
+
+
+def test_a_subject_the_researcher_already_studies_is_left_as_it_was(store, researcher):
+    project = researcher.add_topic("fractions", focus="for my book", kind="project", source="you")
+    researcher.update(project["id"], status="paused")
+    brain = Brain()
+    brain.queue("tutor course plan", {"title": "x", "lessons": []})  # a failed plan changes nothing either
+    with pytest.raises(ValidationError):
+        Teacher(store, brain, Web([page(1)]), researcher).start_course("fractions", goal="add them")
+    brain.queue("tutor course plan", PLAN)
+    Teacher(store, brain, Web([page(1)]), researcher).start_course("fractions", goal="add them")
+    t = researcher.topic(project["id"])
+    assert (t["kind"], t["status"], t["focus"]) == ("project", "paused", "for my book")
 
 
 def test_a_new_subject_becomes_a_researcher_topic(store, researcher):
