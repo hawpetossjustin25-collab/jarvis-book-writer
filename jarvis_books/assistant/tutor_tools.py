@@ -69,8 +69,8 @@ class TutorTools:
             raise NotFound("the AI Tutor is not available here")
         return self.tutor
 
-    def _course(self, course: str) -> dict:
-        return self._tutor().store.find_course(course)
+    def _course(self, course: str, unique: bool = False) -> dict:
+        return self._tutor().store.find_course(course, unique=unique)
 
     def _t_tutor_courses(self) -> dict:
         t = self._tutor()
@@ -109,6 +109,6 @@ class TutorTools:
                                                   for s in self._tutor().store.sources(c["id"], max(1, limit))]}
 
     def _t_tutor_delete(self, course: str) -> dict:
-        c = self._course(course)
+        c = self._course(course, unique=True)  # the yes was for one course: never a different one
         self._tutor().store.delete_course(c["id"])
         return {"deleted": c["title"]}

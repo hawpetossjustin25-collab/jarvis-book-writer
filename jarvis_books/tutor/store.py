@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from jarvis_books.errors import NotFound
+from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.storage.db import Database
 
 MIGRATIONS = {1: """
@@ -97,14 +97,22 @@ class TutorStore:
             raise NotFound(f"there's no course {course_id}")
         return self._with_progress(dict(row))
 
-    def find_course(self, name: str) -> dict:
-        """A course by number, or the newest whose subject or title contains the words."""
+    def find_course(self, name: str, unique: bool = False) -> dict:
+        """A course by number, else the newest whose subject or title is the words, else the newest that contains
+        them. With unique, more than one such course is refused (say its number instead)."""
         name = str(name or "").strip()
         if name.isdigit():
             return self.course(int(name))
-        for c in self.courses():
-            if name and (name.lower() in c["subject"].lower() or name.lower() in c["title"].lower()):
-                return c
+        key = name.lower()
+        courses = self.courses()
+        for match in (lambda c: key in (c["subject"].lower(), c["title"].lower()),
+                      lambda c: key in c["subject"].lower() or key in c["title"].lower()):
+            hits = [c for c in courses if key and match(c)]
+            if len(hits) > 1 and unique:
+                raise ValidationError(f"more than one course matches '{name}': " + ", ".join(
+                    f"{c['id']}. {c['title']}" for c in hits) + "; say its number")
+            if hits:
+                return hits[0]
         raise NotFound(f"there's no course about '{name}'")
 
     def delete_course(self, course_id: int) -> None:

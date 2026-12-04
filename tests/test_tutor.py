@@ -142,6 +142,20 @@ def test_deleting_a_course_removes_everything_in_it(store):
         store.find_course("nothing like it")
 
 
+def test_a_course_named_exactly_wins_and_deleting_by_a_shared_name_is_refused(store):
+    from jarvis_books.errors import ValidationError
+    old = store.create_course("algebra", "Algebra", "beginner", "", [{"title": "One"}])
+    new = store.create_course("linear algebra", "Linear algebra", "beginner", "", [{"title": "One"}])
+    assert store.find_course("Algebra")["id"] == old["id"]  # exact name, though the newer one contains it
+    assert store.find_course("alg")["id"] == new["id"]  # partial: the newest
+    with pytest.raises(ValidationError, match="more than one"):
+        store.find_course("alg", unique=True)
+    twin = store.create_course("algebra", "Algebra", "advanced", "", [{"title": "One"}])
+    with pytest.raises(ValidationError, match=f"{twin['id']}. Algebra, {old['id']}. Algebra"):
+        store.find_course("algebra", unique=True)
+    assert store.find_course(str(old["id"]), unique=True)["id"] == old["id"]
+
+
 # ---- teacher -----------------------------------------------------------------------------
 def test_a_course_is_planned_from_web_pages_and_the_researchers_notes(store, researcher, library):
     t = library.db.query_one("SELECT id FROM research_topics")  # none yet
