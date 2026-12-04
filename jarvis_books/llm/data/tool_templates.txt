@@ -763,7 +763,8 @@ tutor_start | i know a bit about {subject:subject}, teach me more | {"level": "i
 tutor_start | teach me {subject:subject} without looking it up | {"research": false}
 tutor_lesson | [teach me|give me] the next lesson [in|on|of] {course:subject}
 tutor_lesson | [teach me|show me] lesson {number:n} of {course:subject}
-tutor_lesson | teach lesson {number:n} of {course:subject} again | {"fresh": true}
+tutor_reteach | teach lesson {number:n} of {course:subject} again
+tutor_reteach | [redo|start over on] lesson {number:n} [in|of] {course:subject} [with a new quiz|]
 tutor_answer | my answer to [question|quiz question] {question:tqid} is {answer:tanswer}
 tutor_answer | for question {question:tqid} [i say|the answer is] {answer:tanswer}
 tutor_ask | in [my|the] {course:subject} course, {question:tquestion}

@@ -304,6 +304,9 @@ def test_jarvis_tools_start_teach_quiz_and_ask(store):
     assert box._t_tutor_lesson("fractions", number=1)["quiz"][0]["last_answer"] == {"answer": "denominator",
                                                                                   "correct": True}
     assert box._t_tutor_courses()["courses"][0]["next"] == "1. What a fraction is"
+    brain.queue("tutor lesson", lesson())
+    redone = box._t_tutor_reteach("fractions", 1)  # a CHANGE tool: it erases the answers given so far
+    assert redone["quiz"][0]["last_answer"] is None and redone["status"] == "taught" and len(brain.asked) == 3
     assert box._t_tutor_research("fractions", "pies")["added"] == 1
     assert [s["from"] for s in box._t_tutor_sources("fractions")["sources"]] == ["web", "web"]
     brain.queue("tutor question", {"answer": "Halves.", "sources": [1]})

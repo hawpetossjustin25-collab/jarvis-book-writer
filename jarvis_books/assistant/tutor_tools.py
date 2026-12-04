@@ -29,8 +29,11 @@ TUTOR_DECLARATIONS = [
           ["subject"]),
     _decl("tutor_lesson", "Teach a lesson of a course from its researched sources: the explanation, examples, the "
           "sources it used, and its quiz questions (with their ids, not the answers). number leaves out = the next "
-          "lesson not yet mastered. A lesson already taught is shown again unless fresh is true.",
-          {"course": COURSE, "number": I, "fresh": B}, ["course"]),
+          "lesson not yet mastered. A lesson already taught is shown again as it was.",
+          {"course": COURSE, "number": I}, ["course"]),
+    _decl("tutor_reteach", "Teach a lesson again from scratch: a new explanation and a new quiz. The old quiz and "
+          "the answers given to it are deleted, and the lesson is no longer mastered.",
+          {"course": COURSE, "number": I}, ["course", "number"]),
     _decl("tutor_answer", "Check the learner's answer to a quiz question (question id from tutor_lesson): right or "
           "wrong, with feedback, and whether the lesson is now mastered.", {"question": I, "answer": S},
           ["question", "answer"]),
@@ -84,14 +87,20 @@ class TutorTools:
                 "research_note": c["research_note"],
                 "lessons": [f"{x['number']}. {x['title']}" for x in c["lesson_list"]]}
 
-    def _t_tutor_lesson(self, course: str, number: int = 0, fresh: bool = False) -> dict:
+    def _t_tutor_lesson(self, course: str, number: int = 0) -> dict:
         t = self._tutor()
         c = self._course(course)
         lesson = t.store.lesson_by_number(c["id"], number) if number else t.next_lesson(c["id"])
         if lesson is None:
             return {"course": c["title"], "done": True, "note": "every lesson is mastered"}
-        if lesson["status"] == "new" or fresh:
+        if lesson["status"] == "new":
             lesson = t.teach(c["id"], lesson["number"])
+        return {"course": c["title"], **lesson_view(lesson, t.store.questions(lesson["id"]))}
+
+    def _t_tutor_reteach(self, course: str, number: int) -> dict:
+        t = self._tutor()
+        c = self._course(course, unique=True)
+        lesson = t.teach(c["id"], t.store.lesson_by_number(c["id"], number)["number"])
         return {"course": c["title"], **lesson_view(lesson, t.store.questions(lesson["id"]))}
 
     def _t_tutor_answer(self, question: int, answer: str) -> dict:

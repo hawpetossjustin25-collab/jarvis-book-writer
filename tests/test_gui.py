@@ -976,8 +976,10 @@ def test_jarvis_can_run_the_tutor_with_tools(window, qapp):
     from jarvis_books.assistant.permissions import NEEDS_YES, TOOL_LEVELS
     from jarvis_books.assistant.tutor_tools import TUTOR_TOOLS
     win, studio, _ = window
-    assert set(TUTOR_TOOLS) <= set(TOOL_LEVELS) and TOOL_LEVELS["tutor_delete"] in NEEDS_YES
-    assert all(TOOL_LEVELS[t] not in NEEDS_YES for t in TUTOR_TOOLS if t != "tutor_delete")
+    assert set(TUTOR_TOOLS) <= set(TOOL_LEVELS)
+    assert {TOOL_LEVELS["tutor_delete"], TOOL_LEVELS["tutor_reteach"]} <= set(NEEDS_YES)
+    # only the two that erase saved work wait for a yes
+    assert all(TOOL_LEVELS[t] not in NEEDS_YES for t in TUTOR_TOOLS if t not in ("tutor_delete", "tutor_reteach"))
     assert studio.tools.tutor is studio.tutor is studio.war_tools.tutor
     offered = [d["name"] for d in studio.tools.select("teach me a lesson about fractions")]
     assert {"tutor_start", "tutor_lesson", "tutor_answer"} <= set(offered)
