@@ -119,6 +119,7 @@ TOOL_LEVELS = MappingProxyType({
     "godot_import": CHANGE, "godot_export": CHANGE, "blender_add_object": CHANGE, "blender_export": CHANGE,
     "krita_export": CHANGE, "material_maker_export": CHANGE, "send_art_to_game": CHANGE, "book_to_game": CHANGE,
     "book_rights": CHANGE, "godot_run_code": SYSTEM, "blender_run_code": SYSTEM,
+    "horde3d_check": SAFE, "horde3d_install": SYSTEM,
     "scout_github": READ, "scout_finds": READ, "find_parts": READ, "read_part": READ, "scout_watch": SAFE,
     "sports_games": READ, "sports_bankroll": READ, "sports_tickets": READ, "sports_explain_odds": READ,
     "kalshi_candidates": READ, "kalshi_learner_status": READ, "kalshi_scan": SAFE,

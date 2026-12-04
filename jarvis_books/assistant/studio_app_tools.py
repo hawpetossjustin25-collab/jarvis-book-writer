@@ -73,6 +73,11 @@ STUDIO_DECLARATIONS = [
           ["source", "out_dir"]),
     _decl("send_art_to_game", "Send all changed art from Blender, Material Maker, Krita and Inkscape into the game "
           "and check it in Godot (the 'Send Art to Imagination' button).", {"force": B, "size": I}),
+    _decl("horde3d_check", "Check a .glb model with the official Horde3D engine (an extra check next to Godot): it "
+          "converts and draws the model and says whether it loaded, was drawn lit (not black or missing) and has "
+          "the right size, with a screenshot. Leave model out to draw Horde3D's own test box.", {"model": S}),
+    _decl("horde3d_install", "Install the Horde3D model-checker kit from its zip after checking its SHA-256 (the "
+          "old kit is kept if anything is wrong).", {"zip": S, "sha256": S}, ["zip", "sha256"]),
     _decl("finished_books", "List the author's books that can be turned into games (from the Jarvis Books folder)."),
     _decl("book_to_game", "Turn a book into a real game: read it chapter by chapter, find its characters, places, "
           "items and events, design the game, and build the playable world. step: read, design, build or all.",
@@ -161,6 +166,8 @@ class StudioAppTools:
             "krita_export": f"export the Krita picture {f('source')} to {f('out')}",
             "material_maker_export": f"render the material {f('source')} into textures in {f('out_dir')}",
             "send_art_to_game": "send all changed art into the game and check it",
+            "horde3d_check": f"check the model {f('model') or 'test box'} with Horde3D",
+            "horde3d_install": f"install the Horde3D kit from {f('zip')}",
             "book_to_game": f"turn the book '{f('title')}' into a game ({f('step') or 'all'})",
             "book_rights": f"mark the rights of '{f('title')}' as {f('status')}",
         }.get(name, f"{name.replace('_', ' ')}")
