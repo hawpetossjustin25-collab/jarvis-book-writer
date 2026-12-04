@@ -26,7 +26,12 @@ APPS = ("blender", "godot", "krita", "material_maker", "horde3d")
 LABELS = {"blender": "Blender", "godot": "Godot 4.8", "krita": "Krita", "material_maker": "Material Maker",
           "horde3d": "Horde3D"}
 SIZE_TOL = 0.01  # 1% between Blender's export and Godot's import
-NO_GPU = re.compile(r"vulkan|opengl|\bgl\b|glx|egl|display|x11|wayland|gpu|graphics", re.I)
+# Only real start-up failures count as "no graphics here". Godot apps print their renderer ("Vulkan 1.3 - Forward+")
+# on every run, so a word like "Vulkan" alone says nothing about why an export failed.
+NO_GPU = re.compile(r"video card drivers? seems? not to support|required vulkan [^\n]*not found"
+                    r"|(?:unable to|couldn't|could not|cannot|can't|failed to) (?:initiali[sz]e|create|open|connect"
+                    r"|load)[^\n]{0,80}(?:vulkan|opengl|gles|display|video driver|rendering device|gpu|platform plugin)"
+                    r"|no (?:usable )?display|display (?:server )?is not available|(?:x11|wayland)[^\n]{0,40}not available", re.I)
 # A 2 x 4 x 1 m box (Blender, Z up) that slides 3 m along X over 1 second at 24 frames a second.
 MODEL = {"size_blender": [2.0, 4.0, 1.0], "size_gltf": [2.0, 1.0, 4.0], "seconds": 1.0}
 BLENDER_SCRIPT = """
@@ -269,7 +274,8 @@ class Adapters:
                     "and its 1-second animation")
         if not self.path("blender") or not self.path("godot"):
             missing = [LABELS[a] for a in ("blender", "godot") if not self.path(a)]
-            return _blocked(expected, f"{' and '.join(missing)} isn't installed on this computer")
+            verb = "aren't" if len(missing) > 1 else "isn't"
+            return _blocked(expected, f"{' and '.join(missing)} {verb} installed on this computer")
         with self._tmp() as tmp:
             proj = _project(Path(tmp) / "project")
             out = proj / "uqie_box.glb"
