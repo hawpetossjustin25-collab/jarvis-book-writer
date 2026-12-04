@@ -665,3 +665,80 @@ def test_a_hey_jarvis_heard_before_a_chat_cannot_restart_it_after_stop(qapp):
         assert wake.feed(b"") is False
     finally:
         wake.close()
+
+
+class _Source:
+    def __init__(self, state=None):
+        from PyQt6.QtMultimedia import QAudio
+        self._state = state or QAudio.State.ActiveState
+        self.stopped = False
+
+    def state(self):
+        return self._state
+
+    def stop(self):
+        self.stopped = True
+
+
+def _watched_bridge(opens):
+    from jarvis_books.ui.voice_bridge import VoiceBridge
+    bridge = VoiceBridge(lambda **kw: None)
+
+    def open_mic():
+        result = opens.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        bridge.source, bridge.mic_io, bridge._mic_seen = result, object(), 100.0
+    bridge._open_mic = open_mic
+    return bridge
+
+
+def test_a_mic_that_went_quiet_after_sleep_is_opened_again(qapp):
+    from jarvis_books.ui import voice_bridge
+    old, new = _Source(), _Source()
+    bridge = _watched_bridge([new])
+    bridge.source, bridge._mic_seen = old, 100.0
+    bridge._check_mic(now=100.0 + voice_bridge.MIC_STALL_S - 1)
+    assert bridge.source is old and not old.stopped  # still sending: left alone
+    bridge._check_mic(now=100.0 + voice_bridge.MIC_STALL_S + 1)
+    assert old.stopped and bridge.source is new
+
+
+def test_a_mic_windows_stopped_is_opened_again_at_once(qapp):
+    from PyQt6.QtMultimedia import QAudio
+    old, new = _Source(QAudio.State.StoppedState), _Source()
+    bridge = _watched_bridge([new])
+    bridge.source, bridge._mic_seen = old, 100.0
+    bridge._check_mic(now=100.5)
+    assert old.stopped and bridge.source is new
+
+
+def test_a_mic_that_cant_reopen_says_so_once_and_keeps_trying(qapp):
+    from jarvis_books.ui import voice_bridge
+    new = _Source()
+    bridge = _watched_bridge([RuntimeError("No microphone found"), RuntimeError("No microphone found"), new])
+    states = []
+    bridge.state.connect(states.append)
+    bridge.source, bridge._mic_seen = _Source(), 0.0
+    late = voice_bridge.MIC_STALL_S + 1
+    bridge._check_mic(now=late)
+    bridge._check_mic(now=late + 2)
+    assert bridge.source is None and states == ["error: microphone: No microphone found"]
+    bridge._check_mic(now=late + 4)
+    assert bridge.source is new and states[-1] == "waiting for 'Hey Jarvis'"
+
+
+def test_mic_blocks_keep_the_watchdog_quiet(qapp):
+    from jarvis_books.ui.voice_bridge import VoiceBridge
+    bridge = VoiceBridge(lambda **kw: None)
+    bridge.aec = None
+
+    class Mic:
+        def readAll(self):
+            return _loud()
+    bridge.mic_io = Mic()
+    bridge._mic_seen = 0.0
+    bridge._on_mic()
+    assert bridge._mic_seen > 0.0
+    bridge._close_devices()
+    assert not bridge._watch.isActive()
