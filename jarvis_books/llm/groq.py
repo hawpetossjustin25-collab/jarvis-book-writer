@@ -201,7 +201,9 @@ class GroqEngine:
                              reason=f"{self.label} free plan")
 
     # ---- requests ---------------------------------------------------------------------------
-    def build(self, request: LLMRequest) -> dict:
+    def build(self, request: LLMRequest, trimmed: Optional[list] = None) -> dict:
+        """The request's payload; the prompt sections cut or left out to fit go in trimmed (dropped ones as
+        'dropped:<name>', like the engine reports them)."""
         budget_in = self.input_tokens
         declarations = request.local_tools if request.local_tools is not None else request.tools
         tools = to_tools(declarations or [])[:MAX_TOOLS]
@@ -226,6 +228,8 @@ class GroqEngine:
                 instruction += ("\n\nAnswer with JSON only, matching this JSON schema: "
                                 + json.dumps(to_json_schema(request.json_schema)))
             fit = fit_sections(instruction, request.sections, max(512, budget_in - used), 4.0)
+            if trimmed is not None:
+                trimmed += fit.trimmed + [f"dropped:{d}" for d in fit.dropped]
             contents.append({"role": "user", "parts": [{"text": fit.text}]})
         if not contents:
             raise LLMError("empty request", kind="invalid")
@@ -271,7 +275,8 @@ class GroqEngine:
         if not key:
             raise LLMError("no Groq key is saved", kind="unavailable")
         with self._lock:
-            payload = self.build(request)
+            trimmed: list[str] = []
+            payload = self.build(request, trimmed)
             for attempt in (1, 2):
                 start = time.perf_counter()
                 try:
@@ -319,7 +324,7 @@ class GroqEngine:
                 return LLMResponse(text=text, model=f"{self.label} ({self.model})", data=data, function_calls=calls,
                                    content={"role": "model", "parts": parts}, finish_reason=choice.get("finish_reason"),
                                    prompt_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
-                                   latency_s=latency, attempts=attempt)
+                                   latency_s=latency, attempts=attempt, trimmed=trimmed)
         raise LLMError("generation failed", kind="unknown")
 
 
