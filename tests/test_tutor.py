@@ -17,6 +17,10 @@ class Clock:
         return self.now
 
 
+def prompt(req) -> str:
+    return "\n\n".join([req.instruction] + [s.render() for s in req.sections])
+
+
 class Brain:
     """Answers what the test queued, by purpose, and keeps what it was asked."""
 
@@ -168,7 +172,7 @@ def test_a_course_is_planned_from_web_pages_and_the_researchers_notes(store, res
     course = Teacher(store, brain, web, researcher).start_course("fractions", "beginner", "add fractions")
     assert course["title"] == "Fractions from scratch" and course["lessons"] == 3 and course["research_note"] == ""
     assert [x["title"] for x in course["lesson_list"]] == [x["title"] for x in PLAN["lessons"]]
-    asked = brain.asked[0].instruction
+    asked = prompt(brain.asked[0])
     assert "fraction" in web.asked[0] and "https://example.com/fractions/1" in asked and "https://notes/1" in asked
     kept = store.sources(course["id"], limit=100)  # in the order lessons number them: the web pages first
     assert [s["url"] for s in kept] == ["https://example.com/fractions/1", "https://example.com/fractions/2",
@@ -205,8 +209,15 @@ def test_a_lesson_is_taught_from_numbered_sources_and_cites_only_real_ones(store
     course = teacher.start_course("fractions")
     brain.queue("tutor lesson", lesson(sources=[2, 2, 9, 0, True, "1"]))
     taught = teacher.teach(course["id"])
-    asked = brain.asked[-1].instruction
+    asked = prompt(brain.asked[-1])
     assert "[1] Fractions page 1" in asked and "[2] Fractions page 2" in asked and "1. What a fraction is" in asked
+    from jarvis_books.llm.prompt import fit_sections
+    req = brain.asked[-1]
+    assert not any(s.required for s in req.sections)  # the engine may trim sources to fit a small model...
+    whole = fit_sections(req.instruction, req.sections, budget_tokens=10_000).tokens
+    fit = fit_sections(req.instruction, req.sections, budget_tokens=whole - 30)
+    assert "## Task" in fit.text and req.sections[0].text.strip() in fit.text  # ...the last first
+    assert [*fit.trimmed, *fit.dropped] == [req.sections[1].name]
     assert taught["number"] == 1 and taught["status"] == "taught"
     assert taught["sources"] == [{"title": "Fractions page 2", "url": "https://example.com/fractions/2"}]
     assert [q["answer"] for q in taught["questions"]] == ["denominator", "yes"]

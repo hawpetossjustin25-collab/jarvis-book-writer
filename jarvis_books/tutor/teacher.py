@@ -11,7 +11,7 @@ import re
 from typing import Optional
 
 from jarvis_books.errors import NotFound, ValidationError
-from jarvis_books.llm.models import LLMRequest
+from jarvis_books.llm.models import LLMRequest, PromptSection
 from jarvis_books.tutor.store import TutorStore
 
 log = logging.getLogger(__name__)
@@ -73,9 +73,15 @@ class Teacher:
         self.store, self.brain, self.web, self.researcher = store, brain, web, researcher
 
     def _think(self, system: str, ask: str, schema: dict, purpose: str, temperature: float = 0.4,
-               role: str = "writer") -> dict:
-        data = self.brain.generate(LLMRequest(role=role, system=system, instruction=ask, json_schema=schema,
-                                              temperature=temperature, purpose=purpose)).data
+               role: str = "writer", sources: Optional[list[dict]] = None) -> dict:
+        """Sources go in as numbered prompt sections, so the engine trims the last ones first to fit the model."""
+        sections = self._sections(sources) if sources is not None else []
+        if sources is not None:
+            ask += ("\n\nSources: the numbered 'Source [n]' sections above; cite them by number." if sections else
+                    "\n\nSources: (no sources: teach from general knowledge and say so)")
+        data = self.brain.generate(LLMRequest(role=role, system=system, instruction=ask, sections=sections,
+                                              json_schema=schema, temperature=temperature,
+                                              purpose=purpose)).data
         if not isinstance(data, dict):
             raise ValidationError("the teacher's answer couldn't be read; try again")
         return data
@@ -133,13 +139,9 @@ class Teacher:
             log.info("couldn't give the researcher the course: %s", exc)
 
     @staticmethod
-    def _listing(sources: list[dict]) -> str:
-        return "\n\n".join(f"[{i + 1}] {s['title']}\nurl: {s['url']}\n{s['text'][:SOURCE_CHARS]}"
-                             for i, s in enumerate(sources)) or "(no sources: teach from general knowledge and say so)"
-
-    def _source_list(self, course_id: int) -> tuple[list[dict], str]:
-        sources = self.store.sources(course_id, limit=TEACH_SOURCES)
-        return sources, self._listing(sources)
+    def _sections(sources: list[dict]) -> list[PromptSection]:
+        return [PromptSection(f"Source [{i + 1}] {s['title']}", f"url: {s['url']}\n{s['text'][:SOURCE_CHARS]}",
+                              priority=60 - i) for i, s in enumerate(sources)]
 
     @staticmethod
     def _cited(numbers, sources: list[dict]) -> list[dict]:
@@ -161,8 +163,8 @@ class Teacher:
             ([], [], "not researched")
         sources = (pages + notes)[:TEACH_SOURCES]
         plan = self._think(PLAN, f"Subject: {subject}\nLevel: {level}\nGoal: {goal or 'a solid understanding'}\n"
-                           f"Lessons: {MIN_LESSONS} to {MAX_LESSONS}\n\nSources:\n{self._listing(sources)}",
-                           PLAN_SCHEMA, "tutor course plan", role="planner")
+                           f"Lessons: {MIN_LESSONS} to {MAX_LESSONS}", PLAN_SCHEMA, "tutor course plan", role="planner",
+                           sources=sources)
         lessons = [{"title": _clean(x.get("title"), 120), "goal": _clean(x.get("goal"), 300)}
                    for x in plan.get("lessons") or [] if isinstance(x, dict) and _clean(x.get("title"), 120)]
         if len(lessons) < MIN_LESSONS:
@@ -187,12 +189,12 @@ class Teacher:
         lesson = self.store.lesson_by_number(c["id"], number) if number else self.next_lesson(c["id"])
         if lesson is None:
             raise NotFound("every lesson in this course is mastered")
-        sources, listing = self._source_list(c["id"])
+        sources = self.store.sources(c["id"], limit=TEACH_SOURCES)
         before = "; ".join(f"{x['number']}. {x['title']}" for x in self.store.lessons(c["id"])
                            if x["number"] < lesson["number"]) or "none, this is the first"
         data = self._think(LESSON, f"Course: {c['title']} ({c['level']})\nGoal: {c['goal'] or 'not said'}\n"
                            f"Lessons before this one: {before}\nThis lesson: {lesson['number']}. {lesson['title']} - "
-                           f"{lesson['goal']}\n\nSources:\n{listing}", LESSON_SCHEMA, "tutor lesson")
+                           f"{lesson['goal']}", LESSON_SCHEMA, "tutor lesson", sources=sources)
         questions = [{"prompt": _clean(q.get("prompt"), 400), "answer": _clean(q.get("answer"), 400),
                       "explain": _clean(q.get("explain"), 400)} for q in data.get("questions") or []
                      if isinstance(q, dict) and _clean(q.get("prompt"), 400) and _clean(q.get("answer"), 400)]
@@ -226,9 +228,9 @@ class Teacher:
         if not question:
             raise ValidationError("what's your question?")
         found = self.research(c["id"], question) if research else None
-        sources, listing = self._source_list(c["id"])
-        data = self._think(ASK, f"Course: {c['title']} ({c['level']})\nQuestion: {question}\n\nSources:\n{listing}",
-                           ANSWER_SCHEMA, "tutor question", role="chat")
+        sources = self.store.sources(c["id"], limit=TEACH_SOURCES)
+        data = self._think(ASK, f"Course: {c['title']} ({c['level']})\nQuestion: {question}", ANSWER_SCHEMA,
+                           "tutor question", role="chat", sources=sources)
         answer = str(data.get("answer") or "").strip()[:4000]
         if not answer:
             raise ValidationError("the teacher didn't answer; try again")
