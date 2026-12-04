@@ -193,15 +193,18 @@ class TutorStore:
         return dict(row)
 
     def add_attempt(self, question_id: int, given: str, correct: bool, feedback: str) -> dict:
-        """Records the answer; a lesson whose every question was last answered right becomes mastered."""
+        """Records the answer; a lesson whose every question was last answered right becomes mastered. Both happen
+        in one transaction, so answers graded at the same time can't leave a stale status."""
         q = self.question(question_id)
         with self.db.transaction() as conn:
             conn.execute("INSERT INTO attempts (question_id, given, correct, feedback, at) VALUES (?,?,?,?,?)",
                          (question_id, given, int(bool(correct)), feedback, self.clock()))
-        quiz = self.questions(q["lesson_id"])
-        mastered = bool(quiz) and all(x["last"] and x["last"]["correct"] for x in quiz)
-        self.db.execute("UPDATE lessons SET status=? WHERE id=?", ("mastered" if mastered else "taught",
-                                                                  q["lesson_id"]))
+            latest = [r[0] for r in conn.execute(
+                "SELECT (SELECT correct FROM attempts a WHERE a.question_id=q.id ORDER BY a.id DESC LIMIT 1) "
+                "FROM questions q WHERE q.lesson_id=?", (q["lesson_id"],))]
+            mastered = bool(latest) and all(latest)
+            conn.execute("UPDATE lessons SET status=? WHERE id=?", ("mastered" if mastered else "taught",
+                                                                   q["lesson_id"]))
         return {"correct": bool(correct), "feedback": feedback, "lesson_mastered": mastered}
 
     # ---- sources -----------------------------------------------------------------------
