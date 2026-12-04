@@ -1,0 +1,198 @@
+# Jarvis Book Writer's background self-improvement (RSI). Every four hours (and on demand) it picks one improvement,
+# has Gemini write it in a clean copy, runs the full Windows test suite and feeds failures back until it passes,
+# has a second review approve the diff, then pushes that one commit to main and starts the update workflow, which
+# runs the full suite again before publishing the release that installed copies update to. A run that can't pass
+# pushes nothing. The code Gemini writes only runs in jobs that can't write to the repository: `improve` (read
+# token, Gemini key) builds it, `verify` (no secrets) runs the full suite on it again, and only `ship`, which runs
+# nothing from the commit (git only), may push. Needs the GEMINI_API_KEY repository secret (GEMINI_API_KEY_2 optional); works on the .rsi.json days only. Settings: .rsi.json; history: .rsi/history.jsonl.
+name: Jarvis RSI
+
+on:
+  schedule:
+    - cron: "47 1-23/4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-rsi
+  cancel-in-progress: false
+
+jobs:
+  improve:
+    name: One RSI round
+    runs-on: windows-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      result: ${{ steps.rsi.outputs.result }}
+      commit: ${{ steps.rsi.outputs.commit }}
+      start: ${{ steps.start.outputs.sha }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Restore what earlier rounds learned
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rsi-state
+          key: jarvis-rsi-state-${{ github.run_id }}
+          restore-keys: jarvis-rsi-state-
+
+      - name: Note the starting commit
+        id: start
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Run one RSI round
+        id: rsi
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m rsi --state .rsi-state/state.json --report "$RUNNER_TEMP/rsi-report.json"
+
+      - name: Save what this round learned
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .rsi-state
+          key: jarvis-rsi-state-${{ github.run_id }}
+
+      - name: Bundle the tested commit
+        if: steps.rsi.outputs.result == 'shipped'
+        shell: bash
+        env:
+          START: ${{ steps.start.outputs.sha }}
+          COMMIT: ${{ steps.rsi.outputs.commit }}
+        run: |
+          git branch -f rsi-ship "$COMMIT"
+          git bundle create "$RUNNER_TEMP/rsi.bundle" rsi-ship "^$START"
+
+      - name: Keep the commit for the next jobs
+        if: steps.rsi.outputs.result == 'shipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rsi-commit-${{ github.run_id }}
+          path: ${{ runner.temp }}/rsi.bundle
+          retention-days: 7
+
+      - name: Keep the round's report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rsi-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/rsi-report.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  verify:
+    name: Full suite again, with no secrets
+    needs: improve
+    if: needs.improve.outputs.result == 'shipped'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Check out the starting commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.improve.outputs.start }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get the commit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rsi-commit-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      - name: Check out the commit
+        shell: bash
+        env:
+          COMMIT: ${{ needs.improve.outputs.commit }}
+        run: |
+          git fetch -q "$RUNNER_TEMP/rsi.bundle" rsi-ship:rsi-ship
+          test "$(git rev-parse rsi-ship)" = "$COMMIT"
+          git checkout -q "$COMMIT"
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Full test suite
+        run: python -m pytest -q -p no:cacheprovider
+
+  ship:
+    name: Push the tested commit to main
+    needs: [improve, verify]
+    if: needs.improve.outputs.result == 'shipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get the commit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rsi-commit-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      - name: Push the tested commit to main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          START: ${{ needs.improve.outputs.start }}
+          COMMIT: ${{ needs.improve.outputs.commit }}
+        run: |
+          git fetch -q "$RUNNER_TEMP/rsi.bundle" rsi-ship:rsi-ship
+          test "$(git rev-parse rsi-ship)" = "$COMMIT"
+          # exactly one new commit on top of the main this round started from, and main hasn't moved
+          test "$(git rev-parse "$COMMIT^")" = "$START"
+          test "$(git rev-list --count "$START..$COMMIT")" = 1
+          test "$(git rev-parse HEAD)" = "$START"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$COMMIT:refs/heads/main"
+          echo "Pushed $COMMIT to main."
+
+      - name: Publish the update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run insaneprime-updates.yml --repo "$GITHUB_REPOSITORY" --ref main

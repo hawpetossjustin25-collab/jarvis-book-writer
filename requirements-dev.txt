@@ -2,3 +2,4 @@
 pytest>=8
 PyYAML>=5.4  # tests/test_insaneprime_work.py reads the GitHub workflow
 ifcopenshell>=0.8  # tests/test_matter_construct.py validates the IFC 4.3 export against the schema
+tzdata  # time zones on Windows, for the RSI's working days

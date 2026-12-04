@@ -420,8 +420,13 @@ def test_the_workflow_tests_every_change_and_publishes_only_scheduled_runs_on_ma
     verify = jobs["verify"]
     assert verify["runs-on"] == "windows-latest" and "permissions" not in verify
     assert any("pytest" in s.get("run", "") for s in verify["steps"])
-    pub = jobs["publish-preview"]
-    assert pub["permissions"] == {"contents": "write"} and set(pub["needs"]) == {"already-released", "verify"}
+    pack, pub = jobs["package-preview"], jobs["publish-preview"]
+    # the commit's own code (the packager imports the app) only runs where nothing can be written to the repository
+    assert pack["permissions"] == {"contents": "read"} and "package_release.py" in json.dumps(pack["steps"])
+    assert pub["permissions"] == {"contents": "write"}
+    assert set(pub["needs"]) == {"already-released", "verify", "package-preview"}
+    assert not any("checkout" in str(s.get("uses")) or "setup-python" in str(s.get("uses")) for s in pub["steps"])
+    assert "package_release" not in json.dumps(pub["steps"]) and 'insaneprime-${COMMIT_SHA:0:12}' in json.dumps(pub)
     assert "refs/heads/main" in pub["if"] and "pull_request" not in pub["if"]
     assert "schedule" in pub["if"] and "workflow_dispatch" in pub["if"]
     script = "\n".join(s.get("run", "") for s in pub["steps"])
