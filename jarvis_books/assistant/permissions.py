@@ -68,6 +68,8 @@ TOOL_LEVELS = MappingProxyType({
     "open_item": SAFE, "copy_to_clipboard": SAFE, "media_control": SAFE,
     "research_status": READ, "research_notes": READ, "research_topic": SAFE, "change_research": SAFE,
     "research_now": SAFE, "researcher_switch": SAFE,
+    "tutor_courses": READ, "tutor_sources": READ, "tutor_start": SAFE, "tutor_lesson": SAFE, "tutor_answer": SAFE,
+    "tutor_ask": SAFE, "tutor_research": SAFE, "tutor_delete": CHANGE,
     "brain_lab_status": READ, "brain_lab_switch": SAFE, "brain_lab_round": SAFE, "drop_research": CHANGE,
     # the Atlanta game only changes the game, so moves need no yes; starting over does
     "game_status": READ, "game_market": READ, "game_inspect": READ, "game_renovation_quotes": READ,

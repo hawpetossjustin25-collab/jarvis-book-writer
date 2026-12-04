@@ -55,7 +55,8 @@ def test_tabs_and_library(window, qapp):
     win, studio, book = window
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == \
         ["Jarvis", "Chat", "Library", "Write", "Listen", "Settings", "War Room", "Publish",
-         "Workshop", "Planner", "Research", "NEXUS", "Games", "InsanePrime", "Sports Betting", "Tell Jarvis"]
+         "Workshop", "Planner", "Research", "NEXUS", "Games", "InsanePrime", "Sports Betting", "AI Tutor",
+         "Tell Jarvis"]
     titles = sorted(win.book_list.item(i).text() for i in range(win.book_list.count()))
     assert len(titles) == 2 and any("Imagination" in t for t in titles)  # Jarvis keeps Justin's game's book
     rows = [win.book_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(win.book_list.count())]
@@ -881,3 +882,104 @@ def test_games_tab_has_atlanta_the_matter_compiler_and_game_tests(window, qapp):
     assert not t.run("economy")  # one run at a time
     assert pump(qapp, lambda: "Everything passed" in t.status.text(), timeout=30)
     assert "PASSED" in t.header.text() or "passed" in t.header.text().lower()
+
+
+def test_the_categories_wrap_onto_rows_and_every_one_stays_on_screen(window, qapp):
+    win, _, _ = window
+    bar = win.categories
+    assert not win.tabs.tabBar().isVisible()  # Qt's one-line bar is replaced by the wrapping one
+    assert [b.text() for b in bar.buttons] == [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    for width in (1280, 900):
+        win.resize(width, 820)
+        qapp.processEvents()
+        assert bar.rows() >= 2
+        assert all(b.isVisible() and b.geometry().right() <= bar.width() for b in bar.buttons)
+        assert bar.height() >= bar.heightForWidth(bar.width()) - 1  # the bar grew to fit its rows
+        assert win.tabs.geometry().top() >= bar.geometry().bottom()  # the pages start below the last row
+    narrow = bar.rows()
+    win.resize(2400, 820)
+    qapp.processEvents()
+    assert bar.rows() == 2 <= narrow  # a wide screen still gets the two rows, split evenly
+    first = [b for b in bar.buttons if b.y() == bar.buttons[0].y()]
+    assert len(first) == -(-len(bar.buttons) // 2) and bar.buttons[len(first)].x() == bar.buttons[0].x()
+    bar.buttons[[b.text() for b in bar.buttons].index("AI Tutor")].click()
+    assert win.tabs.currentWidget() is win.tutor_tab
+    assert win._app_do("tab", {"tab": "research"})["ok"]  # Jarvis switching tabs moves the bar's choice too
+    assert bar.buttons[win.tabs.currentIndex()].isChecked() and bar.buttons[win.tabs.currentIndex()].text() == "Research"
+    assert sum(b.isChecked() for b in bar.buttons) == 1
+
+
+def test_the_ai_tutor_tab_researches_teaches_quizzes_and_answers(window, qapp):
+    from jarvis_books.llm.models import LLMResponse
+    from jarvis_books.ui.tutor import TutorTab
+    win, studio, _ = window
+    assert win._app_do("tab", {"tab": "ai tutor"})["ok"] and win.tabs.currentWidget() is win.tutor_tab
+    answers = {"tutor course plan": [{"title": "Fractions", "lessons": [
+        {"title": "Parts of a whole", "goal": "read 3/4"}, {"title": "Equal parts", "goal": "1/2 = 2/4"},
+        {"title": "Adding", "goal": "add 1/4 + 1/4"}]}],
+        "tutor lesson": [{"explanation": "A fraction is a part of a whole.", "examples": ["3/4 of a pizza"],
+                          "sources": [1], "questions": [{"prompt": "Bottom number?", "answer": "denominator",
+                                                         "explain": "It counts the parts."}]}],
+        "tutor question": [{"answer": "Cut it into 8 equal slices.", "sources": [1]}]}
+
+    class Brain:
+        def generate(self, req):
+            return LLMResponse(text="", model="fake", data=answers[req.purpose].pop(0))
+
+    class Web:
+        def research(self, question, pages=4, max_chars=0):
+            n = len(question)
+            return {"sources": [{"title": f"Page about {question}", "url": f"https://example.com/{n}",
+                                 "text": "a fraction is a part of a whole"}]}
+
+    studio.tutor.brain, studio.tutor.web = Brain(), Web()
+    asked = []
+    def run(fn, ok, failed):  # what run_async does, on this thread
+        try:
+            result = fn()
+        except Exception as exc:
+            return failed(str(exc))
+        ok(result)
+
+    tab = TutorTab(studio, run=run, confirm=lambda text: asked.append(text) or True)
+    assert not tab.teach_btn.isEnabled() and not tab.ask_btn.isEnabled()
+    tab.subject.setText("fractions")
+    tab.start_btn.click()
+    assert "Course 'Fractions' is ready with 3 lessons. Planned from 1 source(s)." in tab.status.text()
+    assert tab.lesson_list.count() == 3 and tab.lesson_list.currentItem().text().startswith("○ 1.")
+    assert "Not taught yet" in tab.lesson_view.toPlainText() and tab.teach_btn.isEnabled()
+    tab.teach_btn.click()
+    view = tab.lesson_view.toHtml()
+    assert "A fraction is a part of a whole." in view and "https://example.com/" in view and "Sources" in view
+    assert tab.quiz.count() == 1 and tab.lesson_list.currentItem().text().startswith("◐ 1.")
+    tab.answer.setText("Denominator")
+    tab.check_btn.click()
+    assert tab.feedback.text().startswith("Right!") and "Lesson mastered" in tab.status.text()
+    assert tab.lesson_list.item(0).text().startswith("● 1.") and tab.lesson_list.currentItem().text().startswith("● 1.")
+    assert "1/3 mastered" in tab.course_list.currentItem().text()
+    tab.question.setText("how do I cut a pizza into eighths?")
+    tab.look_up.setChecked(True)
+    tab.ask_btn.click()
+    reply = tab.reply.toPlainText()
+    assert "Cut it into 8 equal slices." in reply and "Looked up 'how do I cut a pizza into eighths?': 1 new" in reply
+    assert "Page about how do I cut a pizza" in reply
+    answers["tutor lesson"].append({"explanation": "", "questions": []})
+    tab.lesson_list.setCurrentRow(1)
+    tab.teach_btn.click()
+    assert "That didn't work" in tab.status.text() and tab.start_btn.isEnabled()
+    tab.delete_btn.click()
+    assert asked and "Fractions" in asked[0] and tab.course_list.count() == 0 and studio.tutor.store.courses() == []
+    tab.deleteLater()
+
+
+def test_jarvis_can_run_the_tutor_with_tools(window, qapp):
+    from jarvis_books.assistant.permissions import NEEDS_YES, TOOL_LEVELS
+    from jarvis_books.assistant.tutor_tools import TUTOR_TOOLS
+    win, studio, _ = window
+    assert set(TUTOR_TOOLS) <= set(TOOL_LEVELS) and TOOL_LEVELS["tutor_delete"] in NEEDS_YES
+    assert all(TOOL_LEVELS[t] not in NEEDS_YES for t in TUTOR_TOOLS if t != "tutor_delete")
+    assert studio.tools.tutor is studio.tutor is studio.war_tools.tutor
+    offered = [d["name"] for d in studio.tools.select("teach me a lesson about fractions")]
+    assert {"tutor_start", "tutor_lesson", "tutor_answer"} <= set(offered)
+    assert studio.tools.call("tutor_courses", {}) == {"courses": []}
+    assert studio.tools.call("open_tab", {"tab": "ai tutor"}).get("error") is None
