@@ -23,6 +23,7 @@ from jarvis_books.assistant.insaneprime_app_tools import (INSANEPRIME_APP_DECLAR
                                                            PROGRAM_WORDS,
                                                           InsanePrimeAppTools)
 from jarvis_books.assistant.scout_tools import SCOUT_DECLARATIONS, SCOUT_WORDS, ScoutTools
+from jarvis_books.assistant.suggestion_tools import SUGGESTION_DECLARATIONS, SUGGESTION_WORDS, SuggestionTools
 from jarvis_books.assistant.betting_tools import BETTING_DECLARATIONS, BETTING_WORDS, BettingTools
 from jarvis_books.assistant.matter_tools import MATTER_DECLARATIONS, MATTER_WORDS, MatterTools
 from jarvis_books.assistant.insaneprime_tools import INSANEPRIME_DECLARATIONS, INSANEPRIME_WORDS, InsanePrimeTools
@@ -348,7 +349,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + INSANEPRIME_APP_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + INSANEPRIME_APP_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -360,7 +361,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, BettingTools, MatterTools, InsanePrimeTools, InsanePrimeAppTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, InsanePrimeAppTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -488,6 +489,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             **{d["name"]: AGENT_S_WORDS for d in AGENT_S_DECLARATIONS},
             **{d["name"]: STUDIO_WORDS for d in STUDIO_DECLARATIONS},
             **{d["name"]: SCOUT_WORDS for d in SCOUT_DECLARATIONS},
+            **{d["name"]: SUGGESTION_WORDS for d in SUGGESTION_DECLARATIONS},
             **{d["name"]: BETTING_WORDS for d in BETTING_DECLARATIONS},
             **{d["name"]: MATTER_WORDS for d in MATTER_DECLARATIONS},
             **{d["name"]: INSANEPRIME_WORDS for d in INSANEPRIME_DECLARATIONS},
@@ -614,7 +616,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
         if name == "agent_s_task":
             return f"let Agent S do this on your computer (screen, keyboard, mouse and terminal): {truncate_words(args.get('task', ''), 40)}"
         desk = (self._describe_desktop(name, args) or self.describe_studio(name, args) or self.describe_scout(name, args)
-                or self.describe_insaneprime(name, args))
+                or self.describe_suggestion(name, args) or self.describe_insaneprime(name, args))
         if desk:
             return desk
         game = self.describe_game(name, args) or self.describe_imagination(name, args)

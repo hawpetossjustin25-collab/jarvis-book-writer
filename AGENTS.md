@@ -250,3 +250,18 @@ order or real-money code anywhere, and every number comes from code (no LLM).
 - `insaneprime/updates.py` + `scripts/package_release.py` + `.github/workflows/insaneprime-updates.yml`: four-hourly
   immutable prereleases tagged `insaneprime-<12-char commit>` and a check that never installs. Self-upgrades can't
   edit `.github/` (it isn't in `upgrade.COPY_ITEMS`).
+
+## RSI on GitHub and suggestions
+
+- **RSI** (`rsi/`, settings `.rsi.json`, workflow `.github/workflows/jarvis-rsi.yml`): the same engine as InsanePrime's
+  (keep the two copies in step). Every 4 hours on Saturday and Sunday (America/Chicago; InsanePrime has the Gemini keys
+  on weekdays) it picks one improvement (a failing suite first, then Justin's open issues labelled `rsi`, then
+  `.rsi.json` goals, then ideas from GitHub projects), writes a deep doc first, builds it, runs the full Windows suite
+  and repairs until it passes, gates it (protected files, no tests removed, a new test, secrets) and has a second
+  review. `improve` has read access only; `verify` reruns the suite with no secrets; `ship` pushes the one commit if
+  main hasn't moved and starts `insaneprime-updates.yml`, which publishes the preview update. Code is copied only
+  from permissive licences, with notices. Needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
+- **Suggestions** (`suggestions.py`, tools `rsi_suggest` (Outside world, waits for a yes), `rsi_suggestions`,
+  `rsi_sign_in` in `assistant/suggestion_tools.py`): "suggest to your self-improver: ..." files an `rsi` issue as
+  Justin through Git Credential Manager; offline ones are kept in `JarvisBooks\suggestions.json` and sent later.
+  Tests: tests/test_suggestions.py.

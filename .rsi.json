@@ -1,0 +1,45 @@
+{
+  "product": "Jarvis Book Writer",
+  "description": "A Windows desktop app (Python 3.12, PyQt6) where Jarvis, a voice and chat assistant, writes and manages books and also runs the computer, the web, research, tax-sale deal finding, games and the InsanePrime game studio tab, with a yes/no permission gate in code for every change.",
+  "test_command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider"
+  ],
+  "test_globs": [
+    "tests/*",
+    "tests/**"
+  ],
+  "protected": [
+    "jarvis_books/assistant/permissions.py",
+    "jarvis_books/computer/terminal.py",
+    "jarvis_books/upgrade.py",
+    "jarvis_books/llm/config.py",
+    "scripts/*",
+    "AGENTS.md",
+    "pyproject.toml",
+    "requirements*.txt",
+    "tests/test_rsi.py",
+    "tests/conftest.py",
+    "tests/fakes.py",
+    "jarvis_books_voice.pyw"
+  ],
+  "goals": [],
+  "scout_queries": [
+    "ai book writing assistant",
+    "desktop voice assistant python",
+    "pyqt6 ai assistant",
+    "ai research agent"
+  ],
+  "days": [
+    "sat",
+    "sun"
+  ],
+  "timezone": "America/Chicago",
+  "max_calls": 40,
+  "max_attempts": 6,
+  "fresh_every": 3
+}
