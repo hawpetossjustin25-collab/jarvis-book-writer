@@ -63,7 +63,8 @@ def _clean(text, limit: int) -> str:
 
 
 def _same(a: str, b: str) -> bool:
-    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()  # noqa: E731
+    """The same answer apart from case, spacing and closing punctuation; signs and symbols still count."""
+    norm = lambda s: re.sub(r"\s+", " ", s.lower()).strip().rstrip(".!?;,").strip("\"' ")  # noqa: E731
     return bool(norm(a)) and norm(a) == norm(b)
 
 

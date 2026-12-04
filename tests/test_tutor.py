@@ -225,6 +225,12 @@ def test_quiz_answers_are_graded_and_the_next_lesson_follows_mastery(store):
         teacher.check(q1["id"], "   ")
 
 
+def test_a_sign_or_symbol_left_off_is_not_an_exact_match():
+    from jarvis_books.tutor.teacher import _same
+    assert _same("  Denominator! ", "denominator") and _same("3/4.", "3/4")
+    assert not _same("1", "-1") and not _same("3/4", "34") and not _same("x+1", "x-1") and not _same("!", "")
+
+
 def test_with_no_sources_the_course_says_it_wasnt_researched(store):
     brain = Brain()
     brain.queue("tutor course plan", PLAN)
