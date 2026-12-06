@@ -40,8 +40,18 @@ class ContextBuilder:
             return ""
         lines = ["Relevant research findings:"]
         for f in hits:
-            url_part = f" ({f['url']})" if f.get("url") else ""
-            lines.append(f"- [{f.get('topic', 'General')}] {f.get('title', '')}: {f.get('summary', '')}{url_part}")
+            if isinstance(f, dict):
+                topic = f.get("topic") or "General"
+                title = f.get("title", "")
+                summary = f.get("summary", "")
+                url = f.get("url", "")
+            else:
+                topic = getattr(f, "topic", "General")
+                title = getattr(f, "title", "")
+                summary = getattr(f, "summary", "")
+                url = getattr(f, "url", "")
+            url_part = f" ({url})" if url else ""
+            lines.append(f"- [{topic}] {title}: {summary}{url_part}")
         return "\n".join(lines)
 
     def book_brief(self, book_id: str) -> str:
