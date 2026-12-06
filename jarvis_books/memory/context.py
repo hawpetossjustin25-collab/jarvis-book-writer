@@ -1,8 +1,11 @@
 """Assemble prioritized prompt context for a chapter: the engine trims it to fit the model."""
 from __future__ import annotations
 
+from typing import Any, Optional
+
 from jarvis_books.craft import get_structure, match_genre
 from jarvis_books.craft.manuscript import PROSE_RULES
+from jarvis_books.errors import NotFound
 from jarvis_books.llm.models import PromptSection
 from jarvis_books.memory.index import StoryIndex
 from jarvis_books.storage.library import Library
@@ -15,9 +18,31 @@ OUTLINE_SPAN = 30  # outline chapters either side of the one being written
 
 
 class ContextBuilder:
-    def __init__(self, library: Library, index: StoryIndex):
+    def __init__(self, library: Library, index: StoryIndex, researcher: Optional[Any] = None):
         self.library = library
         self.index = index
+        self.researcher = researcher
+
+    def get_research_context(self, query: str, limit: int = 5) -> str:
+        """Fetch and format relevant research findings for a query."""
+        if not self.researcher or not (query or "").strip():
+            return ""
+        try:
+            if hasattr(self.researcher, "search_findings"):
+                hits = self.researcher.search_findings(query, limit=limit)
+            elif hasattr(self.researcher, "findings"):
+                hits = self.researcher.findings(query=query, limit=limit)
+            else:
+                hits = []
+        except Exception:
+            return ""
+        if not hits:
+            return ""
+        lines = ["Relevant research findings:"]
+        for f in hits:
+            url_part = f" ({f['url']})" if f.get("url") else ""
+            lines.append(f"- [{f.get('topic', 'General')}] {f.get('title', '')}: {f.get('summary', '')}{url_part}")
+        return "\n".join(lines)
 
     def book_brief(self, book_id: str) -> str:
         book = self.library.get_book(book_id)
@@ -82,7 +107,38 @@ class ContextBuilder:
                 parts.append(f"Ch {c['number']} {c['title']}: {summary}")
         return "\n".join(parts)
 
-    def chapter_sections(self, book_id: str, number: int) -> list[PromptSection]:
+    def build_context(self, book_id: str = "", number: int = 1, query: str = "") -> list[PromptSection]:
+        """Build prioritized prompt sections including research findings."""
+        if book_id:
+            try:
+                return self.chapter_sections(book_id, number, query=query)
+            except NotFound:
+                sections = [
+                    PromptSection("Book", self.book_brief(book_id), priority=100, required=True),
+                    PromptSection("Style rules", self.style_guide(book_id), priority=95, required=True),
+                    PromptSection("Story bible", self.bible_text(book_id), priority=75),
+                ]
+                notes = self.library.list_notes(book_id)[:15]
+                if notes:
+                    sections.append(PromptSection("Author's notes and ideas", "\n".join(f"- {n.text}" for n in notes), priority=80))
+                search_query = query
+                if not search_query:
+                    try:
+                        book = self.library.get_book(book_id)
+                        search_query = f"{book.title} {book.premise}"
+                    except Exception:
+                        pass
+                research_context = self.get_research_context(search_query)
+                if research_context:
+                    sections.append(PromptSection("Research findings", research_context, priority=65))
+                return sections
+        if query and self.researcher:
+            rc = self.get_research_context(query)
+            if rc:
+                return [PromptSection("Research findings", rc, priority=65)]
+        return []
+
+    def chapter_sections(self, book_id: str, number: int, query: str = "") -> list[PromptSection]:
         chapter = self.library.get_chapter(book_id, number)
         sections = [
             PromptSection("Book", self.book_brief(book_id), priority=100, required=True),
@@ -104,6 +160,19 @@ class ContextBuilder:
         notes = self.library.list_notes(book_id)[:15]
         if notes:
             sections.append(PromptSection("Author's notes and ideas", "\n".join(f"- {n.text}" for n in notes), priority=80))
+
+        # Include relevant research findings
+        search_query = query or chapter.outline or chapter.title
+        if not search_query:
+            try:
+                book = self.library.get_book(book_id)
+                search_query = f"{book.title} {book.premise}"
+            except Exception:
+                pass
+        research_context = self.get_research_context(search_query)
+        if research_context:
+            sections.append(PromptSection("Research findings", research_context, priority=65))
+
         if chapter.outline:
             hits = [h for h in self.index.search(chapter.outline, book_id, k=4) if h.chapter_number < number]
             if hits:

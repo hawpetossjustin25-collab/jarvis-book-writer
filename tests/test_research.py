@@ -178,6 +178,47 @@ def test_it_uses_the_backup_model_when_the_research_model_is_missing(res):
     with pytest.raises(LLMError):
         res.step("solar")
 
+def test_search_findings(res):
+    assert res.search_findings("") == []
+    assert res.search_findings("   ") == []
+
+    res.add_topic("Renewable Energy")
+    res.db.execute(
+        "INSERT INTO research_findings (topic_id, question, title, summary, url, created_at) VALUES "
+        "(1, 'solar efficiency', 'Solar Panel Tech', 'Photovoltaic cells convert sunlight to electricity efficiently.', 'https://e.com/solar', 1)"
+    )
+    res.db.execute(
+        "INSERT INTO research_findings (topic_id, question, title, summary, url, created_at) VALUES "
+        "(1, 'wind power', 'Wind Turbines', 'Turbines harness wind energy to generate electricity.', 'https://e.com/wind', 2)"
+    )
+    res.add_topic("Quantum Computing")
+    res.db.execute(
+        "INSERT INTO research_findings (topic_id, question, title, summary, url, created_at) VALUES "
+        "(2, 'qubits', 'Quantum Qubits', 'Superconducting qubits enable quantum superposition.', 'https://e.com/quantum', 3)"
+    )
+
+    solar_hits = res.search_findings("solar panel electricity")
+    assert len(solar_hits) >= 1
+    assert solar_hits[0]["title"] == "Solar Panel Tech"
+    assert solar_hits[0]["topic"] == "Renewable Energy"
+
+    elec_hits = res.search_findings("electricity turbines")
+    assert len(elec_hits) >= 2
+    assert elec_hits[0]["title"] == "Wind Turbines"
+
+    hits_limit_1 = res.search_findings("electricity", limit=1)
+    assert len(hits_limit_1) == 1
+
+    assert res.search_findings("black hole gravity") == []
+
+    res.db.execute(
+        "INSERT INTO research_findings (topic_id, question, title, summary, url, created_at) VALUES "
+        "(2, 'ai hardware', 'AI Accelerators', 'Specialized chips for AI training and inference.', 'https://e.com/ai', 4)"
+    )
+    ai_hits = res.search_findings("AI")
+    assert len(ai_hits) == 1
+    assert ai_hits[0]["title"] == "AI Accelerators"
+
 
 def test_gemini_only_when_the_author_picks_it(res):
     class Brain:

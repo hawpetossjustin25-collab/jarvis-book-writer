@@ -228,6 +228,8 @@ class Studio:
         self.researcher.backup = self.local
         self.researcher.cloud = GroqEngine(self._groq_key, GROQ_RESEARCH)
         self.research_clock = ResearchClock(self.researcher)
+        self.context.researcher = self.researcher
+        self.writer.researcher = self.researcher
         self.lab = BrainLab(self.home / "brain_lab", self.local.client, self.fast, self.tools.declarations,
                             self.settings, web=self.web, measure_model_tools=self._lab_tool_score,
                             apply=self._apply_lab)
