@@ -248,7 +248,7 @@ POOLS = {
     "speedword": _list(["faster", "slower", "a little faster", "a bit slower", "normal speed"]),
     "format": _list(["docx", "epub", "markdown", "mp3", "m4b"]),
     "tab": _list(["planner", "research", "games", "library", "settings", "write", "listen", "publish", "workshop",
-                  "war room", "chat"]),
+                  "war room", "chat", "ai tutor"]),
     "brainname": _pairs([("Gemini", "gemini"), ("Groq", "groq"), ("LFM3", "lfm3"), ("the local model", "lfm3")]),
     "brainuse": _pairs([("Gemini", "gemini"), ("Groq", "groq"), ("LFM3", "lfm3"), ("the local model", "lfm3")]),
     "keys": _list(["ctrl+s", "alt+tab", "ctrl+c", "enter", "win+d", "ctrl+shift+esc"]),
@@ -292,6 +292,15 @@ POOLS = {
     "mstructid": _list(["bld-000120", "brg-000007", "bld-000031", "brg-000210"]),
     "mstoreys": _num(1, 30, words=False),
     "mbackup": _list(["auto-day2160-20261201-001500.db", "matter-day400-20261130-090000.db"]),
+    "subject": _list(["fractions", "how car engines work", "Spanish", "the solar system", "python programming",
+                      "photosynthesis", "the American civil war", "budgeting", "guitar chords", "electric circuits"]),
+    "tgoal": _list(["pass my test", "fix my own car", "talk to my neighbours", "help my kid with homework",
+                    "build a game"]),
+    "tquestion": _list(["why does the bottom number stay the same", "what does a spark plug do",
+                        "when do i use ser instead of estar", "why is pluto not a planet",
+                        "what is a for loop for", "where does the oxygen come from"]),
+    "tanswer": _list(["3/4", "the piston", "mitochondria", "ohm's law", "1865", "a loop", "carbon dioxide"]),
+    "tqid": _num(1, 80, words=False),
 }
 
 _SLOT = re.compile(r"\{(\w+):(\w+)\}")

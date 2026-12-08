@@ -207,6 +207,19 @@ order or real-money code anywhere, and every number comes from code (no LLM).
   Kalshi ranking needs Justin's fee estimate (`kalshi_settings`); Kalshi's fee formula isn't in its API docs.
 - Tests: tests/test_betting.py (fake feeds, offline).
 
+## AI Tutor / Teacher and the category rows
+
+`jarvis_books/tutor/` (`store.py` TutorStore in `JarvisBooks\tutor.db`: courses, lessons, quizzes, answers,
+sources; `teacher.py` Teacher), tab `ui/tutor.py` ("AI Tutor"), tools `assistant/tutor_tools.py` (`tutor_*`;
+only `tutor_delete` and `tutor_reteach`, which erase saved answers, need a yes). A course starts with research through the same `Web` and `Researcher` as the
+Research tab: pages read on the web plus the researcher's notes become the course's numbered sources, and the
+subject becomes a researcher topic so its notes keep growing. Lessons, quizzes and answers come from the Brain
+(roles planner/writer/summarizer/chat) with JSON schemas, the sources as numbered prompt sections the engine trims last-first; a cited source number that isn't in the list is dropped,
+and with no sources the prompt says it's general knowledge. A lesson is mastered when every quiz question was last
+answered right. The window's categories are `ui/category_bar.py` CategoryBar: buttons on at least two rows that
+wrap further when narrow, driving the QTabWidget whose own one-line bar is hidden. Tests: tests/test_tutor.py,
+tests/test_gui.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

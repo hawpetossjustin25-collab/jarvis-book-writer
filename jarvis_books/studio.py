@@ -67,6 +67,7 @@ from jarvis_books.nexus.os2 import OS2
 from jarvis_books.nexus.os3 import OS3, registry_from_toolbox
 from jarvis_books.nexus.search import EngineEmbedder
 from jarvis_books.research import RESEARCH_MODEL, RESEARCH_TIME_S, ResearchClock, Researcher
+from jarvis_books.tutor import Teacher, TutorStore
 from jarvis_books.storage.capacity import CapacityMonitor
 from jarvis_books.storage.db import Database
 from jarvis_books.storage.library import Library
@@ -228,6 +229,8 @@ class Studio:
         self.researcher.backup = self.local
         self.researcher.cloud = GroqEngine(self._groq_key, GROQ_RESEARCH)
         self.research_clock = ResearchClock(self.researcher)
+        self.tutor = Teacher(TutorStore(self.home), self.brain, self.web, self.researcher)
+        self.tools.tutor = self.war_tools.tutor = self.tutor
         self.context.researcher = self.researcher
         self.writer.researcher = self.researcher
         self.lab = BrainLab(self.home / "brain_lab", self.local.client, self.fast, self.tools.declarations,
@@ -656,6 +659,7 @@ class Studio:
         self.memory.shutdown()
         self.jobs.shutdown(wait=False)
         self.parts.close()
+        self.tutor.store.close()
         self.betting.close()
         self.matter.close()
         self.quality.store.close()

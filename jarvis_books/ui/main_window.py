@@ -41,6 +41,8 @@ from jarvis_books.ui.nexus_tab import NexusTab
 from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
 from jarvis_books.ui.sports_tab import SportsTab
 from jarvis_books.ui.tell_panel import TellPanel
+from jarvis_books.ui.category_bar import CategoryBar
+from jarvis_books.ui.tutor import TutorTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
 from jarvis_books.ui.workers import Bridge, run_async, wait_for_tasks
@@ -55,12 +57,16 @@ NO_BRAIN = f"Add your Gemini API key in Settings, or download {LABEL} there so J
 
 STYLE = """
 QWidget { background:#11151c; color:#e6e9ef; font-size:14px; }
-QTabBar::tab { background:#1b2130; padding:10px 22px; margin-right:2px; border-top-left-radius:6px;
+QTabBar::tab { background:#1b2130; padding:7px 14px; margin-right:2px; border-top-left-radius:6px;
                border-top-right-radius:6px; }
 QTabBar::tab:selected { background:#2b6cb0; color:white; }
 QPushButton { background:#2b6cb0; border:none; padding:8px 14px; border-radius:6px; color:white; }
 QPushButton:hover { background:#3182ce; } QPushButton:disabled { background:#2d3748; color:#718096; }
 QPushButton#danger { background:#9b2c2c; }
+QWidget#categoryBar { background:#0d1117; border-bottom:1px solid #2d3748; }
+QPushButton#category { background:#1b2130; color:#cbd5e0; padding:6px 12px; font-size:13px; border-radius:6px; }
+QPushButton#category:hover { background:#2a3347; }
+QPushButton#category:checked { background:#2b6cb0; color:white; }
 QLineEdit, QPlainTextEdit, QTextBrowser, QListWidget, QComboBox, QSpinBox { background:#1a202c;
     border:1px solid #2d3748; border-radius:6px; padding:6px; }
 QPlainTextEdit#editor { font-family:Georgia, 'Times New Roman'; font-size:16px; padding:18px; }
@@ -134,7 +140,6 @@ class MainWindow(QMainWindow):
         self.voice.auto_mute = self.war_voice.auto_mute = self.studio.settings()["auto_mute"] == "1"
         self._war_loaded: Optional[str] = None
         self.tabs = QTabWidget()
-        self.setCentralWidget(self.tabs)
         self.tabs.addTab(self._jarvis_tab(), "Jarvis")
         self.tabs.addTab(self._chat_tab(), "Chat")
         self.tabs.addTab(self._library_tab(), "Library")
@@ -162,8 +167,18 @@ class MainWindow(QMainWindow):
         self.work_panel = TellPanel(lambda: self.studio.work_desk, lambda d: "Jarvis's work queue",
                                     "Tell Jarvis something: a message, a task (a book, an upgrade, research, a "
                                     "computer job) or a suggestion")
+        self.tutor_tab = TutorTab(self.studio)
+        self.tabs.addTab(self.tutor_tab, "AI Tutor")
         self.work_panel.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.work_panel, "Tell Jarvis")
+        self.categories = CategoryBar(self.tabs)  # the categories wrap onto more rows instead of running off the side
+        central = QWidget()
+        page = QVBoxLayout(central)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(0)
+        page.addWidget(self.categories)
+        page.addWidget(self.tabs, 1)
+        self.setCentralWidget(central)
         self.work_timer = QTimer(self)  # Jarvis moves his own work from worker threads; keep the panel current
         self.work_timer.setInterval(3000)
         self.work_timer.timeout.connect(lambda: self.work_panel.isVisible() and self.work_panel.refresh())
