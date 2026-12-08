@@ -231,6 +231,8 @@ class Studio:
         self.research_clock = ResearchClock(self.researcher)
         self.tutor = Teacher(TutorStore(self.home), self.brain, self.web, self.researcher)
         self.tools.tutor = self.war_tools.tutor = self.tutor
+        self.context.researcher = self.researcher
+        self.writer.researcher = self.researcher
         self.lab = BrainLab(self.home / "brain_lab", self.local.client, self.fast, self.tools.declarations,
                             self.settings, web=self.web, measure_model_tools=self._lab_tool_score,
                             apply=self._apply_lab)

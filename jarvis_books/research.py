@@ -280,9 +280,27 @@ class Researcher:
             f"{where} ORDER BY f.id DESC LIMIT 2000", params)]
         q = _words(query)
         if q:
-            scored = [(len(q & _words(f"{r['title']} {r['summary']} {r['topic']}")), r) for r in rows]
+            scored = [(len(q & _words(f"{r['title']} {r['summary']} {r['topic']} {r.get('question', '')}")), r) for r in rows]
             rows = [r for s, r in sorted(scored, key=lambda x: -x[0]) if s]
         return rows[:max(1, int(limit or 20))]
+
+    def search_findings(self, query: str, limit: int = 5) -> list[dict]:
+        """Search research findings matching query terms across titles, summaries, topics and questions."""
+        if not (query or "").strip():
+            return []
+        q = _words(query)
+        if not q:
+            alt_words = {w for w in re.findall(r"[a-z0-9$]+", (query or "").lower()) if w not in _STOP}
+            if not alt_words:
+                return []
+            rows = [dict(r) for r in self.db.query(
+                "SELECT f.*, t.name AS topic FROM research_findings f JOIN research_topics t ON t.id=f.topic_id "
+                "ORDER BY f.id DESC LIMIT 2000"
+            )]
+            scored = [(len(alt_words & set(re.findall(r"[a-z0-9$]+", f"{r['title']} {r['summary']} {r['topic']} {r.get('question', '')}".lower()))), r)
+                      for r in rows]
+            return [r for s, r in sorted(scored, key=lambda x: -x[0]) if s][:max(1, int(limit or 5))]
+        return self.findings(query=query, limit=limit)
 
     def activity(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self.db.query("SELECT * FROM research_log ORDER BY id DESC LIMIT ?", (int(limit),))]

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from jarvis_books.craft import get_structure, match_genre
 from jarvis_books.craft.structures import STRUCTURES
@@ -40,12 +40,38 @@ class Cancelled(Exception):
 
 
 class BookWriter:
-    def __init__(self, library: Library, engine, index: StoryIndex, context: Optional[ContextBuilder] = None):
+    def __init__(self, library: Library, engine, index: StoryIndex, context: Optional[ContextBuilder] = None,
+                 researcher: Optional[Any] = None):
         self.library = library
         self.engine = engine
         self.index = index
-        self.context = context or ContextBuilder(library, index)
+        self.context = context or ContextBuilder(library, index, researcher=researcher)
+        if researcher is not None and getattr(self.context, "researcher", None) is None:
+            self.context.researcher = researcher
+        self.researcher = researcher or getattr(self.context, "researcher", None)
         self.guidance: Optional[Callable[[Optional[str]], str]] = None  # Jarvis's lessons about the author's taste
+
+    def _get_research(self, query: str, limit: int = 5) -> str:
+        if hasattr(self.context, "get_research_context"):
+            text = self.context.get_research_context(query, limit=limit)
+            if text:
+                return text
+        res = self.researcher or getattr(self.context, "researcher", None)
+        if not res or not (query or "").strip():
+            return ""
+        try:
+            hits = res.search_findings(query, limit=limit) if hasattr(res, "search_findings") else (
+                res.findings(query=query, limit=limit) if hasattr(res, "findings") else []
+            )
+            if not hits:
+                return ""
+            lines = ["Relevant research findings:"]
+            for f in hits:
+                url_part = f" ({f['url']})" if f.get("url") else ""
+                lines.append(f"- [{f.get('topic', 'General')}] {f.get('title', '')}: {f.get('summary', '')}{url_part}")
+            return "\n".join(lines)
+        except Exception:
+            return ""
 
     def _system(self, base: str, book_id: Optional[str]) -> str:
         if self.guidance is None:
@@ -117,15 +143,26 @@ class BookWriter:
         progress = progress or (lambda p, m: None)
         profile = match_genre(f"{genre} {idea}")
         progress(0.05, "Designing the story, characters and world")
-        brief = [f"The author's idea: {idea.strip()}"]
+        research = self._get_research(f"{title} {idea} {genre}".strip())
+        brief = []
+        if research:
+            brief.append(f"Research findings:\n{research}")
+        brief.append(f"The author's idea: {idea.strip()}")
         if title:
             brief.append(f"Working title: {title}")
         brief.append(f"Genre guidance: {profile.guidance()}")
         brief.append("Structures to choose from: " + ", ".join(f"{k} ({s.name})" for k, s in STRUCTURES.items()))
+        sections = []
+        if research:
+            sections.append(PromptSection("Research findings", research, 110, True))
+        sections.append(PromptSection("Brief", "\n".join(brief), 100, True))
+        instruction = ("Design this book. Return the full plan as JSON. Use 4-8 main characters, 3-6 key "
+                       "locations, and 3-6 plot threads.")
+        if research:
+            instruction = f"Research findings:\n{research}\n\n{instruction}"
         plan = self.engine.generate(LLMRequest(
             role="planner", system=self._system(prompts.ARCHITECT, None), json_schema=schemas.BOOK_PLAN, purpose="book plan",
-            instruction="Design this book. Return the full plan as JSON. Use 4-8 main characters, 3-6 key "
-                        "locations, and 3-6 plot threads.", sections=[PromptSection("Brief", "\n".join(brief), 100, True)],
+            instruction=instruction, sections=sections,
         )).data
         self._check(cancel)
         n = max(1, min(MAX_CHAPTERS, int(chapters or profile.suggested_chapters)))
@@ -152,6 +189,8 @@ class BookWriter:
         progress(1.0, "Book planned")
         return self.library.get_book(book.id)
 
+    plan_book = create_book
+
     def outline_book(self, book_id: str, chapters: int, cancel: Optional[threading.Event] = None) -> list[Chapter]:
         chapters = max(1, min(MAX_CHAPTERS, int(chapters)))
         self.library.update_book(book_id, settings={"planned_chapters": chapters})
@@ -161,14 +200,24 @@ class BookWriter:
         book = self.library.get_book(book_id)
         structure = get_structure(book.structure)
         target = (book.chapter_words_min + book.chapter_words_max) // 2 or 2500
+        research = self._get_research(f"{book.title} {book.premise} {book.genre}".strip())
+        sections = []
+        if research:
+            sections.append(PromptSection("Research findings", research, 110, True))
+        sections.extend([
+            PromptSection("Book", self.context.book_brief(book_id), 100, True),
+            PromptSection("Story bible", self.context.bible_text(book_id), 80),
+            PromptSection("Structure", structure.outline_guide(chapters), 90, True)
+        ])
+        instruction = (f"Write a chapter-by-chapter outline with exactly {chapters} chapters, numbered 1-{chapters}. "
+                       f"Each outline is 3-5 sentences naming who, what happens, what changes and the ending hook. "
+                       f"target_words about {target} (shorter for fast chapters, longer for big set pieces).")
+        if research:
+            instruction = f"Research findings:\n{research}\n\n{instruction}"
         result = self.engine.generate(LLMRequest(
             role="planner", system=self._system(prompts.OUTLINER, book_id), json_schema=schemas.OUTLINE, purpose="outline",
-            sections=[PromptSection("Book", self.context.book_brief(book_id), 100, True),
-                      PromptSection("Story bible", self.context.bible_text(book_id), 80),
-                      PromptSection("Structure", structure.outline_guide(chapters), 90, True)],
-            instruction=f"Write a chapter-by-chapter outline with exactly {chapters} chapters, numbered 1-{chapters}. "
-                        f"Each outline is 3-5 sentences naming who, what happens, what changes and the ending hook. "
-                        f"target_words about {target} (shorter for fast chapters, longer for big set pieces).",
+            sections=sections,
+            instruction=instruction,
         )).data
         self._check(cancel)
         items = sorted(result["chapters"], key=lambda c: c["number"])
@@ -195,10 +244,16 @@ class BookWriter:
                      + "\n".join(beats) if beats else
                      f"{structure.name}, over {total:,} chapters. No major beat falls in chapters {start}-{end}: "
                      "develop the story with complications, subplots, reversals and character turns.")
-        sections = [PromptSection("Book", self.context.book_brief(book_id), 100, True),
-                    PromptSection("Story bible", self.context.bible_text(book_id), 80),
-                    PromptSection("Story so far", self.context.story_so_far(book_id, start), 85, trim_from="start"),
-                    PromptSection("Structure", beat_text, 90, True)]
+        research = self._get_research(f"{book.title} {book.premise}".strip())
+        sections = []
+        if research:
+            sections.append(PromptSection("Research findings", research, 110, True))
+        sections.extend([
+            PromptSection("Book", self.context.book_brief(book_id), 100, True),
+            PromptSection("Story bible", self.context.bible_text(book_id), 80),
+            PromptSection("Story so far", self.context.story_so_far(book_id, start), 85, trim_from="start"),
+            PromptSection("Structure", beat_text, 90, True)
+        ])
         if have:
             sections.append(PromptSection("Outline so far", self.context.outline_text(book_id, around=have), 75,
                                           trim_from="start"))
@@ -207,15 +262,18 @@ class BookWriter:
             sections.append(PromptSection("Author's direction and notes", "\n".join(f"- {n.text}" for n in notes), 95))
         ending = ("These are the last chapters: bring the main threads to their resolution and end the book."
                   if end == total else "The book does not end in these chapters; keep threads moving toward later ones.")
+        instruction = (f"Write the chapter-by-chapter outline for chapters {start}-{end} (exactly {end - start + 1} "
+                       f"chapters, numbered {start}-{end}) of this {total:,}-chapter book. "
+                       + (f"Continue straight on from chapter {have}, following the direction the author set. "
+                          if have else "") + ending +
+                       f" Each outline is 3-5 sentences naming who, what happens, what changes and the ending hook. "
+                       f"target_words about {target}.")
+        if research:
+            instruction = f"Research findings:\n{research}\n\n{instruction}"
         result = self.engine.generate(LLMRequest(
             role="planner", system=self._system(prompts.OUTLINER, book_id), json_schema=schemas.OUTLINE,
             purpose="outline", sections=sections,
-            instruction=f"Write the chapter-by-chapter outline for chapters {start}-{end} (exactly {end - start + 1} "
-                        f"chapters, numbered {start}-{end}) of this {total:,}-chapter book. "
-                        + (f"Continue straight on from chapter {have}, following the direction the author set. "
-                           if have else "") + ending +
-                        f" Each outline is 3-5 sentences naming who, what happens, what changes and the ending hook. "
-                        f"target_words about {target}.",
+            instruction=instruction,
         )).data
         self._check(cancel)
         items = sorted(result.get("chapters") or [], key=lambda c: int(c.get("number") or 0))[:end - start + 1]
@@ -234,9 +292,13 @@ class BookWriter:
     def plan_chapter(self, book_id: str, number: int) -> Chapter:
         chapter = self.library.get_chapter(book_id, number)
         target = chapter.target_words or 2500
+        query = chapter.outline or chapter.summary or chapter.title
+        sections = (self.context.build_context(book_id, number, query=query)
+                    if hasattr(self.context, "build_context")
+                    else self.context.chapter_sections(book_id, number, query=query))
         data = self.engine.generate(LLMRequest(
             role="planner", system=self._system(prompts.SCENE_PLANNER, book_id), json_schema=schemas.CHAPTER_PLAN, purpose="scene plan",
-            sections=self.context.chapter_sections(book_id, number),
+            sections=sections,
             instruction=f"Plan the scenes for {chapter.heading}. Outline: {chapter.outline}\n"
                         f"Use 2-5 scenes whose target_words add up to about {target}. Give the closing hook.",
         )).data
@@ -245,6 +307,8 @@ class BookWriter:
             scene["target_words"] = max(300, int(scene.get("target_words") or target // max(1, len(plan))))
         plan.append({"hook": data.get("hook", "")})
         return self.library.update_chapter(chapter.id, plan=plan, status="planned")
+
+    plan_scenes = plan_chapter
 
     @staticmethod
     def group_scenes(scenes: list[dict], words_per_call: int) -> list[list[dict]]:
@@ -276,7 +340,11 @@ class BookWriter:
         config = self._config()
         groups = self.group_scenes(scenes, config.words_per_call)
         parts: list[str] = []
-        base_sections = self.context.chapter_sections(book_id, number)
+        beats_query = " ".join(s.get("beats", "") or s.get("goal", "") for s in scenes)
+        chapter_query = f"{chapter.outline} {chapter.summary} {beats_query}".strip()
+        base_sections = (self.context.build_context(book_id, number, query=chapter_query)
+                         if hasattr(self.context, "build_context")
+                         else self.context.chapter_sections(book_id, number, query=chapter_query))
         for gi, group in enumerate(groups):
             self._check(cancel)
             progress(0.1 + 0.8 * gi / len(groups), f"Writing {chapter.heading} (part {gi + 1} of {len(groups)})")
@@ -302,6 +370,8 @@ class BookWriter:
         progress(0.95, f"Saving {chapter.heading}")
         return self.library.save_chapter_text(chapter.id, text, source="ai-draft",
                                               note=f"drafted in {len(groups)} part(s)", status="drafted")
+
+    write_scenes = draft_chapter
 
     def review_chapter(self, book_id: str, number: int, revise: bool = True,
                        cancel: Optional[threading.Event] = None) -> tuple[Chapter, list[dict]]:
@@ -424,3 +494,6 @@ class BookWriter:
         if self.next_unwritten(book_id) is None and self.remaining(book_id) == 0:
             self.library.update_book(book_id, status="complete")
         return done
+
+
+WritingPipeline = BookWriter

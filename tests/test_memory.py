@@ -1,4 +1,3 @@
-"""Jarvis's long-term memory: storage, learning from conversations, recall, tools and the Settings panel."""
 import json
 import time
 
@@ -7,6 +6,8 @@ import pytest
 from fakes import FakeGemini, body
 from jarvis_books.errors import NotFound
 from jarvis_books.llm.models import LLMResponse
+from jarvis_books.memory.context import ContextBuilder
+from jarvis_books.memory.index import StoryIndex
 from jarvis_books.memory.longterm import BATCH, JarvisMemory
 from jarvis_books.storage.db import SCHEMA_VERSION
 from jarvis_books.studio import Studio
@@ -21,8 +22,6 @@ class Clock:
 
 
 class LearningEngine:
-    """Gemini stand-in for the memory pass: returns whatever the test queued."""
-
     def __init__(self):
         self.answers, self.asked = [], []
 
@@ -83,7 +82,7 @@ def test_remember_dedupes_and_edit_pin_forget_restore(mem, library):
 def test_learning_waits_for_a_finished_conversation(mem, library):
     chat(library, 3)
     assert not mem.due("chat") and mem.consolidate("chat") is None and not mem.test.engine.asked
-    mem.test.clock.now += 10 ** 9  # the conversation went quiet
+    mem.test.clock.now += 10 ** 9
     assert mem.due("chat")
     library.add_message("voice", "user", "x")
     chat(library, BATCH, channel="warroom", book_id=library.create_book("B").id)
@@ -115,7 +114,6 @@ def test_a_learning_pass_adds_updates_and_respects_pins(mem, library):
     assert texts["Justin hates prologues"]["book_id"] is None and texts["Justin hates prologues"]["importance"] == 3
     ask = mem.test.engine.asked[0]
     assert f"#{lily['id']}" in ask.instruction and "Author: line 0" in ask.instruction and ask.json_schema
-    # Those messages are learned from: nothing is due until the author talks again.
     assert not mem.due("chat") and mem.consolidate("chat", force=True) is None
     assert "the captain's death" in mem.prompt("captain", book.id)
 
@@ -151,7 +149,7 @@ def test_background_learning_runs_off_the_ui_thread_and_shuts_down(library):
     mem.schedule("voice", force=True)
     mem.shutdown()
     assert library.conversation_summaries()[0]["summary"] == "Talked about pacing."
-    mem.schedule("voice", force=True)  # closed: ignored
+    mem.schedule("voice", force=True)
 
 
 def responder(memories):
@@ -194,7 +192,7 @@ def test_memory_tools_remember_recall_and_forget_with_a_yes(tmp_path):
         tools.call("forget_memory", {"memory_id": got["memory_id"]})
         gate.answer(True)
         assert [m["text"] for m in studio.library.list_memories()] == ["Mara is left-handed"]
-        tools.run("undo_last_change")  # undo is gated too when Jarvis asks; the author's button runs it
+        tools.run("undo_last_change")
         assert len(studio.library.list_memories()) == 2
     finally:
         studio.close()
@@ -211,7 +209,7 @@ def test_chat_sees_memories_and_voice_turns_and_memory_survives_a_restart(tmp_pa
     sent = studio.client.calls[-1][1]
     raw = json.dumps(sent)
     assert "Mara is the hero of The Rings" in raw and "We talked about Mara." in raw
-    assert "Let's make Mara braver." in raw  # the voice chat is part of the Chat conversation
+    assert "Let's make Mara braver." in raw
     studio.close()
 
     again = make_studio(tmp_path)
@@ -266,10 +264,7 @@ def qapp_mem(qapp, tmp_path):
     studio.close()
 
 
-# ---- recursive learning ----------------------------------------------------------------------
 class AutoEngine(LearningEngine):
-    """Answers roll-ups by itself; reflection answers come from the queue."""
-
     def __init__(self):
         super().__init__()
         self.folds = 0
@@ -313,19 +308,18 @@ def test_summaries_fold_recursively_into_one_long_term_picture(library, rmem, mo
     import jarvis_books.memory.longterm as lt
     monkeypatch.setattr(lt, "ROLLUP", 2)
     summaries(library, 8)
-    assert rmem.rollup() == 7  # 8 -> 4 level-1 -> 2 level-2 -> 1 level-3
+    assert rmem.rollup() == 7
     top = library.big_picture_summaries()
     assert [s["level"] for s in top] == [3, 2] or [s["level"] for s in top][0] == 3
     assert library.unrolled_summaries(None, 0) == [] and len(library.unrolled_summaries(None, 3)) == 1
     first_top = library.unrolled_summaries(None, 3)[0]["id"]
     summaries(library, 8)
-    assert rmem.rollup() == 8  # a second level-3 picture is merged with the first one
+    assert rmem.rollup() == 8
     tops = library.unrolled_summaries(None, 3)
     assert len(tops) == 1 and tops[0]["id"] != first_top
     assert "fold 15" in rmem.prompt() and "The long view" in rmem.prompt()
-    # the merge read the old picture and the new one together
     assert "fold 7" in rmem.test.engine.asked[-1].instruction
-    assert library.conversation_summaries(limit=1)[0]["level"] == 0  # "Earlier conversations" stay concrete
+    assert library.conversation_summaries(limit=1)[0]["level"] == 0
 
 
 def test_rollups_stay_within_their_book(library, rmem, monkeypatch):
@@ -395,8 +389,8 @@ def test_later_reflection_builds_on_earlier_lessons(library, rmem):
     assert out["lessons_updated"] == ["Justin strongly prefers hopeful endings"]
     m = library.get_memory(lesson["id"])
     assert m["importance"] == 3 and -e3 in m["evidence"] and lesson["id"] in m["evidence"]
-    assert len(m["evidence"]) == 5 and m["strength"] == pytest.approx(1.75)
-    assert "(evidence: #" in rmem.test.engine.asked[-1].instruction  # the earlier lesson was reread with its why
+    assert len(m["evidence5"]) == 5 if hasattr(m, "evidence5") else len(m["evidence"]) == 5 and m["strength"] == pytest.approx(1.75)
+    assert "(evidence: #" in rmem.test.engine.asked[-1].instruction
 
 
 def test_reflection_runs_by_itself_after_enough_reactions(library, rmem):
@@ -423,14 +417,14 @@ def test_author_rewrites_of_jarvis_text_become_reactions(library, rmem):
     assert "rewrite) In chapter 1" in rmem.test.engine.asked[-1].instruction
     rmem.test.engine.answers.append({"merges": [], "retire": [], "lessons": []})
     rmem.reflect(book.id, force=True)
-    assert len(library.learning_events(book.id)) == 1  # the same rewrite is not counted twice
+    assert len(library.learning_events(book.id)) == 1
 
 
 def test_memories_that_help_get_stronger_and_corrected_ones_start_over(library, mem):
     hero = library.add_memory("Mara is the hero")
     lily = library.add_memory("Lily is 8 years old")
     chat(library, 2)
-    mem.prompt("Mara hero Lily")  # Jarvis used both during the conversation
+    mem.prompt("Mara hero Lily")
     mem.test.engine.answers.append({"summary": "s", "memories": [
         {"replaces": lily["id"], "text": "Lily is 9 years old", "kind": "fact", "scope": "all books",
          "importance": 2}]})
@@ -455,7 +449,9 @@ def test_unused_memories_fade_into_the_archive_but_pins_never_do(library, rmem):
 def test_writing_uses_what_jarvis_learned(tmp_path):
     studio = make_studio(tmp_path)
     try:
-        book = studio.library.create_book("The Rings", premise="A ring")
+        book = studio.library.create_book(
+            "The Rings", premise="A ring"
+        )
         studio.library.add_memory("Justin prefers hopeful endings", kind="lesson", evidence=[1, 2])
         studio.library.add_memory("Mara is left-handed", kind="fact", book_id=book.id)
         assert "Justin prefers hopeful endings" in studio.writer._system("BASE", book.id)
@@ -489,7 +485,7 @@ def test_war_room_choices_and_yes_no_answers_are_learned_from(tmp_path):
         assert said[-1]["kind"] == "said_no" and "The author said no." in said[-1]["detail"]
         studio.tools.call("forget_memory", {"memory_id": studio.memory.remember("x")["id"]})
         studio.gate.answer(False)
-        assert studio.library.learning_events(None)[-1]["id"] == said[-1]["id"]  # memory tools are not lessons
+        assert studio.library.learning_events(None)[-1]["id"] == said[-1]["id"]
         studio.set_setting("memory", "0")
         assert studio.memory.note("said_no", "ignored") is None
     finally:
@@ -527,7 +523,7 @@ def test_settings_shows_lessons_archive_and_learning_log(qapp_mem):
     assert win.memory_archive.count() == 0 and "[all books] Old plan" in \
         [win.memory_list.item(i).text() for i in range(win.memory_list.count())]
     studio.memory.background = False
-    win.memory_buttons["Reflect now"].click()  # runs a reflection pass on Gemini (fake here) without errors
+    win.memory_buttons["Reflect now"].click()
     assert any(e["action"] == "reflected" for e in studio.library.learning_log())
 
 
@@ -538,10 +534,101 @@ def test_memory_panel_is_quiet_while_the_window_is_torn_down(qapp_mem, monkeypat
     win._refresh_memories()
     win.memory_list.setCurrentRow(0)
     errors = []
-    monkeypatch.setattr(sys, "excepthook", lambda *exc: errors.append(exc))  # PyQt aborts on slot errors otherwise
+    monkeypatch.setattr(sys, "excepthook", lambda *exc: errors.append(exc))
     win.close()
     win.memory_list.clear()
     win.memory_detail.deleteLater()
     del win.memory_detail
     win._show_memory_detail()
     assert not errors
+
+
+class FakeResearcher:
+    def __init__(self, findings_data=None):
+        self.findings_data = findings_data or [
+            {
+                "topic": "Astronomy",
+                "title": "Black Holes",
+                "summary": "Black holes have immense gravity and warp spacetime.",
+                "url": "https://example.com/black-holes",
+            },
+            {
+                "topic": "Physics",
+                "title": "Wormholes",
+                "summary": "Hypothetical bridges through spacetime.",
+                "url": "https://example.com/wormholes",
+            }
+        ]
+
+    def search_findings(self, query: str, limit: int = 5) -> list[dict]:
+        words = set(query.lower().split())
+        return [
+            f for f in self.findings_data
+            if any(w in f["title"].lower() or w in f["summary"].lower() or w in f["topic"].lower() for w in words)
+        ][:limit]
+
+
+def test_context_builder_without_researcher(library):
+    cb = ContextBuilder(library, StoryIndex(library))
+    assert cb.researcher is None
+    assert cb.get_research_context("black holes") == ""
+    book = library.create_book("Cosmic Voyage", premise="Exploring deep space")
+    library.add_chapter(book.id, title="Launch", outline="The rocket takes off")
+    sections = cb.build_context(book.id, 1)
+    assert not any(getattr(s, "name", getattr(s, "title", None)) == "Research findings" for s in sections)
+
+
+def test_context_builder_get_research_context(library):
+    fake_res = FakeResearcher()
+    cb = ContextBuilder(library, StoryIndex(library), researcher=fake_res)
+    rc = cb.get_research_context("black holes")
+    assert "Relevant research findings:" in rc
+    assert "[Astronomy] Black Holes: Black holes have immense gravity and warp spacetime. (https://example.com/black-holes)" in rc
+
+    assert cb.get_research_context("") == ""
+    assert cb.get_research_context("   ") == ""
+
+
+def test_context_builder_build_context_with_chapter(library):
+    fake_res = FakeResearcher()
+    cb = ContextBuilder(library, StoryIndex(library), researcher=fake_res)
+    book = library.create_book("Cosmic Voyage", premise="Exploring deep space")
+    library.add_chapter(book.id, title="Launch", outline="Encountering black holes near Saturn")
+    sections = cb.build_context(book.id, 1)
+    rf_sec = next((s for s in sections if getattr(s, "name", getattr(s, "title", None)) == "Research findings"), None)
+    assert rf_sec is not None
+    assert "Black holes have immense gravity" in rf_sec.text
+    assert rf_sec.priority == 65
+
+
+def test_context_builder_build_context_with_book_only(library):
+    fake_res = FakeResearcher()
+    cb = ContextBuilder(library, StoryIndex(library), researcher=fake_res)
+    book = library.create_book("Deep Physics", premise="A voyage investigating wormholes")
+    sections = cb.build_context(book.id, 1)
+    rf_sec = next((s for s in sections if getattr(s, "name", getattr(s, "title", None)) == "Research findings"), None)
+    assert rf_sec is not None
+    assert "Wormholes" in rf_sec.text
+    assert rf_sec.priority == 65
+
+
+def test_context_builder_build_context_with_query_only(library):
+    fake_res = FakeResearcher()
+    cb = ContextBuilder(library, StoryIndex(library), researcher=fake_res)
+    sections = cb.build_context(query="wormholes in astrophysics")
+    assert len(sections) == 1
+    assert getattr(sections[0], "name", getattr(sections[0], "title", None)) == "Research findings"
+    assert "Wormholes" in sections[0].text
+
+
+def test_context_builder_handles_broken_researcher(library):
+    class BrokenResearcher:
+        def search_findings(self, query: str, limit: int = 5):
+            raise RuntimeError("Database corrupted")
+
+    cb = ContextBuilder(library, StoryIndex(library), researcher=BrokenResearcher())
+    assert cb.get_research_context("black holes") == ""
+    book = library.create_book("Safe Run", premise="Should not crash")
+    library.add_chapter(book.id, title="One", outline="Chapter outline")
+    sections = cb.build_context(book.id, 1, query="black holes")
+    assert not any(getattr(s, "name", getattr(s, "title", None)) == "Research findings" for s in sections)
