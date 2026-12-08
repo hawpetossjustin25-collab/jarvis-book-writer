@@ -9,12 +9,14 @@ import time
 from typing import Optional
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
-from PyQt6.QtMultimedia import QAudioFormat, QAudioSink, QAudioSource, QMediaDevices
+from PyQt6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QAudioSource, QMediaDevices
 
 from jarvis_books.voice.duplex import DuplexGate, EchoCanceller
 from jarvis_books.voice.live import IN_RATE, OUT_RATE, LiveSession
 
 log = logging.getLogger(__name__)
+
+MIC_STALL_S = 5.0  # an open mic sends a block every 0.1 s; this long with nothing means Windows dropped it
 
 
 def _format(rate: int) -> QAudioFormat:
@@ -166,17 +168,17 @@ class VoiceBridge(QObject):
         self._pump = QTimer(self)
         self._pump.setInterval(20)
         self._pump.timeout.connect(self._pump_audio)
+        self._mic_seen = 0.0
+        self._mic_broken = ""
+        self._watch = QTimer(self)
+        self._watch.setInterval(2000)
+        self._watch.timeout.connect(self._check_mic)
 
     # ---- devices -------------------------------------------------------------------
     def _open_devices(self) -> None:
         if self.source is None:
-            device = QMediaDevices.defaultAudioInput()
-            if device.isNull():
-                raise RuntimeError("No microphone found")
-            self.source = QAudioSource(device, _format(IN_RATE), self)
-            self.source.setBufferSize(IN_RATE // 5)
-            self.mic_io = self.source.start()
-            self.mic_io.readyRead.connect(self._on_mic)
+            self._open_mic()
+            self._watch.start()
         if self.sink is None:
             out = QMediaDevices.defaultAudioOutput()
             self.sink = QAudioSink(out, _format(OUT_RATE), self)
@@ -184,11 +186,50 @@ class VoiceBridge(QObject):
             self.sink_io = self.sink.start()
             self._pump.start()
 
+    def _open_mic(self) -> None:
+        device = QMediaDevices.defaultAudioInput()
+        if device.isNull():
+            raise RuntimeError("No microphone found")
+        self.source = QAudioSource(device, _format(IN_RATE), self)
+        self.source.setBufferSize(IN_RATE // 5)
+        self.mic_io = self.source.start()
+        self.mic_io.readyRead.connect(self._on_mic)
+        self._mic_seen = time.monotonic()
+
+    def _check_mic(self, now: Optional[float] = None) -> None:
+        """After sleep or a USB mic replug Windows stops the stream without an error: open the mic again."""
+        if self.source is None and not self._mic_broken:
+            return
+        now = time.monotonic() if now is None else now
+        if self.source is not None:
+            stopped = self.source.state() == QAudio.State.StoppedState
+            if not stopped and now - self._mic_seen < MIC_STALL_S:
+                return
+            log.warning("microphone sent nothing for %.0f s (%s); opening it again", now - self._mic_seen,
+                        "stopped" if stopped else "silent")
+            self.source.stop()
+            self.source.deleteLater()  # parented to the bridge, so dropping it alone would keep it alive
+            self.source = self.mic_io = None
+        try:
+            self._open_mic()
+        except Exception as exc:
+            if str(exc) != self._mic_broken:
+                log.warning("can't open the microphone again: %s", exc)
+                self.state.emit(f"error: microphone: {exc}")
+            self._mic_broken = str(exc)  # try again on the next check
+            return
+        if self._mic_broken:
+            self.state.emit("listening" if self.session is not None else "waiting for 'Hey Jarvis'")
+        self._mic_broken = ""
+
     def _close_devices(self) -> None:
+        self._watch.stop()
+        self._mic_broken = ""
         self._pump.stop()
         for dev in (self.source, self.sink):
             if dev is not None:
                 dev.stop()
+                dev.deleteLater()
         self.source = self.sink = None
         self.mic_io = self.sink_io = None
         self._out.clear()
@@ -324,6 +365,7 @@ class VoiceBridge(QObject):
         data = bytes(self.mic_io.readAll())
         if not data:
             return
+        self._mic_seen = time.monotonic()
         if self.aec is not None and self.session is not None:
             queued = self.sink.bufferSize() - self.sink.bytesFree() if self.sink is not None else 0
             data = self.aec.process(data, delay_ms=queued // (OUT_RATE * 2 // 1000) + 30)
