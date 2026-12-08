@@ -217,8 +217,11 @@ subject becomes a researcher topic so its notes keep growing. Lessons, quizzes a
 (roles planner/writer/summarizer/chat) with JSON schemas, the sources as numbered prompt sections the engine trims last-first; a cited source number that isn't in the list is dropped,
 and with no sources the prompt says it's general knowledge. A lesson is mastered when every quiz question was last
 answered right. The window's categories are `ui/category_bar.py` CategoryBar: buttons on at least two rows that
-wrap further when narrow, driving the QTabWidget whose own one-line bar is hidden. Tests: tests/test_tutor.py,
-tests/test_gui.py.
+wrap further when narrow, driving the QTabWidget whose own one-line bar is hidden. The page's Talk to Jarvis button is the
+window's own voice chat (one at a time); a voice chat started while the AI Tutor page is showing gets `VOICE_GUIDE`
+plus the open course, lesson and quiz questions (never their answers) from `TutorTab.voice_focus()`, and a tutor_*
+tool used by voice refreshes the page. Every tutor and research tool also works by voice from any page.
+Tests: tests/test_tutor.py, tests/test_gui.py.
 
 ## Unfinished
 

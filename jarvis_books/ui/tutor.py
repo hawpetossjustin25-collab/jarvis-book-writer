@@ -1,6 +1,7 @@
 """The AI Tutor / Teacher tab: start a course (Jarvis researches the subject on the web and plans lessons from what
 he read), take its lessons with their sources, answer the quizzes, and ask the teacher questions, looked up on
-the web first if you like. The slow parts (research, the brain) run off the window thread."""
+the web first if you like, or press Talk to Jarvis and do all of it by voice. The slow parts (research, the brain)
+run off the window thread."""
 from __future__ import annotations
 
 import html
@@ -9,7 +10,7 @@ from typing import Callable, Optional
 
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QMessageBox, QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 
 from jarvis_books.tutor import LEVELS
 from jarvis_books.ui.workers import run_async
@@ -17,6 +18,12 @@ from jarvis_books.ui.workers import run_async
 log = logging.getLogger(__name__)
 STATUS_MARK = {"new": "○", "taught": "◐", "mastered": "●"}
 ROLE = Qt.ItemDataRole.UserRole
+VOICE_GUIDE = ("The learner is on the AI Tutor page and talking to you, so be their teacher out loud with the tutor_* "
+               "tools: tutor_start for a new subject (it researches the web first), tutor_lesson to teach (say it in "
+               "your own words, a few sentences at a time, and name the sources it came from), then ask its quiz "
+               "questions one at a time and check each spoken answer with tutor_answer. Answer their questions with "
+               "tutor_ask (research true to look it up on the web first) and find more with tutor_research; the "
+               "research_* tools run the background researcher. Never read a quiz answer out before they try.")
 
 
 def _e(text) -> str:
@@ -41,6 +48,8 @@ def lesson_html(lesson: dict) -> str:
 
 
 class TutorTab(QWidget):
+    talk_requested = pyqtSignal()  # the Talk to Jarvis button: the window starts or ends the voice chat
+
     def __init__(self, studio, parent=None, run: Callable = run_async, confirm: Optional[Callable[[str], bool]] = None):
         super().__init__(parent)
         self._confirm = confirm or (lambda text: QMessageBox.question(self, "AI Tutor", text)
@@ -68,6 +77,19 @@ class TutorTab(QWidget):
                            (self.start_btn, 0)):
             start.addWidget(w, stretch)
         lay.addLayout(start)
+
+        talk = QHBoxLayout()
+        self.talk_btn = QPushButton("Talk to Jarvis")
+        self.talk_btn.setMinimumHeight(40)
+        self.talk_btn.setToolTip("Learn by voice: Jarvis teaches the lesson out loud, asks the quiz and checks your "
+                                 "answers, and researches anything you ask about.")
+        self.talk_btn.clicked.connect(self.talk_requested.emit)
+        self.voice_state = QLabel("Press Talk to Jarvis and say \"teach me fractions\", \"teach me the next "
+                                  "lesson\", \"quiz me\" or \"look up ... and explain it\".")
+        self.voice_state.setWordWrap(True)
+        talk.addWidget(self.talk_btn, 1)
+        talk.addWidget(self.voice_state, 3)
+        lay.addLayout(talk)
 
         split = QSplitter()
         left = QWidget()
@@ -168,6 +190,39 @@ class TutorTab(QWidget):
                 return
         if widget.count():
             widget.setCurrentRow(0)
+
+    # ---- voice ---------------------------------------------------------------------------
+    def voice_focus(self) -> str:
+        """What a voice chat started on this page knows: how to teach by voice and what's on the screen."""
+        lines = [VOICE_GUIDE]
+        cid, lid = self._course_id(), self._lesson_id()
+        if cid is None:
+            lines.append("No course is open. Ask what they want to learn" +
+                         (" (their courses: " + ", ".join(f"'{c['title']}'" for c in self.store.courses()[:10]) + ")"
+                          if self.store.courses() else "") + ".")
+            return "\n".join(lines)
+        course = self.store.course(cid)
+        lines.append(f"On screen: the course '{course['title']}' (course {cid}, {course['level']}), "
+                     f"{course['mastered']} of {course['lessons']} lessons mastered.")
+        if lid is not None:
+            lesson = self.store.lesson(lid)
+            lines.append(f"Lesson {lesson['number']} '{lesson['title']}' is open ({lesson['status']}).")
+            for q in self.store.questions(lid):
+                done = "" if q["last"] is None else (" (last answered right)" if q["last"]["correct"]
+                                                     else " (last answered wrong)")
+                lines.append(f"Quiz question {q['id']}: {q['prompt']}{done}")
+        return "\n".join(lines)
+
+    def show_voice(self, active: bool, state: str = "") -> None:
+        self.talk_btn.setText("Stop talking" if active else "Talk to Jarvis")
+        if state:
+            self.voice_state.setText(f"Jarvis: {state}")
+
+    def tool_done(self, name: str, _result: str = "") -> None:
+        """Jarvis used a tutor tool by voice or chat: show the course, lesson and quiz it changed."""
+        if name.startswith("tutor_") and not self._busy:
+            courses = self.store.courses() if name == "tutor_start" else []
+            self.refresh(courses[0]["id"] if courses else None)  # a new course is the newest one
 
     # ---- display -----------------------------------------------------------------------
     def showEvent(self, event) -> None:
