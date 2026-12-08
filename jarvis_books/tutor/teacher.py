@@ -88,7 +88,7 @@ class Teacher:
         left_out = {t[len("dropped:"):] for t in reply.trimmed or [] if t.startswith("dropped:")}
         unseen = {i + 1 for i, s in enumerate(sections) if s.name in left_out}
         if unseen and isinstance(data.get("sources"), list):
-            data["sources"] = [n for n in data["sources"] if n not in unseen]
+            data["sources"] = [n for n in data["sources"] if not (isinstance(n, int) and n in unseen)]
         return data
 
     # ---- research ----------------------------------------------------------------------

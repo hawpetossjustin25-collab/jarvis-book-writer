@@ -198,12 +198,15 @@ def test_a_subject_the_researcher_already_studies_is_left_as_it_was(store, resea
 def test_a_source_left_out_of_the_prompt_to_fit_is_never_cited(store):
     brain = Brain()
     brain.queue("tutor course plan", PLAN)
-    teacher = Teacher(store, brain, Web([page(1), page(2), page(3)]))
+    teacher = Teacher(store, brain, Web([page(1), page(2), page(3)], [page(n, "decimals") for n in (1, 2, 3)]))
     course = teacher.start_course("fractions")
     brain.queue("tutor lesson", lesson(sources=[1, 2, 3]))
     brain.trimmed = ["Source [2] Fractions page 2", "dropped:Source [3] Fractions page 3"]
     taught = teacher.teach(course["id"])
     assert [s["title"] for s in taught["sources"]] == ["Fractions page 1", "Fractions page 2"]
+    brain.trimmed = ["dropped:Source [3] Decimals page 3"]
+    brain.queue("tutor course plan", {**PLAN, "sources": [{"n": 3}, [3], "3", 3]})  # whatever the model adds
+    assert teacher.start_course("decimals")["title"]
 
 
 def test_a_new_subject_becomes_a_researcher_topic(store, researcher):
