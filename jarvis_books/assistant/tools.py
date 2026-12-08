@@ -19,6 +19,9 @@ from jarvis_books.assistant.agent_s_tools import AGENT_S_DECLARATIONS, AGENT_S_W
 from jarvis_books.assistant.self_fix import LIMIT
 from jarvis_books.studio_apps.api import CODE_CALLS as STUDIO_CODE_CALLS
 from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
+from jarvis_books.assistant.insaneprime_app_tools import (INSANEPRIME_APP_DECLARATIONS, INSANEPRIME_APP_WORDS,
+                                                           PROGRAM_WORDS,
+                                                          InsanePrimeAppTools)
 from jarvis_books.assistant.scout_tools import SCOUT_DECLARATIONS, SCOUT_WORDS, ScoutTools
 from jarvis_books.assistant.suggestion_tools import SUGGESTION_DECLARATIONS, SUGGESTION_WORDS, SuggestionTools
 from jarvis_books.assistant.betting_tools import BETTING_DECLARATIONS, BETTING_WORDS, BettingTools
@@ -346,7 +349,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + INSANEPRIME_APP_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -358,7 +361,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, InsanePrimeAppTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -389,7 +392,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
 
     def declarations(self, names: Optional[list[str]] = None) -> list[dict]:
         blocked = WAR_ROOM_BLOCKED if self.war_session_id is not None else ()
-        return [d for d in DECLARATIONS if (names is None or d["name"] in names) and d["name"] not in blocked]
+        if names is None:
+            return [d for d in DECLARATIONS if d["name"] not in blocked]
+        return [_BY_NAME[n] for n in dict.fromkeys(names) if n in _BY_NAME and n not in blocked]  # in the order asked
 
     def select(self, user_text: str) -> list[dict]:
         """A short tool list for the small local model, which can't read all of them at once: the core tools,
@@ -488,6 +493,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
             **{d["name"]: BETTING_WORDS for d in BETTING_DECLARATIONS},
             **{d["name"]: MATTER_WORDS for d in MATTER_DECLARATIONS},
             **{d["name"]: INSANEPRIME_WORDS for d in INSANEPRIME_DECLARATIONS},
+            **{d["name"]: INSANEPRIME_APP_WORDS for d in INSANEPRIME_APP_DECLARATIONS},
             **{d["name"]: WORK_WORDS for d in WORK_DECLARATIONS},
         }
         if self.war_session_id is not None:  # in the War Room every War Room tool is always available
@@ -495,6 +501,10 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, GameTools, ImaginationT
                            "story_bible"]
         # what the request matched comes first: LFM3 drops tools from the end when its context is small
         names = list(dict.fromkeys([n for n, words in extra.items() if any(w in t for w in words)] + core))
+        if any(w in t for w in PROGRAM_WORDS):
+            # long checks and play-tests answer with a job id, so job_status has to survive the trim too
+            program = [d["name"] for d in INSANEPRIME_APP_DECLARATIONS] + ["job_status"]
+            names = [n for n in program if n in names] + [n for n in names if n not in program]
         if self.war_session_id is not None:
             names = [n for n in names if n not in WAR_ROOM_BLOCKED]
         return self.declarations(names)
