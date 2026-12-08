@@ -152,9 +152,13 @@ def test_a_job_no_computer_can_run_says_why(tools, coll):
     assert out["state"] == "queued" and "llama-70b isn't installed" in str(out["why_waiting"])
 
 
-def test_studio_wires_the_collective_into_jarvis(tmp_path):
+def test_studio_wires_the_collective_into_jarvis(tmp_path, monkeypatch):
     from conftest import hardware
+    from jarvis_books.nexus.releases import Running
     from jarvis_books.studio import Studio
+    # a copy unpacked from a ZIP has neither version.json nor .git until the installer writes one
+    monkeypatch.setattr("jarvis_books.studio.read_running",
+                        lambda root: Running("a" * 40, "stable", "installer", None, {}))
     studio = Studio(home=tmp_path / "home", mirror=tmp_path / "mirror", client=FakeGemini(),
                     engine_kwargs={"hardware_probe": hardware, "sleep": lambda s: None})
     studio.start(probe=False)

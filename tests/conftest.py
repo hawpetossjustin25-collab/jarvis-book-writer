@@ -21,6 +21,19 @@ def no_real_ollama(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_github(monkeypatch):
+    """Tests never read the real GitHub login from Git Credential Manager (a refused fake token would make the
+    Suggestions sync erase it) and never reach the real GitHub."""
+    from jarvis_books import suggestions
+
+    def offline(*a, **kw):
+        raise OSError("tests never reach the real GitHub")
+    monkeypatch.delenv("JARVIS_GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(suggestions, "git_token", lambda *a, **kw: None)
+    monkeypatch.setattr(suggestions, "http", offline)
+
+
+@pytest.fixture(autouse=True)
 def no_tool_brain_training(monkeypatch):
     """The Studio doesn't train the quick tool brain in the background during tests (test_tool_brain does)."""
     monkeypatch.setattr("jarvis_books.studio.TOOL_BRAIN_AUTOBUILD", False)

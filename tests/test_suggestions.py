@@ -398,3 +398,11 @@ def test_a_cancelled_sign_in_sends_nothing(tmp_path, gh):
     box.add("Make the caves brighter")
     out = box.sync(interactive=True, cancel=cancel)
     assert out["cancelled"] and out["sent"] == 0 and box.items()[0]["state"] == "unsent"
+
+
+def test_tests_never_ask_the_real_git_credential_manager(tmp_path, gh, monkeypatch):
+    asked = []
+    monkeypatch.setattr(suggestions.subprocess, "run", lambda cmd, **kw: asked.append(cmd))
+    box = SuggestionBox(tmp_path / "home", repo=REPO, http=gh)
+    box.add("Add fog")
+    assert not box.sync()["ok"] and asked == [] and gh.calls == []
