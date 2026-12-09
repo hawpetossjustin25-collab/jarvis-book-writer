@@ -95,12 +95,14 @@ class TutorTools:
             return {"course": c["title"], "done": True, "note": "every lesson is mastered"}
         if lesson["status"] == "new":
             lesson = t.teach(c["id"], lesson["number"])
+        t.last_shown = lesson["id"]
         return {"course": c["title"], **lesson_view(lesson, t.store.questions(lesson["id"]))}
 
     def _t_tutor_reteach(self, course: str, number: int) -> dict:
         t = self._tutor()
         c = self._course(course, unique=True)
         lesson = t.teach(c["id"], t.store.lesson_by_number(c["id"], number)["number"])
+        t.last_shown = lesson["id"]
         return {"course": c["title"], **lesson_view(lesson, t.store.questions(lesson["id"]))}
 
     def _t_tutor_answer(self, question: int, answer: str) -> dict:

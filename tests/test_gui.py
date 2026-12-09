@@ -985,3 +985,78 @@ def test_jarvis_can_run_the_tutor_with_tools(window, qapp):
     assert {"tutor_start", "tutor_lesson", "tutor_answer"} <= set(offered)
     assert studio.tools.call("tutor_courses", {}) == {"courses": []}
     assert studio.tools.call("open_tab", {"tab": "ai tutor"}).get("error") is None
+
+
+def test_the_tutor_page_talks_to_jarvis_who_teaches_by_voice(window, qapp):
+    from jarvis_books.llm.gemini import GeminiClient
+    win, studio, _ = window
+    real = GeminiClient("test-key")
+    studio.client.live_url, studio.client.live_headers = real.live_url, real.live_headers
+    store, tab = studio.tutor.store, win.tutor_tab
+
+    class Session:
+        def stop(self):
+            pass
+    started = []
+
+    def start():
+        started.append(win._make_live_session())
+        win.voice.session = Session()
+
+    def stop():
+        win.voice.session = None
+    win.voice.start, win.voice.stop = start, stop
+    assert win._app_do("tab", {"tab": "ai tutor"})["ok"] and tab.talk_btn.text() == "Talk to Jarvis"
+    tab.talk_btn.click()  # no course yet: Jarvis asks what to learn
+    assert win.voice.active and tab.talk_btn.text() == "Stop talking" == win.talk_btn.text()
+    assert "AI Tutor page" in started[0].system and "No course is open" in started[0].system
+    assert {"tutor_start", "tutor_lesson", "tutor_answer", "tutor_ask", "research_topic"} <= \
+        {d["name"] for d in started[0].tools}
+    tab.talk_btn.click()
+    assert not win.voice.active and tab.talk_btn.text() == "Talk to Jarvis" == win.talk_btn.text()
+
+    course = store.create_course("fractions", "Fractions", "beginner", "", [{"title": "Parts of a whole"},
+                                                                            {"title": "Equal parts"}])
+    lesson = store.lessons(course["id"])[0]
+    store.save_lesson(lesson["id"], "A fraction is a part of a whole.", [], [],
+                      [{"prompt": "What is the bottom number called?", "answer": "denominator"},
+                       {"prompt": "What is the top number called?", "answer": "numerator"}])
+    assert tab.course_list.count() == 0
+    win.voice.tool_used.emit("tutor_start", "{}")  # Jarvis made the course by voice: the page shows it
+    assert pump(qapp, lambda: tab.course_list.count() == 1)
+    assert tab._course_id() == course["id"] and tab._lesson_id() == lesson["id"] and tab.quiz.count() == 2
+    tab.quiz.setCurrentRow(1)
+    tab.answer.setText("numer")
+    win.voice.tool_used.emit("tutor_sources", "{}")  # a refresh keeps the question being answered and its draft
+    qapp.processEvents()
+    assert tab.quiz.currentRow() == 1 and tab.answer.text() == "numer"
+    tab.talk_btn.click()
+    system = started[1].system
+    assert "'Fractions'" in system and "Lesson 1 'Parts of a whole' is open (taught)" in system
+    assert "What is the bottom number called?" in system and "denominator" not in system  # the answer stays secret
+    win.voice.state.emit("speaking")
+    assert pump(qapp, lambda: tab.voice_state.text() == "Jarvis: speaking")
+    tab.talk_btn.click()
+    second = store.lessons(course["id"])[1]
+    store.save_lesson(second["id"], "Equal parts are the same size.", [], [],
+                      [{"prompt": "Are halves equal parts?", "answer": "yes"}])
+    studio.tools.call("tutor_lesson", {"course": "Fractions", "number": 2}, source="voice")
+    win.voice.tool_used.emit("tutor_lesson", "{}")  # Jarvis taught lesson 2 by voice: the page shows lesson 2
+    assert pump(qapp, lambda: tab._lesson_id() == second["id"]) and tab.answer.text() == ""
+    assert "Equal parts are the same size." in tab.lesson_view.toPlainText()
+    tab.answer.setText("ye")
+    tab.talk_btn.click()  # starting voice on lesson 2 keeps the answer being typed there
+    assert tab._lesson_id() == second["id"] and tab.answer.text() == "ye"
+    assert "Lesson 2 'Equal parts' is open" in started[2].system
+    tab.talk_btn.click()
+    studio.tools.call("tutor_lesson", {"course": "Fractions", "number": 1}, source="voice")
+    win.voice.tool_used.emit("tutor_lesson", "{}")  # Jarvis goes back over lesson 1: the page follows him
+    assert pump(qapp, lambda: tab._lesson_id() == lesson["id"])
+    store.delete_course(course["id"])  # deleted with no refresh: the next voice chat doesn't trip over it
+    tab.talk_btn.click()
+    assert "No course is open" in started[3].system and tab.course_list.count() == 0
+    tab.talk_btn.click()
+    win._app_do("tab", {"tab": "jarvis"})
+    win.talk_btn.click()  # the same voice from the Jarvis page isn't turned into a lesson
+    assert "AI Tutor page" not in started[4].system and tab.talk_btn.text() == "Stop talking"
+    win.talk_btn.click()

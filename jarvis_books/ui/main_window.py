@@ -168,6 +168,8 @@ class MainWindow(QMainWindow):
                                     "Tell Jarvis something: a message, a task (a book, an upgrade, research, a "
                                     "computer job) or a suggestion")
         self.tutor_tab = TutorTab(self.studio)
+        self.tutor_tab.talk_requested.connect(self._toggle_talk)
+        self.voice.tool_used.connect(self.tutor_tab.tool_done)
         self.tabs.addTab(self.tutor_tab, "AI Tutor")
         self.work_panel.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.work_panel, "Tell Jarvis")
@@ -315,6 +317,8 @@ class MainWindow(QMainWindow):
             "written.\nBooks: " + \
             ", ".join(f"'{b.title}'" for b in books[:30]) + "\n" + now_line()
         system += self._voice_memory(("chat", "voice"), self.studio.tools.current_book_id)
+        if self.tabs.currentWidget() is self.tutor_tab:  # started on the AI Tutor page: Jarvis teaches by voice
+            system += "\n\n" + self.tutor_tab.voice_focus()
         if self.studio.tools.active_assistant() == "agent_s":
             system += "\n\n" + RELAY_NOTE
         return LiveSession(self.studio.client.live_url, self.studio.client.live_headers(), model, system,
@@ -335,19 +339,25 @@ class MainWindow(QMainWindow):
         if self.voice.active:
             self.voice.stop()
             self.talk_btn.setText("Talk to Jarvis")
+            self.tutor_tab.show_voice(False)
             self.studio.memory.schedule("voice", force=True)
             return
         if self.war_voice.active:
             self._war_toggle_talk()
         self.talk_btn.setEnabled(False)
+        self.tutor_tab.talk_btn.setEnabled(False)
         self.voice_state.setText("Connecting...")
+        self.tutor_tab.show_voice(False, "connecting...")
         try:
             self.voice.start()
             self.talk_btn.setText("Stop talking")
+            self.tutor_tab.show_voice(True)
         except Exception as exc:
             self.voice_state.setText(f"Voice error: {exc}")
+            self.tutor_tab.show_voice(False, f"voice error: {exc}")
         finally:
             self.talk_btn.setEnabled(True)
+            self.tutor_tab.talk_btn.setEnabled(True)
 
     def _mute_toggled(self, on: bool) -> None:
         """One mic switch: the Jarvis and War Room boxes, both voice chats and the tray always agree."""
@@ -465,6 +475,7 @@ class MainWindow(QMainWindow):
             if self.voice.session is not None and state == "offline":
                 self.voice.stop()
                 self.studio.memory.schedule("voice", force=True)
+        self.tutor_tab.show_voice(self.voice.active and state not in ("idle", "offline"), state)
 
     def _on_voice_transcript(self, role: str, text: str) -> None:
         self._hear_voice(role, text)
