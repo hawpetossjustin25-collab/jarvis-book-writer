@@ -99,6 +99,15 @@ import gc as _gc
 import pytest as _pytest
 
 
+@_pytest.fixture(autouse=True, scope="session")
+def _gc_only_on_the_main_thread():
+    """An automatic collection can run on any thread, and freeing a Qt object from a worker thread (say an
+    InsanePrime tab refresh) crashes Windows with an access violation; collect only between tests instead."""
+    _gc.disable()
+    yield
+    _gc.enable()
+
+
 @_pytest.fixture(autouse=True)
 def _gc_between_tests():
     """Free Qt/native objects between tests so teardown can't crash the next test."""
