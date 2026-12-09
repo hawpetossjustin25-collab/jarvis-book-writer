@@ -47,6 +47,9 @@ def lesson_html(lesson: dict) -> str:
             + (f"<p><b>Examples</b></p><ul>{examples}</ul>" if examples else "") + sources_html(lesson["sources"]))
 
 
+TAUGHT_JUST_NOW_S = 120  # a lesson taught this recently is the one Jarvis just taught by voice
+
+
 class TutorTab(QWidget):
     talk_requested = pyqtSignal()  # the Talk to Jarvis button: the window starts or ends the voice chat
 
@@ -195,6 +198,7 @@ class TutorTab(QWidget):
     def voice_focus(self) -> str:
         """What a voice chat started on this page knows: how to teach by voice and what's on the screen."""
         lines = [VOICE_GUIDE]
+        self.refresh()  # drop a course or lesson Jarvis deleted since the page last showed it
         cid, lid = self._course_id(), self._lesson_id()
         if cid is None:
             lines.append("No course is open. Ask what they want to learn" +
@@ -220,9 +224,17 @@ class TutorTab(QWidget):
 
     def tool_done(self, name: str, _result: str = "") -> None:
         """Jarvis used a tutor tool by voice or chat: show the course, lesson and quiz it changed."""
-        if name.startswith("tutor_") and not self._busy:
-            courses = self.store.courses() if name == "tutor_start" else []
-            self.refresh(courses[0]["id"] if courses else None)  # a new course is the newest one
+        if not name.startswith("tutor_") or self._busy:
+            return
+        if name == "tutor_start":
+            courses = self.store.courses()  # the new course is the newest one
+            self.refresh(courses[0]["id"] if courses else None)
+            return
+        taught = self.store.last_taught(TAUGHT_JUST_NOW_S) if name in ("tutor_lesson", "tutor_reteach") else None
+        if taught is not None:
+            self.refresh(taught["course_id"], taught["id"])
+        else:
+            self.refresh()
 
     # ---- display -----------------------------------------------------------------------
     def showEvent(self, event) -> None:
@@ -261,6 +273,8 @@ class TutorTab(QWidget):
 
     def _show_lesson(self) -> None:
         lid = self._lesson_id()
+        before = (self.quiz.property("lesson"), self._question_id())
+        self.quiz.setProperty("lesson", lid)
         self.quiz.blockSignals(True)
         self.quiz.clear()
         if lid is None:
@@ -275,7 +289,10 @@ class TutorTab(QWidget):
                 self.quiz.addItem(item)
         self.quiz.blockSignals(False)
         if self.quiz.count():
-            self.quiz.setCurrentRow(0)
+            kept = before[0] == lid and before[1] is not None
+            self._select(self.quiz, before[1] if kept else None)
+        if self._question_id() != before[1]:
+            self.answer.clear()  # a draft answer belongs to the question it was typed for
         self._show_question()
         self._enable()
 

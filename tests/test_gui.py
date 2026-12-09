@@ -1019,11 +1019,17 @@ def test_the_tutor_page_talks_to_jarvis_who_teaches_by_voice(window, qapp):
                                                                             {"title": "Equal parts"}])
     lesson = store.lessons(course["id"])[0]
     store.save_lesson(lesson["id"], "A fraction is a part of a whole.", [], [],
-                      [{"prompt": "What is the bottom number called?", "answer": "denominator"}])
+                      [{"prompt": "What is the bottom number called?", "answer": "denominator"},
+                       {"prompt": "What is the top number called?", "answer": "numerator"}])
     assert tab.course_list.count() == 0
     win.voice.tool_used.emit("tutor_start", "{}")  # Jarvis made the course by voice: the page shows it
     assert pump(qapp, lambda: tab.course_list.count() == 1)
-    assert tab._course_id() == course["id"] and tab.quiz.count() == 1
+    assert tab._course_id() == course["id"] and tab._lesson_id() == lesson["id"] and tab.quiz.count() == 2
+    tab.quiz.setCurrentRow(1)
+    tab.answer.setText("numer")
+    win.voice.tool_used.emit("tutor_sources", "{}")  # a refresh keeps the question being answered and its draft
+    qapp.processEvents()
+    assert tab.quiz.currentRow() == 1 and tab.answer.text() == "numer"
     tab.talk_btn.click()
     system = started[1].system
     assert "'Fractions'" in system and "Lesson 1 'Parts of a whole' is open (taught)" in system
@@ -1031,7 +1037,16 @@ def test_the_tutor_page_talks_to_jarvis_who_teaches_by_voice(window, qapp):
     win.voice.state.emit("speaking")
     assert pump(qapp, lambda: tab.voice_state.text() == "Jarvis: speaking")
     tab.talk_btn.click()
+    second = store.lessons(course["id"])[1]
+    store.save_lesson(second["id"], "Equal parts are the same size.", [], [], [])
+    win.voice.tool_used.emit("tutor_lesson", "{}")  # Jarvis taught lesson 2 by voice: the page shows lesson 2
+    assert pump(qapp, lambda: tab._lesson_id() == second["id"]) and tab.answer.text() == ""
+    assert "Equal parts are the same size." in tab.lesson_view.toPlainText()
+    store.delete_course(course["id"])  # deleted with no refresh: the next voice chat doesn't trip over it
+    tab.talk_btn.click()
+    assert "No course is open" in started[2].system and tab.course_list.count() == 0
+    tab.talk_btn.click()
     win._app_do("tab", {"tab": "jarvis"})
     win.talk_btn.click()  # the same voice from the Jarvis page isn't turned into a lesson
-    assert "AI Tutor page" not in started[2].system and tab.talk_btn.text() == "Stop talking"
+    assert "AI Tutor page" not in started[3].system and tab.talk_btn.text() == "Stop talking"
     win.talk_btn.click()
