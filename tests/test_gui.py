@@ -1038,15 +1038,25 @@ def test_the_tutor_page_talks_to_jarvis_who_teaches_by_voice(window, qapp):
     assert pump(qapp, lambda: tab.voice_state.text() == "Jarvis: speaking")
     tab.talk_btn.click()
     second = store.lessons(course["id"])[1]
-    store.save_lesson(second["id"], "Equal parts are the same size.", [], [], [])
+    store.save_lesson(second["id"], "Equal parts are the same size.", [], [],
+                      [{"prompt": "Are halves equal parts?", "answer": "yes"}])
+    studio.tools.call("tutor_lesson", {"course": "Fractions", "number": 2}, source="voice")
     win.voice.tool_used.emit("tutor_lesson", "{}")  # Jarvis taught lesson 2 by voice: the page shows lesson 2
     assert pump(qapp, lambda: tab._lesson_id() == second["id"]) and tab.answer.text() == ""
     assert "Equal parts are the same size." in tab.lesson_view.toPlainText()
+    tab.answer.setText("ye")
+    tab.talk_btn.click()  # starting voice on lesson 2 keeps the answer being typed there
+    assert tab._lesson_id() == second["id"] and tab.answer.text() == "ye"
+    assert "Lesson 2 'Equal parts' is open" in started[2].system
+    tab.talk_btn.click()
+    studio.tools.call("tutor_lesson", {"course": "Fractions", "number": 1}, source="voice")
+    win.voice.tool_used.emit("tutor_lesson", "{}")  # Jarvis goes back over lesson 1: the page follows him
+    assert pump(qapp, lambda: tab._lesson_id() == lesson["id"])
     store.delete_course(course["id"])  # deleted with no refresh: the next voice chat doesn't trip over it
     tab.talk_btn.click()
-    assert "No course is open" in started[2].system and tab.course_list.count() == 0
+    assert "No course is open" in started[3].system and tab.course_list.count() == 0
     tab.talk_btn.click()
     win._app_do("tab", {"tab": "jarvis"})
     win.talk_btn.click()  # the same voice from the Jarvis page isn't turned into a lesson
-    assert "AI Tutor page" not in started[3].system and tab.talk_btn.text() == "Stop talking"
+    assert "AI Tutor page" not in started[4].system and tab.talk_btn.text() == "Stop talking"
     win.talk_btn.click()

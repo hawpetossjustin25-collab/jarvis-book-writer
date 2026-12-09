@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdi
                              QMessageBox, QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
 from PyQt6.QtCore import Qt, pyqtSignal
 
+from jarvis_books.errors import NotFound
 from jarvis_books.tutor import LEVELS
 from jarvis_books.ui.workers import run_async
 
@@ -45,9 +46,6 @@ def lesson_html(lesson: dict) -> str:
     examples = "".join(f"<li>{_e(x)}</li>" for x in lesson["examples"])
     return (f"<h2>{lesson['number']}. {_e(lesson['title'])}</h2><p><i>{_e(lesson['goal'])}</i></p>{paras}"
             + (f"<p><b>Examples</b></p><ul>{examples}</ul>" if examples else "") + sources_html(lesson["sources"]))
-
-
-TAUGHT_JUST_NOW_S = 120  # a lesson taught this recently is the one Jarvis just taught by voice
 
 
 class TutorTab(QWidget):
@@ -230,9 +228,14 @@ class TutorTab(QWidget):
             courses = self.store.courses()  # the new course is the newest one
             self.refresh(courses[0]["id"] if courses else None)
             return
-        taught = self.store.last_taught(TAUGHT_JUST_NOW_S) if name in ("tutor_lesson", "tutor_reteach") else None
-        if taught is not None:
-            self.refresh(taught["course_id"], taught["id"])
+        shown = None
+        if name in ("tutor_lesson", "tutor_reteach") and self.teacher.last_shown is not None:
+            try:
+                shown = self.store.lesson(self.teacher.last_shown)
+            except NotFound:
+                pass
+        if shown is not None:
+            self.refresh(shown["course_id"], shown["id"])
         else:
             self.refresh()
 
@@ -250,8 +253,8 @@ class TutorTab(QWidget):
             item = QListWidgetItem(f"{c['title']} ({c['level']}) - {c['mastered']}/{c['lessons']} mastered")
             item.setData(ROLE, c["id"])
             self.course_list.addItem(item)
+        self._select(self.course_list, course_id)  # quietly: the course's default lesson mustn't flash up first
         self.course_list.blockSignals(False)
-        self._select(self.course_list, course_id)
         self._show_course(lesson_id)
 
     def _show_course(self, lesson_id: Optional[int] = None) -> None:

@@ -154,12 +154,6 @@ class TutorStore:
             raise NotFound(f"this course has no lesson {number}")
         return self._lesson(row)
 
-    def last_taught(self, within_s: float) -> Optional[dict]:
-        """The lesson taught most recently, if that was in the last within_s seconds."""
-        row = self.db.query_one("SELECT * FROM lessons WHERE taught_at >= ? ORDER BY taught_at DESC, id DESC LIMIT 1",
-                                (self.clock() - within_s,))
-        return self._lesson(row) if row is not None else None
-
     @staticmethod
     def _lesson(row) -> dict:
         out = dict(row)
