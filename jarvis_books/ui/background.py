@@ -16,7 +16,7 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
-MESSAGES = ("show", "background")
+MESSAGES = ("show", "background", "quit")
 
 
 def instance_name(user: str = "") -> str:
@@ -36,26 +36,23 @@ class SingleInstance(QObject):
         self._socks: set[QLocalSocket] = set()
 
     def claim(self, message: str = "show", wait_ms: int = 1500, replace_s: float = 0.0) -> bool:
-        """replace_s: this is a restart, so wait that long for the old Jarvis to finish closing, then take over."""
+        """replace_s: this is a restart, so ask the old Jarvis to quit, wait that long for it, then take over."""
         deadline = time.monotonic() + replace_s
+        asked = False
         while True:
             sock = QLocalSocket()
             sock.connectToServer(self.name)
             if not sock.waitForConnected(wait_ms):
                 break
             if replace_s <= 0:
-                sock.write((message + "\n").encode())
-                sock.flush()
-                sock.waitForBytesWritten(wait_ms)
-                # Windows pipes drop what the first Jarvis hasn't read yet once this end closes: wait for its "ok".
-                deadline_ack = time.monotonic() + wait_ms / 1000
-                while b"ok" not in bytes(sock.peek(64)) and time.monotonic() < deadline_ack:
-                    sock.waitForReadyRead(100)
+                self._say(sock, message, wait_ms)
                 sock.disconnectFromServer()
                 return False
+            if not asked:  # a restart from outside: two Jarvis copies must never run at once
+                asked = self._say(sock, "quit", wait_ms)  # unanswered (a busy window can lose it): ask again
             sock.abort()
             if time.monotonic() >= deadline:
-                break  # the old one is stuck closing; it is being ended, so take over anyway
+                break  # the old one is stuck closing; it ends itself shortly, so take over anyway
             time.sleep(0.25)
         QLocalServer.removeServer(self.name)  # left behind by a Jarvis that crashed
         self.server = QLocalServer(self)
@@ -63,6 +60,17 @@ class SingleInstance(QObject):
         if not self.server.listen(self.name):
             raise RuntimeError(f"couldn't claim {self.name}: {self.server.errorString()}")
         return True
+
+    @staticmethod
+    def _say(sock: QLocalSocket, message: str, wait_ms: int) -> bool:
+        sock.write((message + "\n").encode())
+        sock.flush()
+        sock.waitForBytesWritten(wait_ms)
+        # Windows pipes drop what the first Jarvis hasn't read yet once this end closes: wait for its "ok".
+        deadline_ack = time.monotonic() + wait_ms / 1000
+        while b"ok" not in bytes(sock.peek(64)) and time.monotonic() < deadline_ack:
+            sock.waitForReadyRead(100)
+        return b"ok" in bytes(sock.peek(64))
 
     def _accept(self) -> None:
         while self.server is not None and self.server.hasPendingConnections():
