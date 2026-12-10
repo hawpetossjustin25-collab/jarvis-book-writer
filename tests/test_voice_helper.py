@@ -870,12 +870,15 @@ def test_a_speaker_that_cant_reopen_says_so_once_and_keeps_trying(qapp):
     bridge._check_speaker(now=0.0)
     late = voice_bridge.SPEAKER_STALL_S + 1
     bridge._check_speaker(now=late)
-    bridge._out += b"\0" * 640  # an answer arrives while there is no speaker
+    bridge._drop_turn = False
+    bridge._queue_audio(b"\0" * 640)  # an answer starts while there is no speaker
     assert not bridge._is_playing()  # so it doesn't hold the mic back
     bridge._check_speaker(now=late + 2)
     assert bridge.sink is None and states == ["error: speaker: No speaker found"]
     bridge._check_speaker(now=late + 4)  # the speaker is back
     assert opened == [new] and states[-1] == "waiting for 'Hey Jarvis'" and not bridge._out
+    bridge._queue_audio(b"\0" * 640)  # the rest of that answer
+    assert not bridge._out  # isn't played without its start
 
 
 def test_a_missing_speaker_is_never_opened_as_a_dead_stream(qapp, monkeypatch):

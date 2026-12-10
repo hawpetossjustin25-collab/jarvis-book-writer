@@ -226,6 +226,8 @@ class VoiceBridge(QObject):
             self._drop_turn = self._turn_open  # the rest of that answer is stale now
         elif not self._speaker_broken:
             return
+        elif self._out:
+            self._drop_turn = self._turn_open  # its start was never heard, so don't play just the end
         self._out.clear()  # nothing plays it while the speaker is gone
         try:
             self._open_speaker()
