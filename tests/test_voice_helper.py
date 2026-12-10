@@ -146,10 +146,66 @@ def test_a_restarted_jarvis_takes_over_instead_of_stopping(qapp):
         assert new.claim(replace_s=0.5) is True
         assert time.monotonic() - start >= 0.5
         qapp.processEvents()
-        assert heard == []  # a restart doesn't pop the old window up
+        assert "show" not in heard and "background" not in heard  # a restart doesn't pop the old window up
     finally:
         new.close()
         old.close()
+
+
+def test_a_restart_from_outside_closes_the_old_jarvis(qapp, tmp_path):
+    """Starting a fresh Jarvis with --replace while the old one still runs must end the old one."""
+    name = f"jbw-test-{uuid.uuid4().hex}"
+    ready = tmp_path / "ready"
+    code = ("import sys;from PyQt6.QtCore import QCoreApplication;app=QCoreApplication([]);"
+            "from jarvis_books.ui.background import SingleInstance;"
+            f"old=SingleInstance({name!r});assert old.claim();open({str(ready)!r},'w').close();"
+            "old.message.connect(lambda m: (old.close(), app.exit(7)) if m == 'quit' else None);"
+            "sys.exit(app.exec())")
+    old = subprocess.Popen([sys.executable, "-c", code], cwd=str(Path(__file__).resolve().parents[1]))
+    new = SingleInstance(name)
+    try:
+        assert pump(qapp, ready.exists, timeout=30)
+        start = time.monotonic()
+        assert new.claim(replace_s=20) is True
+        assert time.monotonic() - start < 10  # it took over as soon as the old one left, not after the wait
+        assert old.wait(timeout=30) == 7  # the old Jarvis heard "quit" and closed
+    finally:
+        new.close()
+        if old.poll() is None:
+            old.kill()
+
+
+def test_the_running_jarvis_quits_when_a_fresh_one_takes_over(monkeypatch):
+    from jarvis_books import app
+
+    class Window:
+        def __init__(self):
+            self.calls = []
+
+        def show_from_background(self):
+            self.calls.append("show")
+
+        def quit_app(self):
+            self.calls.append("quit")
+    timers = []
+
+    class Timer:
+        def __init__(self, delay, fn, args):
+            timers.append((delay, fn, args, self))
+            self.daemon = False
+
+        def start(self):
+            self.started = True
+    monkeypatch.setattr(app.threading, "Timer", Timer)
+    window = Window()
+    app.on_message(window, "show")
+    app.on_message(window, "background")
+    assert window.calls == ["show"] and timers == []
+    app.on_message(window, "quit")
+    assert window.calls == ["show", "quit"]
+    delay, fn, args, timer = timers[0]
+    assert (delay, fn, args) == (app.QUIT_GRACE_S, app.exit_now, (0,))
+    assert timer.daemon and timer.started  # a stuck background job still can't keep the old copy alive
 
 
 def test_restart_asks_the_fresh_copy_to_take_over(monkeypatch):
@@ -729,6 +785,84 @@ def test_a_mic_that_cant_reopen_says_so_once_and_keeps_trying(qapp):
     assert bridge.source is None and states == ["error: microphone: No microphone found"]
     bridge._check_mic(now=late + 4)
     assert bridge.source is new and states[-1] == "waiting for 'Hey Jarvis'"
+
+
+class _Sink:
+    def __init__(self, queued=0, pos=0):
+        self.queued, self.pos = queued, pos
+        self.stopped = self.deleted = False
+
+    def bufferSize(self):
+        return 1000
+
+    def bytesFree(self):
+        return 1000 - self.queued
+
+    def processedUSecs(self):
+        return self.pos
+
+    def stop(self):
+        self.stopped = True
+
+    def deleteLater(self):
+        self.deleted = True
+
+
+def _speaker_bridge(new):
+    from jarvis_books.ui.voice_bridge import VoiceBridge
+    bridge = VoiceBridge(lambda **kw: None)
+    opened = []
+
+    def open_speaker():
+        if isinstance(new, Exception):
+            raise new
+        bridge.sink, bridge.sink_io = new, object()
+        bridge._sink_pos, bridge._sink_moved = -1, 0.0
+        opened.append(new)
+    bridge._open_speaker = open_speaker
+    return bridge, opened
+
+
+def test_a_speaker_that_stopped_playing_after_sleep_is_opened_again(qapp):
+    """Windows stopped the speaker: Jarvis's answer sat unplayed and held the mic back from Gemini."""
+    from jarvis_books.ui import voice_bridge
+    old, new = _Sink(queued=800, pos=4000), _Sink()
+    bridge, opened = _speaker_bridge(new)
+    bridge.sink, bridge._out = old, bytearray(b"\0" * 3200)
+    bridge._turn_open = True
+    assert bridge._is_playing()  # so the mic is held back while it is "speaking"
+    bridge._check_speaker(now=100.0)
+    bridge._check_speaker(now=100.0 + voice_bridge.SPEAKER_STALL_S - 1)
+    assert bridge.sink is old and not old.stopped  # not long enough yet
+    bridge._check_speaker(now=100.0 + voice_bridge.SPEAKER_STALL_S + 1)
+    assert old.stopped and old.deleted and opened == [new]
+    assert not bridge._is_playing() and bridge._drop_turn  # the mic flows again; the stale answer is dropped
+
+
+def test_a_speaker_that_is_playing_or_idle_is_left_alone(qapp):
+    from jarvis_books.ui import voice_bridge
+    playing, idle = _Sink(queued=800, pos=0), _Sink(queued=0, pos=7)
+    bridge, opened = _speaker_bridge(_Sink())
+    bridge.sink = playing
+    for i in range(10):
+        playing.pos += 20_000  # sound is coming out
+        bridge._check_speaker(now=100.0 + i * voice_bridge.SPEAKER_STALL_S)
+    bridge.sink = idle
+    for i in range(10):
+        bridge._check_speaker(now=200.0 + i * voice_bridge.SPEAKER_STALL_S)  # nothing to say, nothing queued
+    assert opened == [] and not playing.stopped and not idle.stopped
+
+
+def test_a_speaker_that_cant_reopen_says_so(qapp):
+    from jarvis_books.ui import voice_bridge
+    bridge, _ = _speaker_bridge(RuntimeError("No speaker found"))
+    states = []
+    bridge.state.connect(states.append)
+    bridge.sink = _Sink(queued=500, pos=1)
+    bridge._check_speaker(now=0.0)
+    bridge._check_speaker(now=voice_bridge.SPEAKER_STALL_S + 1)
+    assert bridge.sink is None and states == ["error: speaker: No speaker found"]
+    bridge._check_speaker(now=voice_bridge.SPEAKER_STALL_S + 3)  # no sink: nothing to check, no crash
 
 
 def test_mic_blocks_keep_the_watchdog_quiet(qapp):

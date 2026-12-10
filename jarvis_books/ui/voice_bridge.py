@@ -17,6 +17,7 @@ from jarvis_books.voice.live import IN_RATE, OUT_RATE, LiveSession
 log = logging.getLogger(__name__)
 
 MIC_STALL_S = 5.0  # an open mic sends a block every 0.1 s; this long with nothing means Windows dropped it
+SPEAKER_STALL_S = 5.0  # queued sound that hasn't moved on this long means Windows stopped the speaker stream
 
 
 def _format(rate: int) -> QAudioFormat:
@@ -172,7 +173,9 @@ class VoiceBridge(QObject):
         self._mic_broken = ""
         self._watch = QTimer(self)
         self._watch.setInterval(2000)
-        self._watch.timeout.connect(self._check_mic)
+        self._watch.timeout.connect(self._check_devices)
+        self._sink_pos = -1
+        self._sink_moved = 0.0
 
     # ---- devices -------------------------------------------------------------------
     def _open_devices(self) -> None:
@@ -180,11 +183,45 @@ class VoiceBridge(QObject):
             self._open_mic()
             self._watch.start()
         if self.sink is None:
-            out = QMediaDevices.defaultAudioOutput()
-            self.sink = QAudioSink(out, _format(OUT_RATE), self)
-            self.sink.setBufferSize(OUT_RATE)  # ~0.5 s
-            self.sink_io = self.sink.start()
+            self._open_speaker()
             self._pump.start()
+
+    def _open_speaker(self) -> None:
+        out = QMediaDevices.defaultAudioOutput()
+        self.sink = QAudioSink(out, _format(OUT_RATE), self)
+        self.sink.setBufferSize(OUT_RATE)  # ~0.5 s
+        self.sink_io = self.sink.start()
+        self._sink_pos, self._sink_moved = -1, time.monotonic()
+
+    def _check_devices(self) -> None:
+        now = time.monotonic()
+        self._check_speaker(now)
+        self._check_mic(now)
+
+    def _check_speaker(self, now: Optional[float] = None) -> None:
+        """After sleep Windows can stop the speaker stream without an error: Jarvis's answers then sit in it
+        unplayed, and since he never "stops talking" the mic is held back from Gemini too. Open it again."""
+        if self.sink is None:
+            return
+        now = time.monotonic() if now is None else now
+        pos = self.sink.processedUSecs()
+        queued = self.sink.bufferSize() - self.sink.bytesFree()
+        if pos != self._sink_pos or queued <= 0:
+            self._sink_pos, self._sink_moved = pos, now  # playing, or nothing to play
+            return
+        if now - self._sink_moved < SPEAKER_STALL_S:
+            return
+        log.warning("speaker played nothing for %.0f s with sound waiting; opening it again", now - self._sink_moved)
+        self.sink.stop()
+        self.sink.deleteLater()  # parented to the bridge, so dropping it alone would keep it alive
+        self.sink = self.sink_io = None
+        self._out.clear()
+        self._drop_turn = self._turn_open  # the rest of that answer is stale now
+        try:
+            self._open_speaker()
+        except Exception as exc:
+            log.warning("can't open the speaker again: %s", exc)
+            self.state.emit(f"error: speaker: {exc}")
 
     def _open_mic(self) -> None:
         device = QMediaDevices.defaultAudioInput()
