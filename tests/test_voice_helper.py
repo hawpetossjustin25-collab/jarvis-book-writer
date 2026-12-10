@@ -141,12 +141,16 @@ def test_a_restarted_jarvis_takes_over_instead_of_stopping(qapp):
     old.message.connect(heard.append)
     assert old.claim() is True
     new = SingleInstance(name)
+    said = []
+    say = SingleInstance._say
+    new._say = lambda sock, message, wait_ms: said.append(message) or say(sock, message, wait_ms)
     start = time.monotonic()
     try:
-        assert new.claim(replace_s=0.5) is True
+        assert new.claim(replace_s=0.5, wait_ms=150) is True
         assert time.monotonic() - start >= 0.5
         qapp.processEvents()
         assert "show" not in heard and "background" not in heard  # a restart doesn't pop the old window up
+        assert said.count("quit") > 1  # the old one couldn't answer, so it was asked again (Windows can drop it)
     finally:
         new.close()
         old.close()
@@ -808,12 +812,14 @@ class _Sink:
         self.deleted = True
 
 
-def _speaker_bridge(new):
+def _speaker_bridge(*opens):
     from jarvis_books.ui.voice_bridge import VoiceBridge
     bridge = VoiceBridge(lambda **kw: None)
     opened = []
+    queue = list(opens)
 
     def open_speaker():
+        new = queue.pop(0)
         if isinstance(new, Exception):
             raise new
         bridge.sink, bridge.sink_io = new, object()
@@ -853,16 +859,42 @@ def test_a_speaker_that_is_playing_or_idle_is_left_alone(qapp):
     assert opened == [] and not playing.stopped and not idle.stopped
 
 
-def test_a_speaker_that_cant_reopen_says_so(qapp):
+def test_a_speaker_that_cant_reopen_says_so_once_and_keeps_trying(qapp):
     from jarvis_books.ui import voice_bridge
-    bridge, _ = _speaker_bridge(RuntimeError("No speaker found"))
+    gone = RuntimeError("No speaker found")
+    new = _Sink()
+    bridge, opened = _speaker_bridge(gone, gone, new)
     states = []
     bridge.state.connect(states.append)
     bridge.sink = _Sink(queued=500, pos=1)
     bridge._check_speaker(now=0.0)
-    bridge._check_speaker(now=voice_bridge.SPEAKER_STALL_S + 1)
+    late = voice_bridge.SPEAKER_STALL_S + 1
+    bridge._check_speaker(now=late)
+    bridge._out += b"\0" * 640  # an answer arrives while there is no speaker
+    assert not bridge._is_playing()  # so it doesn't hold the mic back
+    bridge._check_speaker(now=late + 2)
     assert bridge.sink is None and states == ["error: speaker: No speaker found"]
-    bridge._check_speaker(now=voice_bridge.SPEAKER_STALL_S + 3)  # no sink: nothing to check, no crash
+    bridge._check_speaker(now=late + 4)  # the speaker is back
+    assert opened == [new] and states[-1] == "waiting for 'Hey Jarvis'" and not bridge._out
+
+
+def test_a_missing_speaker_is_never_opened_as_a_dead_stream(qapp, monkeypatch):
+    from PyQt6.QtMultimedia import QAudioDevice
+    from jarvis_books.ui import voice_bridge
+    monkeypatch.setattr(voice_bridge.QMediaDevices, "defaultAudioOutput", staticmethod(lambda: QAudioDevice()))
+    bridge = voice_bridge.VoiceBridge(lambda **kw: None)
+    with pytest.raises(RuntimeError, match="No speaker found"):
+        bridge._open_speaker()
+    assert bridge.sink is None
+    bridge._open_mic = lambda: setattr(bridge, "source", _Source())
+    states = []
+    bridge.state.connect(states.append)
+    bridge._open_devices()  # Jarvis still opens the mic, and the watchdog keeps trying the speaker
+    try:
+        assert bridge.sink is None and bridge._speaker_broken == "No speaker found"
+        assert states == ["error: speaker: No speaker found"]
+    finally:
+        bridge._close_devices()
 
 
 def test_mic_blocks_keep_the_watchdog_quiet(qapp):

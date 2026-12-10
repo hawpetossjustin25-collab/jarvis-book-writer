@@ -176,6 +176,7 @@ class VoiceBridge(QObject):
         self._watch.timeout.connect(self._check_devices)
         self._sink_pos = -1
         self._sink_moved = 0.0
+        self._speaker_broken = ""
 
     # ---- devices -------------------------------------------------------------------
     def _open_devices(self) -> None:
@@ -183,11 +184,18 @@ class VoiceBridge(QObject):
             self._open_mic()
             self._watch.start()
         if self.sink is None:
-            self._open_speaker()
+            try:
+                self._open_speaker()
+            except RuntimeError as exc:  # Jarvis still hears; the watchdog opens the speaker once there is one
+                log.warning("can't open the speaker: %s", exc)
+                self.state.emit(f"error: speaker: {exc}")
+                self._speaker_broken = str(exc)
             self._pump.start()
 
     def _open_speaker(self) -> None:
         out = QMediaDevices.defaultAudioOutput()
+        if out.isNull():
+            raise RuntimeError("No speaker found")
         self.sink = QAudioSink(out, _format(OUT_RATE), self)
         self.sink.setBufferSize(OUT_RATE)  # ~0.5 s
         self.sink_io = self.sink.start()
@@ -201,27 +209,35 @@ class VoiceBridge(QObject):
     def _check_speaker(self, now: Optional[float] = None) -> None:
         """After sleep Windows can stop the speaker stream without an error: Jarvis's answers then sit in it
         unplayed, and since he never "stops talking" the mic is held back from Gemini too. Open it again."""
-        if self.sink is None:
-            return
         now = time.monotonic() if now is None else now
-        pos = self.sink.processedUSecs()
-        queued = self.sink.bufferSize() - self.sink.bytesFree()
-        if pos != self._sink_pos or queued <= 0:
-            self._sink_pos, self._sink_moved = pos, now  # playing, or nothing to play
+        if self.sink is not None:
+            pos = self.sink.processedUSecs()
+            queued = self.sink.bufferSize() - self.sink.bytesFree()
+            if pos != self._sink_pos or queued <= 0:
+                self._sink_pos, self._sink_moved = pos, now  # playing, or nothing to play
+                return
+            if now - self._sink_moved < SPEAKER_STALL_S:
+                return
+            log.warning("speaker played nothing for %.0f s with sound waiting; opening it again",
+                        now - self._sink_moved)
+            self.sink.stop()
+            self.sink.deleteLater()  # parented to the bridge, so dropping it alone would keep it alive
+            self.sink = self.sink_io = None
+            self._drop_turn = self._turn_open  # the rest of that answer is stale now
+        elif not self._speaker_broken:
             return
-        if now - self._sink_moved < SPEAKER_STALL_S:
-            return
-        log.warning("speaker played nothing for %.0f s with sound waiting; opening it again", now - self._sink_moved)
-        self.sink.stop()
-        self.sink.deleteLater()  # parented to the bridge, so dropping it alone would keep it alive
-        self.sink = self.sink_io = None
-        self._out.clear()
-        self._drop_turn = self._turn_open  # the rest of that answer is stale now
+        self._out.clear()  # nothing plays it while the speaker is gone
         try:
             self._open_speaker()
         except Exception as exc:
-            log.warning("can't open the speaker again: %s", exc)
-            self.state.emit(f"error: speaker: {exc}")
+            if str(exc) != self._speaker_broken:
+                log.warning("can't open the speaker again: %s", exc)
+                self.state.emit(f"error: speaker: {exc}")
+            self._speaker_broken = str(exc)  # try again on the next check
+            return
+        if self._speaker_broken:
+            self.state.emit("listening" if self.session is not None else "waiting for 'Hey Jarvis'")
+        self._speaker_broken = ""
 
     def _open_mic(self) -> None:
         device = QMediaDevices.defaultAudioInput()
@@ -261,7 +277,7 @@ class VoiceBridge(QObject):
 
     def _close_devices(self) -> None:
         self._watch.stop()
-        self._mic_broken = ""
+        self._mic_broken = self._speaker_broken = ""
         self._pump.stop()
         for dev in (self.source, self.sink):
             if dev is not None:
@@ -375,6 +391,8 @@ class VoiceBridge(QObject):
         self.gate.enabled = bool(on)
 
     def _is_playing(self) -> bool:
+        if self.sink is None and self._speaker_broken:
+            return False  # no speaker to play on, so don't hold the mic back
         if self._out:
             return True
         return self.sink is not None and self.sink.bufferSize() - self.sink.bytesFree() > 0
