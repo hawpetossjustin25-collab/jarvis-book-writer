@@ -48,9 +48,8 @@ class SingleInstance(QObject):
                 self._say(sock, message, wait_ms)
                 sock.disconnectFromServer()
                 return False
-            if not asked:
-                self._say(sock, "quit", wait_ms)  # a restart from outside: two Jarvis copies must never run at once
-                asked = True
+            if not asked:  # a restart from outside: two Jarvis copies must never run at once
+                asked = self._say(sock, "quit", wait_ms)  # unanswered (a busy window can lose it): ask again
             sock.abort()
             if time.monotonic() >= deadline:
                 break  # the old one is stuck closing; it ends itself shortly, so take over anyway
@@ -63,7 +62,7 @@ class SingleInstance(QObject):
         return True
 
     @staticmethod
-    def _say(sock: QLocalSocket, message: str, wait_ms: int) -> None:
+    def _say(sock: QLocalSocket, message: str, wait_ms: int) -> bool:
         sock.write((message + "\n").encode())
         sock.flush()
         sock.waitForBytesWritten(wait_ms)
@@ -71,6 +70,7 @@ class SingleInstance(QObject):
         deadline_ack = time.monotonic() + wait_ms / 1000
         while b"ok" not in bytes(sock.peek(64)) and time.monotonic() < deadline_ack:
             sock.waitForReadyRead(100)
+        return b"ok" in bytes(sock.peek(64))
 
     def _accept(self) -> None:
         while self.server is not None and self.server.hasPendingConnections():
