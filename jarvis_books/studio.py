@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
@@ -237,7 +237,9 @@ class Studio:
                             self.settings, web=self.web, measure_model_tools=self._lab_tool_score,
                             apply=self._apply_lab)
         self.lab_clock = LabClock(self.lab, busy=self._lab_busy, defer=self._lab_defer)
-        self.research_clock.hold = lambda: self.lab.running
+        # A live voice chat needs the processor: on a 2-core laptop the local model starves the microphone.
+        self.talking: Callable[[], bool] = lambda: False  # set by the window: True while a voice chat is open
+        self.research_clock.hold = lambda: self.lab.running or self.talking()
         # A self-upgrade and the Brain Lab take turns: one lab round after each upgrade try.
         self._turn_seen, self._turn_tries, self._lab_turn = 0, -1, False
         self.upgrader.hold = lambda: self.lab.running or (self._lab_turn and self.lab.enabled())
@@ -418,7 +420,7 @@ class Studio:
             self._lab_jobs = jobs
             if jobs:
                 log.info("brain lab waits for: %s", jobs)
-        return bool(jobs) or time.time() - last < IDLE_S
+        return bool(jobs) or time.time() - last < IDLE_S or self.talking()
 
 
     def _lab_defer(self) -> bool:

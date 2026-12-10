@@ -134,6 +134,7 @@ class MainWindow(QMainWindow):
         self.player = AudiobookPlayer(studio.narrator, self)
         self.voice = VoiceBridge(self._make_live_session, self)
         self.war_voice = VoiceBridge(self._make_war_live_session, self)
+        studio.talking = lambda: self.voice.active or self.war_voice.active
         for bridge in (self.voice, self.war_voice):
             bridge.external_playing = lambda: self.player.audible
             bridge.external_barge.connect(self.player.pause)

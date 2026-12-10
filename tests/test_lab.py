@@ -210,6 +210,10 @@ def test_studio_wires_rsi_mode_its_tools_and_the_idle_check(tmp_path):
         assert studio._lab_busy()
         studio.assistant.last_used = 0.0
         assert not studio._lab_busy()
+        studio.talking = lambda: True  # a live voice chat needs the processor for the microphone
+        assert studio._lab_busy() and studio.research_clock.hold()
+        studio.talking = lambda: False
+        assert not studio._lab_busy() and not studio.research_clock.hold()
         studio.tools._t_brain_lab_switch(True)
         go, done = threading.Event(), threading.Event()
         studio.jobs.submit("upgrade", "Building app upgrade #1", lambda progress, cancel: go.wait(5) and done.set())
