@@ -253,7 +253,7 @@ GitHub copy (keeps going with the laptop off): `million/sync.py` + `million/clou
 so nobody overwrites work they didn't read. Jarvis (`MillionSyncClock`, autostart `MILLION_SYNC_AUTOSTART`) reads
 it at start (rounds wait for that), saves every 30 minutes as holder "laptop", and lets go ("none") at shutdown; a
 turned-off 2 a Million is saved as paused. The hourly job runs up to 4 rounds only when the laptop's heartbeat is
-older than 75 minutes, thinks with Gemini then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
+older than 75 minutes, thinks with Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
 and its log shows counts only. If both sides did rounds, the copy with more rounds wins and the other is kept in
 `JarvisBooks\million_sync`. One-time setup on the laptop (needs a GitHub login in Git Credential Manager and `gh`):
 `python -m jarvis_books.million.sync setup` sets the secrets. Tests: tests/test_million.py,

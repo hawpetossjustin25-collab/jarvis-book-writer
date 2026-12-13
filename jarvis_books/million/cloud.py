@@ -38,7 +38,7 @@ def cloud_think(home: Path) -> Callable[[str, str, dict, str], dict]:
     from jarvis_books.llm.store import EngineStore
 
     engines = []
-    for i, var in enumerate(("GEMINI_API_KEY", "GEMINI_API_KEY_2")):
+    for i, var in enumerate(("MILLION_GEMINI_KEY", "GEMINI_API_KEY", "GEMINI_API_KEY_2")):
         key = os.environ.get(var, "").strip()
         if key:
             engines.append(AdaptiveLLMEngine(GeminiClient(key), EngineStore(Path(home) / f"adaptive_llm{i}.db")))

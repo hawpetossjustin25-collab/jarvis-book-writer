@@ -239,12 +239,14 @@ def test_the_workflow_runs_hourly_and_only_the_save_step_gets_the_token():
     assert "GITHUB_TOKEN" not in run_step and "GITHUB_TOKEN" in push_step
     assert "persist-credentials: false" in text and "contents: write" in text
     assert "MILLION_SYNC_KEY: ${{ secrets.MILLION_SYNC_KEY }}" in text
+    assert "MILLION_GEMINI_KEY: ${{ secrets.MILLION_GEMINI_KEY }}" in text
 
 
 def test_setup_puts_the_keys_on_github_as_secrets_through_stdin_only(tmp_path, monkeypatch):
     import sqlite3
     from jarvis_books.million.sync import setup_github
-    for var in ("MILLION_SYNC_KEY", "JARVIS_TELEGRAM_KEY", "TELEGRAM_BOT_TOKEN", "JARVIS_GROQ_KEY", "GROQ_API_KEY"):
+    for var in ("MILLION_SYNC_KEY", "JARVIS_TELEGRAM_KEY", "TELEGRAM_BOT_TOKEN", "JARVIS_GROQ_KEY", "GROQ_API_KEY",
+                "MILLION_GEMINI_KEY"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:bot")
     db = sqlite3.connect(tmp_path / "library.db")
