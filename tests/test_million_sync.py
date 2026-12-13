@@ -10,6 +10,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from jarvis_books.million import Million, MillionStore
+from jarvis_books.llm.errors import LLMError
 from jarvis_books.million import cloud
 from jarvis_books.million.sync import (DB_FILE, LAPTOP_FRESH_S, STATE_FILE, GitRemote, MillionSync,
                                        MillionSyncClock, SyncError, ensure_sync_key, load_sync_key, lock, new_state,
@@ -264,3 +265,74 @@ def test_setup_puts_the_keys_on_github_as_secrets_through_stdin_only(tmp_path, m
     assert all(key not in " ".join(c[0]) for c in calls)  # values never on the command line
     with pytest.raises(SyncError, match="isn't signed in"):
         setup_github(tmp_path, token=lambda: None, run=run)
+
+
+def test_the_job_starts_gemini_before_asking_and_falls_through_to_the_next_brain():
+    class Engine:
+        def __init__(self, starts, answer):
+            self.available, self.starts, self.answer, self.asked = False, starts, answer, 0
+
+        def initialize(self, probe=True):
+            assert probe is False
+            self.available = self.starts
+            return self.starts
+
+        def generate(self, req):
+            self.asked += 1
+            return type("R", (), {"data": self.answer})()
+    dead, gemini = Engine(False, {"x": 0}), Engine(True, {"x": 1})
+    think = cloud.think_with([dead, gemini], lambda **kw: kw)
+    assert think("s", "a", {}, "p") == {"x": 1} and dead.asked == 0 and gemini.available
+    with pytest.raises(LLMError, match="unavailable"):
+        cloud.think_with([Engine(False, {})], lambda **kw: kw)("s", "a", {}, "p")
+
+
+def test_the_job_texts_only_the_owner_jarvis_still_has_paired(tmp_path, bare):
+    clock, owner = Clock(), {"id": "42"}
+    eng, sync = laptop(tmp_path, bare, clock)
+    sync.owner = lambda: owner["id"]
+    sync.sync("none")
+    sent = []
+
+    def send(text):
+        sent.append(text)
+        return True
+    send.owner = "42"
+    cloud.run(tmp_path / "job", bare, KEY, tmp_path / "out", no_think, Web(), send=send, clock=clock, rounds=1)
+    cloud.push(bare, tmp_path / "out")
+    assert sent, "paired: the job texts"
+    owner["id"] = None  # unpaired in Jarvis
+    sync.sync("none")
+    sent.clear()
+    clock.now += 31 * 86400  # a month later: new seed money to tell about
+    cloud.run(tmp_path / "job2", bare, KEY, tmp_path / "out2", no_think, Web(), send=send, clock=clock, rounds=1)
+    cloud.push(bare, tmp_path / "out2")
+    assert sent == []
+    sync.sync("laptop")
+    assert eng.sent, "kept for Jarvis instead"
+    eng.store.close()
+
+
+def test_a_laptop_change_without_rounds_is_backed_up_before_taking_githubs_copy(tmp_path, bare):
+    clock = Clock()
+    eng, sync = laptop(tmp_path, bare, clock)
+    sync.sync("none")
+    cloud.run(tmp_path / "job", bare, KEY, tmp_path / "out", no_think, Web(), clock=clock, rounds=1)
+    cloud.push(bare, tmp_path / "out")
+    eng.store.put("profile_limits", ["no car"])  # made on the laptop after its last save, no round
+    got = sync.sync("laptop")
+    assert got["took_github"] and got["kept_copy"]
+    assert Path(got["kept_copy"]).exists() and eng.store.get("profile_limits") is None
+    eng.store.close()
+
+
+def test_a_pause_made_since_the_last_heartbeat_is_saved_at_shutdown(tmp_path, bare):
+    clock, on = Clock(), {"v": True}
+    eng, sync = laptop(tmp_path, bare, clock, enabled=lambda: on["v"])
+    ticker = MillionSyncClock(sync, lambda: on["v"], start_delay=0, beat_s=3600)
+    ticker.start()
+    assert ticker.first_done.wait(30)
+    on["v"] = False  # turned off, then Jarvis quits before the next heartbeat
+    ticker.stop()
+    assert bare.fetch().state["paused"] is True
+    eng.store.close()

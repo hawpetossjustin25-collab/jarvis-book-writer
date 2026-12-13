@@ -45,13 +45,20 @@ def cloud_think(home: Path) -> Callable[[str, str, dict, str], dict]:
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     if groq_key:
         engines.append(GroqEngine(lambda: groq_key, RESEARCH_MODEL))
+    return think_with(engines, lambda **kw: LLMRequest(**kw))
 
+
+def think_with(engines: list, request: Callable[..., object]) -> Callable[[str, str, dict, str], dict]:
+    """think() over engines in order; an engine not started yet (Gemini's adaptive engine) is started first."""
     def think(system: str, ask: str, schema: dict, purpose: str) -> dict:
-        req = LLMRequest(role="summarizer", system=system, instruction=ask, json_schema=schema, temperature=0.2,
-                         purpose=purpose)
+        req = request(role="summarizer", system=system, instruction=ask, json_schema=schema, temperature=0.2,
+                      purpose=purpose)
         problems = []
         for engine in engines:
             try:
+                if not getattr(engine, "available", True) and not engine.initialize(probe=False):
+                    problems.append("unavailable")
+                    continue
                 data = engine.generate(req).data
                 return data if isinstance(data, dict) else {}
             except LLMError as exc:
@@ -86,6 +93,7 @@ def telegram_sender() -> Optional[Callable[[str], bool]]:
             return True
         except TelegramError:
             return False
+    send.owner = owner  # only used while Jarvis still has this owner paired (run() checks)
     return send
 
 
@@ -106,6 +114,9 @@ def run(home: Path, remote: GitRemote, key: str, out: Path, think, web,
     try:
         if snap is not None:
             adopt_bytes(store, unlock(snap.blob, key))
+        owner = getattr(send, "owner", None)
+        if owner is not None and str(store.get("telegram_owner") or "") != owner:
+            send = None  # unpaired (or paired to someone else) in Jarvis since setup: keep updates for Jarvis
 
         def notify(text: str) -> None:
             if send is None or not send(text):

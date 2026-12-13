@@ -242,7 +242,7 @@ class Studio:
         # it shares the researcher's brain, so it waits whenever the researcher would, and for its rounds
         million_on = lambda: self.settings()["million"] != "0"  # noqa: E731
         self.million_sync = MillionSync(self.million, GitRemote(), lambda: load_sync_key(self.home), self.home,
-                                        enabled=million_on)
+                                        enabled=million_on, owner=lambda: self.library.get_meta("telegram.owner"))
         self.million_sync_clock = MillionSyncClock(self.million_sync, million_on)
         self.million.cloud_status = self.million_sync.status
         # no rounds before GitHub's newer copy (from when the laptop was off) has been read

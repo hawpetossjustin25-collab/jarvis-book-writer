@@ -192,8 +192,10 @@ class MillionSync:
     """Jarvis's side: read GitHub's copy at start, hold the state with heartbeats, let go at shutdown."""
 
     def __init__(self, engine, remote: GitRemote, key: Callable[[], Optional[str]], home: Path,
-                 enabled: Callable[[], bool] = lambda: True, clock: Callable[[], float] = time.time):
+                 enabled: Callable[[], bool] = lambda: True, clock: Callable[[], float] = time.time,
+                 owner: Optional[Callable[[], Optional[str]]] = None):
         self.engine, self.remote, self.key, self.enabled, self.clock = engine, remote, key, enabled, clock
+        self.owner = owner  # Jarvis's paired Telegram owner: the GitHub job texts only while it matches
         self.folder = Path(home) / "million_sync"
         self.problem = ""
         self.last_saved = 0.0
@@ -204,14 +206,16 @@ class MillionSync:
     def _local(self) -> dict:
         try:
             data = json.loads((self.folder / "local.json").read_text(encoding="utf-8"))
-            return {"version": int(data.get("version", 0)), "rounds": int(data.get("rounds", 0))}
+            return {"version": int(data.get("version", 0)), "rounds": int(data.get("rounds", 0)),
+                    "sha256": str(data.get("sha256", ""))}
         except (OSError, ValueError):
-            return {"version": 0, "rounds": 0}
+            return {"version": 0, "rounds": 0, "sha256": ""}
 
-    def _save_local(self, version: int, rounds: int) -> None:
+    def _save_local(self, version: int, rounds: int, raw: bytes) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         tmp = self.folder / "local.json.tmp"
-        tmp.write_text(json.dumps({"version": version, "rounds": rounds}), encoding="utf-8")
+        tmp.write_text(json.dumps({"version": version, "rounds": rounds, "sha256": hashlib.sha256(raw).hexdigest()}),
+                       encoding="utf-8")
         tmp.replace(self.folder / "local.json")
 
     def _keep_copy(self, raw: bytes, why: str) -> Path:
@@ -255,21 +259,24 @@ class MillionSync:
                 theirs_new = int(snap.state.get("rounds", 0)) - local["rounds"]
                 took = not (mine_new > 0 and mine_new > theirs_new)  # both worked: the copy with more rounds wins
                 if took:
-                    if mine_new > 0:
-                        kept = str(self._keep_copy(snapshot_bytes(store), "laptop-before-github"))
+                    mine = snapshot_bytes(store)
+                    if mine_new > 0 or hashlib.sha256(mine).hexdigest() != local["sha256"]:
+                        kept = str(self._keep_copy(mine, "laptop-before-github"))  # changed since the last save
                     adopt_bytes(store, theirs)
                 else:
                     kept = str(self._keep_copy(theirs, "github-not-used"))
             if took:
                 self._send_outbox()
         with self.engine._lock:
+            if self.owner is not None and store.get("telegram_owner") != (self.owner() or ""):
+                store.put("telegram_owner", self.owner() or "")
             raw, rounds = snapshot_bytes(store), store.round_count()
         version = (int(snap.state.get("version", 0)) if snap else 0) + 1
         now = self.clock()
         state = new_state(version, holder, now, rounds, paused=not self.enabled())
         if not self.remote.push(state, lock(raw, key), snap.sha if snap else None):
             return None
-        self._save_local(version, rounds)
+        self._save_local(version, rounds, raw)
         self.last_saved = now
         if took:
             self.last_news = f"took GitHub's copy (version {version - 1}, {rounds} rounds)"
@@ -331,7 +338,7 @@ class MillionSyncClock:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=5)
-        if running and self.enabled() and self.first_done.is_set():
+        if running and self.first_done.is_set():  # also saves a pause made since the last heartbeat
             done = threading.Thread(target=self.sync.sync, args=("none",), name="two-a-million-sync-off", daemon=True)
             done.start()
             done.join(timeout=timeout)
