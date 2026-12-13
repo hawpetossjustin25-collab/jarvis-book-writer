@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from jarvis_books.million import Million, MillionStore
 from jarvis_books.llm.errors import LLMError
 from jarvis_books.million import cloud
-from jarvis_books.million.sync import (DB_FILE, LAPTOP_FRESH_S, STATE_FILE, GitRemote, MillionSync,
+from jarvis_books.million.sync import (DB_FILE, LAPTOP_FRESH_S, SCHEMA, STATE_FILE, GitRemote, MillionSync,
                                        MillionSyncClock, SyncError, ensure_sync_key, load_sync_key, lock, new_state,
                                        unlock)
 
@@ -337,4 +337,19 @@ def test_a_pause_made_since_the_last_heartbeat_is_saved_at_shutdown(tmp_path, ba
     on["v"] = False  # turned off, then Jarvis quits before the next heartbeat
     ticker.stop()
     assert bare.fetch().state["paused"] is True
+    eng.store.close()
+
+
+def test_a_copy_saved_by_a_newer_jarvis_is_never_opened_or_overwritten(tmp_path, bare):
+    clock = Clock()
+    eng, sync = laptop(tmp_path, bare, clock)
+    eng.tick()
+    assert sync.sync("laptop")["ok"]
+    snap = bare.fetch()
+    assert snap.state["schema"] == SCHEMA == 2
+    assert bare.push({**snap.state, "schema": SCHEMA + 1, "version": 9}, snap.blob, snap.sha)
+    result = sync.sync("laptop")
+    assert not result["ok"] and "newer Jarvis" in result["problem"]
+    with pytest.raises(SyncError, match="newer Jarvis"):  # still the newer copy: the laptop didn't overwrite it
+        bare.fetch()
     eng.store.close()

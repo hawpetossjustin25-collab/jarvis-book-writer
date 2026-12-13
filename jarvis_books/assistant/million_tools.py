@@ -8,7 +8,8 @@ from jarvis_books.errors import NotFound
 
 S = {"type": "STRING"}
 I = {"type": "INTEGER"}
-PLAN = {"type": "STRING", "description": "the plan's slot number (1-8) or part of its title; empty for all 8"}
+PLAN = {"type": "STRING", "description": "the plan's number (1-24: tier 1 is 1-8, tier 2 is 9-16, tier 3 is 17-24), "
+                                         "'tier 2 plan 3', or part of its title; empty for all of them"}
 
 
 def _decl(name: str, description: str, props: Optional[dict] = None, required: Optional[list[str]] = None) -> dict:
@@ -20,11 +21,15 @@ def _decl(name: str, description: str, props: Optional[dict] = None, required: O
 
 MILLION_DECLARATIONS = [
     _decl("million_status", "2 a Million at a glance: the run and month, seed money given (5,000 dollars a month for "
-          "4 months, tier 1; then 2,000 dollars every 2 weeks forever, tier 2, and 10,000 dollars twice a year forever, tier 3), total practice money and progress to 1 million dollars, each of the 8 plans' value, "
+          "4 months, tier 1; then 2,000 dollars every 2 weeks forever, tier 2, and 10,000 dollars twice a year forever, tier 3), total practice money and progress to 1 million dollars, each tier's own money and results (each tier has its own 8 plans and its money only goes to them), each plan's value, "
           "the catalog size, the latest rounds, and the GitHub copy that keeps it going with the laptop off."),
     _decl("million_plans", "2 a Million's business plans in full: steps, risks, the way it copies and how many "
           "sourced cases prove it, the best US states to run it in (with why and the page), its money, the goods "
-          "it bought or sold (with the pages the prices came from) and its latest rounds. plan empty tells about all 8.", {"plan": PLAN}),
+          "it bought or sold (with the pages the prices came from), its tier, how long it has run and its latest rounds. plan empty tells about all of them.", {"plan": PLAN}),
+    _decl("million_leaderboard", "2 a Million's leaderboard: the 3 tiers and every plan (working and retired) ranked "
+          "by money made, with all details: tier, money given, worth now, gain or loss, percent return, cash, buys, "
+          "sales won and lost, best and worst sale, monthly target, best states, and the time length of each (how "
+          "long it has run, how long it has had money, time since its last trade, how long each tier has paid)."),
     _decl("million_catalog", "2 a Million's catalog of proven ways to make 1 million dollars: only ways with at least "
           "3 sourced cases of real people reaching 1 million, each with those people, their sources and the best "
           "US states to do it in, and how many proven ways each country has. query "
@@ -41,8 +46,8 @@ MILLION_DECLARATIONS = [
           "person who made millions): the next research rounds start from it and the researcher studies it too.",
           {"what": S}, ["what"]),
     _decl("million_idea", "Add Justin's own business idea to 2 a Million (e.g. 'buy oil in other countries and sell "
-          "it in America'): it gets one of the 8 plans before researched ways and is researched and checked like "
-          "them.", {"idea": S, "details": S}, ["idea"]),
+          "it in America'): it gets a plan in each tier before researched ways and is researched and checked "
+          "like them.", {"idea": S, "details": S}, ["idea"]),
     _decl("million_round", "Run a 2 a Million round now instead of waiting for the next one."),
     _decl("million_limits", "Change what 2 a Million must plan around: add_limit (something Justin doesn't have or "
           "can't do, e.g. 'no car'), remove_limit, or the countries to look in.",
@@ -50,7 +55,7 @@ MILLION_DECLARATIONS = [
 ]
 MILLION_TOOLS = tuple(d["name"] for d in MILLION_DECLARATIONS)
 MILLION_WORDS = ("million", "2 a million", "two a million", "business plan", "make money", "catalog", "catalogue",
-                 "8 plans", "eight plans", "import", "profitable", "oil", "gold", "practice money", "seed money", "resell", "antique", "flip")
+                 "8 plans", "eight plans", "24 plans", "tier", "leaderboard", "leader board", "import", "profitable", "oil", "gold", "practice money", "seed money", "resell", "antique", "flip")
 
 
 class MillionTools:
@@ -72,6 +77,9 @@ class MillionTools:
 
     def _t_million_plans(self, plan: str = "") -> dict:
         return self._million().plan_report(plan)
+
+    def _t_million_leaderboard(self) -> dict:
+        return self._million().leaderboard()
 
     def _t_million_catalog(self, query: str = "") -> dict:
         return self._million().catalog(query)

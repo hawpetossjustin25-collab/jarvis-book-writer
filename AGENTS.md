@@ -228,7 +228,13 @@ NEXUS bot on Telegram, voice and the phone use the same tools). Its own `JarvisB
 would (voice, Brain Lab) or is mid-round; it thinks with the researcher's brain (`Researcher._think`) and reads
 pages with `Web.research` plus the researcher's saved notes. Rounds take turns: discover ways to $1 million
 (countries x angles, or what Justin asked it to learn), verify a way (a case counts only if its page says a
-million; 3 cases on different websites = proven, the catalog), write a plan into one of 8 slots, or work a plan.
+million; 3 cases on different websites = proven, the catalog), write a plan into a free slot, or work a plan.
+Each money tier has its own 8 plan slots (tier 1: 1-8, tier 2: 9-16, tier 3: 17-24; `store.tier_of`), filled tier 1
+first; each tier picks ways on its own (the same way can run in all 3) and its money goes only to its own plans
+(ledger column `tier`, a pool per tier, `_share_pool` per tier), so each tier's results stand alone. A plan is
+judged (retire after 30 days, idle 45) only from when its tier first gave it money (`funded_at`), and only plans with
+cash or goods get work turns. `leaderboard()` (Leaderboard page, `million_leaderboard`) ranks the tiers and every plan
+by money made with all details and time lengths (`span`).
 Practice money only, with real-money rules in code: tier 1 is $5,000 seed at the start and each calendar month
 for 4 months (ledger kind `grant`); tier 2 is $2,000 every 14 days forever from the end of tier 1 (`grant2`,
 `tier2_due`); tier 3 is $10,000 every 6 calendar months forever from the end of tier 1 (`grant3`, `tier3_due`);

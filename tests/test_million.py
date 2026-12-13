@@ -524,10 +524,20 @@ def test_a_plan_that_loses_half_is_retired_with_its_lesson_and_the_money_goes_ba
 def test_an_idle_plan_is_retired_and_a_way_is_tried_at_most_twice(m):
     way = proven_way(m)
     for _ in range(2):
-        add_plan(m, way)
+        plan = add_plan(m, way)
+        with m.store.db.transaction() as conn:
+            m.store.record(conn, 1, "allocate", plan["id"], 10_000, "test money")
         m.c.days(46)
         assert "no deal" in m._retire_weak(m.c())[0]
-    assert m._usable_way() is None
+    assert m._usable_way(1) is None
+    assert m._usable_way(2)["id"] == way["id"]  # each tier tries ways on its own
+
+
+def test_a_plan_without_money_yet_is_never_retired_or_worked(m):
+    plan = add_plan(m, proven_way(m), slot=9)  # tier 2: no money until tier 1 ends
+    m.c.days(100)
+    assert m._retire_weak(m.c()) == [] and m.store.plan(plan["id"])["status"] == "active"
+    assert m._workable() == [] and m._work()["summary"] == "No plan has money or goods to work with yet."
 
 
 def test_reaching_a_million_in_cash_records_the_win_and_starts_over(m):
@@ -564,7 +574,7 @@ def test_the_rounds_take_turns_and_skip_what_has_nothing_to_do(m):
 def test_status_and_reports(m):
     plan = funded_plan(m, 50_000)
     s = m.status()
-    assert s["plans"][0]["title"] == "Estate-sale antiques" and s["free_slots"] == 7 and s["catalog"] == 1
+    assert s["plans"][0]["title"] == "Estate-sale antiques" and s["free_slots"] == 23 and s["catalog"] == 1
     assert "practice money" in s["money"] and s["limits"] == ["no GED or high school diploma", "no driver's license"]
     assert m.plan_report()["plans"][0]["way"] == "Antique flipping"
     assert m.plan_report("estate")["plans"][0]["slot"] == plan["slot"]
@@ -617,3 +627,145 @@ def test_a_cost_per_unit_is_charged_for_every_unit(m):
     assert dollar_amounts("US$3.000,50") == set()  # a decimal comma is never read as $3
     with pytest.raises(Refused, match="for each unit"):  # a fee per entry isn't charged per barrel
         m._costs([{"label": "customs broker", "usd": "150", "per_unit": True, "source": 1}], pages, 0, 1000)
+
+
+# ---- 8 plans for each tier, and the leaderboard -------------------------------------------------
+def tier_plan(m, slot, title, way=None):
+    m._ensure_started(m.c())
+    way = way or proven_way(m, f"Way for {title}")
+    return m.store.add_plan(m.run(), slot, way["id"], title, "x", ["a", "b", "c"], [], "buy", "sell", 0, True)
+
+
+def test_each_tier_has_its_own_8_plans_and_its_money_only_goes_to_them(m):
+    from jarvis_books.million.store import tier_of
+    assert SLOTS == 8 and [tier_of(s) for s in (1, 8, 9, 16, 17, 24)] == [1, 1, 2, 2, 3, 3]
+    t1, t2, t3 = tier_plan(m, 1, "Tier one plan"), tier_plan(m, 9, "Tier two plan"), tier_plan(m, 17, "Tier three plan")
+    m._grant(m.c())
+    m._share_pool()
+    assert m.store.cash(1, t1["id"]) == GRANT_CENTS // 8 and m.store.cash(1, None, 1) == GRANT_CENTS * 7 // 8
+    assert m.store.cash(1, t2["id"]) == 0 and m.store.cash(1, t3["id"]) == 0  # tier 1's money stays in tier 1
+    m.c.now = add_months(START, 4)
+    m._grant(m.c())
+    m._share_pool()
+    assert m.store.cash(1, t2["id"]) == TIER2_CENTS // 8 and m.store.cash(1, None, 2) == TIER2_CENTS * 7 // 8
+    assert m.store.cash(1, t3["id"]) == TIER3_CENTS // 8 and m.store.cash(1, None, 3) == TIER3_CENTS * 7 // 8
+    assert m.store.cash(1, t1["id"]) == GRANT_CENTS * 4 // 8  # tier 1 got only its own 4 payments
+    assert m.tier_value(1) == 4 * GRANT_CENTS and m.tier_value(2) == TIER2_CENTS and m.tier_value(3) == TIER3_CENTS
+    assert m.total() == m.tier_value(1) + m.tier_value(2) + m.tier_value(3)
+    tiers = {t["tier"]: t for t in m.status()["tiers"]}
+    assert tiers[2]["payments"] == 1 and tiers[2]["given"] == "$2,000.00" and tiers[2]["slots"] == "9-16"
+    with pytest.raises(ValueError):
+        with m.store.db.transaction() as conn:
+            m.store.record(conn, 1, "grant", None, 100, "a pool move must say its tier")
+
+
+def test_plans_fill_tier_1_first_then_tiers_2_and_3_each_choosing_ways_on_its_own(m):
+    m._ensure_started(m.c())
+    way = proven_way(m)
+    plan = {"title": "Estate-sale antiques", "summary": "buy and resell", "steps": ["find", "buy", "sell"],
+            "risks": [], "buy_search": "estate sale antiques", "sell_search": "antiques sold"}
+    for slot in range(1, 9):
+        m.store.add_plan(1, slot, way["id"], f"p{slot}", "", ["a", "b", "c"], [], "b", "s", 0, True)
+    assert m._free_slot() == 9 and m._usable_way(1) is None
+    m.t.queue("million plan", plan)
+    r = m._plan()
+    made = m.store.plan(r["plan"])
+    assert made["slot"] == 9 and made["way_id"] == way["id"]  # tier 2 runs the same way with its own money
+    ask = m.t.asked[-1][1]
+    assert "slot 9 of 24 (tier 2: $2,000.00 every 2 weeks forever)" in ask and "no money yet" in ask
+    assert "$250.00 each per payment" in ask and "New plan 9 in tier 2" in r["news"][0]
+    assert m._find_plan("tier 2 plan 1")["id"] == made["id"] == m._find_plan("9")["id"]
+    assert m.plan_report("t2 plan 1")["plans"][0]["tier"] == 2
+
+
+def test_the_leaderboard_ranks_every_plan_and_tier_with_all_details_and_how_long_each_has_run(m):
+    good, bad = tier_plan(m, 1, "Good plan"), tier_plan(m, 2, "Bad plan")
+    idle = tier_plan(m, 9, "Waiting plan")
+    with m.store.db.transaction() as conn:
+        m.store.record(conn, 1, "grant", None, 20_000, "money", tier=1)
+        m.store.record(conn, 1, "allocate", None, -20_000, "to plans", tier=1)
+        m.store.record(conn, 1, "allocate", good["id"], 10_000, "share")
+        m.store.record(conn, 1, "allocate", bad["id"], 10_000, "share")
+    m.c.days(3)
+    m.store.db.execute("INSERT INTO holdings (plan_id, item, quantity, unit_cents, costs_cents, buy_url, bought_at, "
+                       "ready_at, sold_at, sale_cents, sale_costs_cents, payout_at, paid) VALUES "
+                       "(?, 'bowl', 1, 4000, 500, 'u', ?, ?, ?, 9000, 1000, ?, 1)",
+                       (good["id"], m.c(), m.c(), m.c(), m.c()))
+    with m.store.db.transaction() as conn:
+        m.store.record(conn, 1, "buy", good["id"], -4500, "bought a bowl")
+        m.store.record(conn, 1, "payout", good["id"], 8000, "sold the bowl")
+        m.store.record(conn, 1, "buy", bad["id"], -3000, "a write-off")
+    m.store.touch_plan(good["id"], traded=True)
+    m.c.days(40)
+    board = m.leaderboard()
+    first, second, third = board["plans"]
+    assert (first["title"], second["title"], third["title"]) == ("Good plan", "Waiting plan", "Bad plan")
+    assert first["rank"] == 1 and first["tier"] == 1 and first["gain"] == "$35.00" and first["return_percent"] == 35.0
+    assert first["sales"] == 1 and first["winning_sales"] == 1 and first["best_sale"] == "$35.00"
+    assert first["running_for"] == "1 month 13 days" and first["with_money_for"] == "1 month 13 days"
+    assert first["since_last_trade"] == "1 month 10 days" and first["status"] == "working"
+    assert third["gain"] == "-$30.00" and third["return_percent"] == -30.0
+    assert second["with_money_for"] == "no money yet" and second["return_percent"] is None
+    assert board["tiers"][0]["tier"] == 1 and board["tiers"][0]["gain"] == "$5.00"
+    assert board["tiers"][0]["time_with_money"] == "1 month 13 days"
+    assert board["tiers"][1]["starts_in"] and board["run_length"] == "1 month 13 days"
+    m.store.retire_plan(good["id"], "test")
+    assert m.leaderboard()["plans"][-1]["status"] == "retired"  # retired plans rank after working ones
+    assert idle["slot"] == 9
+
+
+def test_span_says_lengths_of_time_in_plain_words():
+    from jarvis_books.million.engine import span
+    assert span(30) == "under a minute" and span(3600 + 120) == "1 hour 2 minutes"
+    assert span(2 * DAY + 3600 * 5) == "2 days 5 hours" and span(400 * DAY) == "1 year 1 month"
+
+
+def test_an_old_database_moves_tier_money_to_its_own_tier(tmp_path):
+    from jarvis_books.million.store import MIGRATIONS
+    from jarvis_books.storage.db import Database
+    old = Database(tmp_path / "million.db", migrations={1: MIGRATIONS[1]})
+    old.execute("INSERT INTO plans (run, slot, title, started_at) VALUES (1, 3, 'old plan', 0)")
+    for kind, plan_id, amount in (("grant", None, 500_000), ("grant2", None, 200_000), ("grant3", None, 1_000_000),
+                                  ("allocate", 1, 62_500)):
+        old.execute("INSERT INTO ledger (run, at, kind, plan_id, cents) VALUES (1, 0, ?, ?, ?)",
+                    (kind, plan_id, amount))
+    old.close()
+    store = MillionStore(tmp_path)
+    assert store.cash(1, None, 2) == 200_000 and store.cash(1, None, 3) == 1_000_000
+    assert store.tier_cash(1, 1) == 500_000 + 62_500 and store.cash(1, 1) == 62_500
+    store.close()
+
+
+def test_a_tier_with_no_way_left_to_try_doesnt_stop_the_other_tiers_planning(m):
+    m._ensure_started(m.c())
+    way = proven_way(m)
+    for _ in range(2):  # tier 1 tried this way twice: nothing left for its slot 1
+        m.store.retire_plan(m.store.add_plan(1, 1, way["id"], "t", "", ["a", "b", "c"], [], "b", "s", 0, True)["id"],
+                            "no deal")
+    assert m._free_slot() == 1 and m._usable_way(1) is None
+    assert m._slot_and_way() == (9, m.store.way(way["id"]))
+    m.t.queue("million plan", {"title": "Tier two try", "summary": "s", "steps": ["a", "b", "c"], "risks": [],
+                               "buy_search": "b", "sell_search": "s"})
+    assert m.store.plan(m._plan()["plan"])["slot"] == 9
+
+
+def test_a_retired_plan_keeps_what_it_made_on_the_leaderboard(m):
+    winner, loser = tier_plan(m, 1, "Winner"), tier_plan(m, 2, "Loser")
+    with m.store.db.transaction() as conn:
+        m.store.record(conn, 1, "grant", None, 20_000, "money", tier=1)
+        m.store.record(conn, 1, "allocate", None, -20_000, "to plans", tier=1)
+        m.store.record(conn, 1, "allocate", winner["id"], 10_000, "share")
+        m.store.record(conn, 1, "allocate", loser["id"], 10_000, "share")
+        m.store.record(conn, 1, "payout", winner["id"], 5_000, "a good sale")
+        m.store.record(conn, 1, "buy", loser["id"], -6_000, "a bad buy")
+    m.c.days(31)
+    for plan in (winner, loser):  # retiring hands each plan's cash back to tier 1's pool
+        cash = m.store.cash(1, plan["id"])
+        with m.store.db.transaction() as conn:
+            m.store.record(conn, 1, "return", plan["id"], -cash, "back to the pool")
+            m.store.record(conn, 1, "return", None, cash, "back from the plan", tier=1)
+        m.store.retire_plan(plan["id"], "test")
+    rows = {r["title"]: r for r in m.leaderboard()["plans"]}
+    assert rows["Winner"]["given"] == "$100.00" and rows["Winner"]["gain"] == "$50.00"
+    assert rows["Winner"]["return_percent"] == 50.0 and rows["Winner"]["value"] == "$150.00"
+    assert rows["Loser"]["gain"] == "-$60.00" and rows["Loser"]["return_percent"] == -60.0

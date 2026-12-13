@@ -788,6 +788,12 @@ million_catalog | proven ways to make a million with {query:mgood}
 million_ways | what ways is 2 a million still checking
 million_ways | which ways did 2 a million set aside
 million_ledger | show me the 2 a million money [record|ledger]
+million_plans | tell me about [all|] [the|] 24 [business|] plans
+million_status | how is tier [1|2|3|one|two|three] doing in 2 a million
+million_status | compare [all|] [the|] three tiers
+million_leaderboard | show me the [2 a million|] [leaderboard|leader board]
+million_leaderboard | which [tier|plan] is [winning|doing best] in 2 a million
+million_leaderboard | rank [all|] the 2 a million [plans|tiers]
 million_ledger | what did plan {plan:mplan} buy and sell
 million_imports | what's the most profitable thing to import [into america|]
 million_imports | [compare|rank] the goods [bought abroad|from other countries] by profit
