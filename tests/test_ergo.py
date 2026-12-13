@@ -9,6 +9,7 @@ from jarvis_books.llm.brain import ERGO, GEMINI, GROQ, LOCAL, Brain
 from jarvis_books.llm.ergo import (ENV_VARS, ERGO_URL, MIN_INPUT_TOKENS, MODEL, REGION, ErgoEngine, load_ergo_key,
                                    save_ergo_key)
 from jarvis_books.llm.errors import LLMError
+from jarvis_books.llm.groq import MAX_TOOLS
 from jarvis_books.llm.models import LLMRequest, LLMResponse
 from jarvis_books.studio import Studio
 
@@ -162,6 +163,16 @@ def test_ergo_gets_the_whole_tool_list_not_groqs_short_one():
                      tools=[{"name": "battery", "description": "b"}, {"name": "export_kindle", "description": "k"}],
                      local_tools=[{"name": "battery", "description": "b"}])
     assert [t["function"]["name"] for t in e.build(req)["tools"]] == ["battery", "export_kindle"]
+
+
+def test_ergo_keeps_the_picked_tools_under_the_tool_cap():
+    e = ErgoEngine(lambda: "k", session=Session())
+    every = [{"name": f"tool_{i}", "description": "x"} for i in range(MAX_TOOLS + 50)]
+    every.append({"name": "million_learn", "description": "2 a Million studies a topic"})
+    req = LLMRequest(role="chat", instruction="learn about gold", tools=every,
+                     local_tools=[{"name": "million_learn", "description": "2 a Million studies a topic"}])
+    names = [t["function"]["name"] for t in e.build(req)["tools"]]
+    assert names[0] == "million_learn" and len(names) == MAX_TOOLS and len(set(names)) == MAX_TOOLS
 
 
 @pytest.fixture

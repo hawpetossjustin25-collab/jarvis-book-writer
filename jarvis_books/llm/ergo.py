@@ -74,9 +74,13 @@ class ErgoEngine(GroqEngine):
         return replace(super().get_runtime_configuration(), reason=f"Amazon {self.label} in {REGION}")
 
     def build(self, request: LLMRequest, trimmed: Optional[list] = None) -> dict:
-        """Ergo reads the whole tool list: the keyword-picked short list is only for Groq's small per-minute share."""
+        """Ergo reads the whole tool list, the request's keyword-picked tools first so the 128-tool cap never cuts
+        the ones the request needs."""
         if request.local_tools is not None and request.tools:
-            request = replace(request, local_tools=None)
+            picked = {d["name"] for d in request.local_tools}
+            first = [d for d in request.tools if d["name"] in picked]
+            request = replace(request, tools=first + [d for d in request.tools if d["name"] not in picked],
+                              local_tools=None)
         return super().build(request, trimmed)
 
     def generate(self, request: LLMRequest) -> LLMResponse:
