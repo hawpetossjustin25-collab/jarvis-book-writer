@@ -776,3 +776,36 @@ tutor_sources | [show|list] the sources for [my|the] {course:subject} course
 tutor_sources | where did the [tutor|teacher] learn {course:subject} from
 tutor_delete | delete [my|the] {course:subject} course
 tutor_delete | [remove|drop] the {course:subject} [course|lessons] from the tutor
+million_status | how is 2 a million doing
+million_status | [how much|what] [practice|] money does 2 a million have
+million_status | how close is 2 a million to [a|one] million [dollars|]
+million_plans | tell me about [all|] [the|] 8 [business|] plans
+million_plans | [explain|show me] the 2 a million plans
+million_plans | tell me about plan {plan:mplan} [in|of] 2 a million
+million_catalog | [show me|what's in] the [2 a million|] catalog [of sure ways|]
+million_catalog | what are the proven ways to make a million [dollars|]
+million_catalog | proven ways to make a million with {query:mgood}
+million_ways | what ways is 2 a million still checking
+million_ways | which ways did 2 a million set aside
+million_ledger | show me the 2 a million money [record|ledger]
+million_ledger | what did plan {plan:mplan} buy and sell
+million_imports | what's the most profitable thing to import [into america|]
+million_imports | [compare|rank] the goods [bought abroad|from other countries] by profit
+million_imports | how much profit is there in importing {query:mgood}
+million_how | how does 2 a million work
+million_how | what are the 2 a million [money|] rules
+million_learn | [tell 2 a million to|] learn about {what:mbiz}
+million_learn | 2 a million should research {what:mbiz}
+million_idea | add {idea:mbiz} as one of my [2 a million|] plans
+million_idea | my business idea is {idea:mbiz}
+million_round | run a 2 a million round [now|]
+million_round | make 2 a million work on it now
+million_limits | [tell 2 a million|] i have {add_limit:mlimit}
+million_limits | 2 a million should plan around {add_limit:mlimit}
+million_limits | remove the limit {remove_limit:mlimit} from 2 a million
+million_plans | what are the best states for the 2 a million plans
+million_plans | which states should plan {plan:mplan} run in
+million_catalog | what are the best states to make a million [in|]
+million_imports | what are the best states to sell {query:mgood} in
+million_catalog | [what are the|show me] ways to make a million in {query:mregion}
+million_status | which countries is 2 a million researching

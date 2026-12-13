@@ -453,6 +453,17 @@ class Database:
                 dest.close()
         return target
 
+    def restore_from(self, source: Path) -> None:
+        """Replace everything in this database with the database file at `source`, in place: the connection stays
+        open (other threads keep working) and the copy is all-or-nothing. Older files are migrated after."""
+        with self._lock:
+            src = sqlite3.connect(str(source))
+            try:
+                src.backup(self._conn)
+            finally:
+                src.close()
+            self._migrate()
+
     def size_bytes(self) -> int:
         if not isinstance(self.path, Path):
             return 0

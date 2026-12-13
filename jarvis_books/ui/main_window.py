@@ -43,6 +43,7 @@ from jarvis_books.ui.sports_tab import SportsTab
 from jarvis_books.ui.tell_panel import TellPanel
 from jarvis_books.ui.category_bar import CategoryBar
 from jarvis_books.ui.tutor import TutorTab
+from jarvis_books.ui.million_tab import MillionTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
 from jarvis_books.ui.workers import Bridge, run_async, wait_for_tasks
@@ -169,6 +170,8 @@ class MainWindow(QMainWindow):
                                     "computer job) or a suggestion")
         self.tutor_tab = TutorTab(self.studio)
         self.tabs.addTab(self.tutor_tab, "AI Tutor")
+        self.million_tab = MillionTab(self.studio)
+        self.tabs.addTab(self.million_tab, "2 a Million")
         self.work_panel.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.work_panel, "Tell Jarvis")
         self.categories = CategoryBar(self.tabs)  # the categories wrap onto more rows instead of running off the side
