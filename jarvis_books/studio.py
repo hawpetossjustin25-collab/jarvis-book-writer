@@ -38,6 +38,7 @@ from jarvis_books.voice.notes import VoiceNotes
 from jarvis_books.llm.brain import GEMINI, Brain
 from jarvis_books.telegram_relay import TelegramRelay
 from jarvis_books.llm.keypool import KeyPool, PoolEngine
+from jarvis_books.llm.ergo import ErgoEngine, load_ergo_key, save_ergo_key
 from jarvis_books.llm.groq import CHAT_MODEL as GROQ_CHAT, RESEARCH_MODEL as GROQ_RESEARCH, GroqEngine, \
     GroqSearch, load_groq_key, save_groq_key
 from jarvis_books.llm.engine import AdaptiveLLMEngine
@@ -120,7 +121,8 @@ class Studio:
         self.groq = GroqEngine(self._groq_key, GROQ_CHAT)
         self.keypool = KeyPool(self.home)
         self.pool = PoolEngine(self.keypool)
-        self.brain = Brain(self.engine, self.local, self.settings, groq=self.groq, pool=self.pool)
+        self.ergo = ErgoEngine(self._ergo_key)
+        self.brain = Brain(self.engine, self.local, self.settings, groq=self.groq, pool=self.pool, ergo=self.ergo)
         self.index = StoryIndex(self.library, self.engine)
         self.context = ContextBuilder(self.library, self.index)
         self.writer = BookWriter(self.library, self.brain, self.index, self.context)
@@ -232,10 +234,11 @@ class Studio:
                                      brain=self.brain, notes_dir=self.mirror_root / "_Research")
         self.researcher.backup = self.local
         self.researcher.cloud = GroqEngine(self._groq_key, GROQ_RESEARCH)
+        self.researcher.ergo = self.ergo
         self.research_clock = ResearchClock(self.researcher)
         self.tutor = Teacher(TutorStore(self.home), self.brain, self.web, self.researcher)
         self.tools.tutor = self.war_tools.tutor = self.tutor
-        self.million = Million(MillionStore(self.home), self.web, self.researcher._think, self.researcher,
+        self.million = Million(MillionStore(self.home), self.web, self.researcher.think_ergo_first, self.researcher,
                                notify=self.telegram.notify)
         self.million_clock = MillionClock(self.million, lambda: self.settings()["million"] != "0",
                                           lambda: 60 * float(self.settings()["million_pace"] or 15))
@@ -481,6 +484,12 @@ class Studio:
 
     def _groq_key(self) -> Optional[str]:
         return load_groq_key(self.home)
+
+    def _ergo_key(self) -> Optional[str]:
+        return load_ergo_key(self.home)
+
+    def set_ergo_key(self, key: str) -> None:
+        save_ergo_key(key, self.home)
 
     def add_llm_key(self, provider: str, key: str, label: str = "", account: str = "",
                     daily_limit: Optional[int] = None) -> dict:

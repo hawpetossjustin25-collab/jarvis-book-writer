@@ -1,5 +1,5 @@
-"""Jarvis's brain: Gemini, Groq's free cloud models and LFM3 (on this computer) behind one generate(), with an
-automatic switch.
+"""Jarvis's brain: Gemini, Groq's free cloud models, Amazon Ergo 1.0 and LFM3 (on this computer) behind one
+generate(), with an automatic switch.
 
 The author picks which one comes first. When it fails (offline, quota, overload, not running...) and the
 automatic switch is on, the same request goes to the other one, and the failed one is skipped for a cooldown.
@@ -19,11 +19,13 @@ from jarvis_books.llm.models import LLMRequest, LLMResponse, RuntimeConfig
 
 log = logging.getLogger(__name__)
 
-GEMINI, GROQ, LOCAL, POOL = "gemini", "groq", "local", "pool"
-NAMES = {GEMINI: "Gemini", GROQ: "Groq", LOCAL: LABEL, POOL: "Extra keys"}
-# Who stands in, in order, when the first choice can't answer.
+GEMINI, GROQ, LOCAL, POOL, ERGO = "gemini", "groq", "local", "pool", "ergo"
+NAMES = {GEMINI: "Gemini", GROQ: "Groq", LOCAL: LABEL, POOL: "Extra keys", ERGO: "Ergo 1.0"}
+# Who stands in, in order, when the first choice can't answer. Ergo (paid, on Amazon) answers only when the author
+# picked it: it never stands in for another brain by itself.
 BACKUPS = {GEMINI: (GROQ, POOL, LOCAL), GROQ: (GEMINI, POOL, LOCAL), LOCAL: (GEMINI, GROQ, POOL),
-           POOL: (GEMINI, GROQ, LOCAL)}
+           POOL: (GEMINI, GROQ, LOCAL), ERGO: ()}  # Justin: no automatic fallback from Ergo
+CHOICES = (GEMINI, GROQ, LOCAL, POOL, ERGO)
 # Our own bad request or a blocked answer is not the brain's fault; everything else may switch.
 NO_SWITCH = ("invalid",)
 # A refusal is about one request (Gemini's filter blocked that passage), so another brain answers it but nobody rests.
@@ -32,11 +34,12 @@ NO_REST = ("safety",)
 
 class Brain:
     def __init__(self, gemini, local, settings: Callable[[], dict], clock: Callable[[], float] = time.time,
-                 cooldown_s: float = 120.0, groq=None, pool=None):
+                 cooldown_s: float = 120.0, groq=None, pool=None, ergo=None):
         self.gemini = gemini  # AdaptiveLLMEngine or None (no key)
         self.local = local  # LocalEngine
         self.groq = groq  # GroqEngine (free cloud backup) or None
         self.pool = pool  # PoolEngine: the extra API keys with their own key switcher, or None
+        self.ergo = ergo  # ErgoEngine (Amazon Ergo 1.0 on Bedrock) or None
         self.settings = settings
         self.clock = clock
         self.cooldown_s = cooldown_s
@@ -48,7 +51,7 @@ class Brain:
     # ---- choice ----------------------------------------------------------------------
     def primary(self) -> str:
         choice = self.settings().get("brain")
-        return choice if choice in (LOCAL, GROQ, POOL) else GEMINI
+        return choice if choice in CHOICES else GEMINI
 
     def automatic(self) -> bool:
         return self.settings().get("brain_auto", "1") == "1"
@@ -63,6 +66,9 @@ class Brain:
     def _has_pool(self) -> bool:
         return self.pool is not None and self.pool.available
 
+    def _has_ergo(self) -> bool:
+        return self.ergo is not None and self.ergo.available
+
     def order(self) -> list[str]:
         first = self.primary()
         if not self.automatic():
@@ -73,7 +79,7 @@ class Brain:
         return [b for b in chain if b not in down] + down  # resting brains are the last resort
 
     def _engine(self, which: str):
-        engine = {GEMINI: self.gemini, GROQ: self.groq, LOCAL: self.local, POOL: self.pool}[which]
+        engine = {GEMINI: self.gemini, GROQ: self.groq, LOCAL: self.local, POOL: self.pool, ERGO: self.ergo}[which]
         if engine is None:
             raise LLMError("no Gemini key is set" if which == GEMINI else f"{NAMES[which]} is not set up",
                            kind="unavailable")
@@ -81,7 +87,8 @@ class Brain:
 
     def ready(self) -> bool:
         ok = {GEMINI: self.gemini is not None and getattr(self.gemini, "_config", None) is not None,
-              GROQ: self._has_groq(), LOCAL: self.local is not None and self.local.available, POOL: self._has_pool()}
+              GROQ: self._has_groq(), LOCAL: self.local is not None and self.local.available, POOL: self._has_pool(),
+              ERGO: self._has_ergo()}
         return any(ok.values()) if self.automatic() else ok[self.primary()]
 
     # ---- the engine API -------------------------------------------------------------------
@@ -146,7 +153,9 @@ class Brain:
                 "groq": "no key" if not self._has_groq() else (
                     "resting: " + self._down[GROQ][1] if self._down.get(GROQ, (0, ""))[0] > now else "ready"),
                 "extra_keys": "no extra keys" if not self._has_pool() else (
-                    "resting: " + self._down[POOL][1] if self._down.get(POOL, (0, ""))[0] > now else self.pool.status())}
+                    "resting: " + self._down[POOL][1] if self._down.get(POOL, (0, ""))[0] > now else self.pool.status()),
+                "ergo": "no key" if not self._has_ergo() else (
+                    "resting: " + self._down[ERGO][1] if self._down.get(ERGO, (0, ""))[0] > now else "ready")}
 
     def __getattr__(self, name: str):
         # embed, tts, live_model, profile... are Gemini-only and go straight to it.

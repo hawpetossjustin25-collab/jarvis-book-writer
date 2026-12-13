@@ -2,7 +2,8 @@
 
 `python -m jarvis_books.million.cloud run --out DIR` reads the `million-state` branch and, unless the laptop holds
 it (heartbeat newer than 75 minutes) or 2 a Million is turned off, runs up to 4 rounds with the same engine and
-rules as the laptop, thinking with Gemini (GEMINI_API_KEY, GEMINI_API_KEY_2) and then Groq (GROQ_API_KEY). It
+rules as the laptop, thinking with Amazon Ergo 1.0 alone when AWS_BEARER_TOKEN_BEDROCK is set (Justin: no automatic fallback from
+Ergo), else Gemini (MILLION_GEMINI_KEY, GEMINI_API_KEY, GEMINI_API_KEY_2) and then Groq (GROQ_API_KEY). It
 writes the new locked state to DIR. `push --out DIR` saves it, only if nobody saved since (the laptop wins a tie).
 Updates go to Telegram when TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_ID are set, else into the state's outbox, which
 Jarvis sends when it next opens. The repo is public, so the log only ever shows counts, never plans or money."""
@@ -30,14 +31,18 @@ EXPECT_FILE = "expect.txt"
 
 
 def cloud_think(home: Path) -> Callable[[str, str, dict, str], dict]:
-    """The researcher's think() for the GitHub job: Gemini keys first, then Groq, sized by the adaptive engines."""
+    """The researcher's think() for the GitHub job: Ergo 1.0 alone when its key is set, else the Gemini keys, then Groq."""
     from jarvis_books.llm.engine import AdaptiveLLMEngine
+    from jarvis_books.llm.ergo import ErgoEngine, load_ergo_key
     from jarvis_books.llm.gemini import GeminiClient
     from jarvis_books.llm.groq import RESEARCH_MODEL, GroqEngine
     from jarvis_books.llm.models import LLMRequest
     from jarvis_books.llm.store import EngineStore
 
     engines = []
+    ergo_key = load_ergo_key(None)
+    if ergo_key:
+        return think_with([ErgoEngine(lambda: ergo_key)], LLMRequest)
     for i, var in enumerate(("MILLION_GEMINI_KEY", "GEMINI_API_KEY", "GEMINI_API_KEY_2")):
         key = os.environ.get(var, "").strip()
         if key:

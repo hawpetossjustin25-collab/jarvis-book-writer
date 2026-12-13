@@ -74,6 +74,13 @@ tests/          pytest suite (fake Gemini in tests/fakes.py, runs offline)
 - **Qwen3-4B** on the laptop: the researcher's default brain, and it writes upgrades after Gemini has been out for
   2 hours (`FALLBACK_AFTER_S` in `upgrade.py`).
 - **LFM3** on the laptop: last-resort backup.
+- **Amazon Ergo 1.0** (`llm/ergo.py`, paid per token, Justin's Bedrock API key sealed as `ergo.key`, or
+  `AWS_BEARER_TOKEN_BEDROCK`): Bedrock's OpenAI-style endpoint in **us-east-2 only** (his AWS organization's policy
+  refuses bearer keys in other regions), model `us.amazon.ergo-1.0`, tools and JSON work, `/models` is 404. Context is
+  at least 1M tokens; requests use a fifth and halve on "context window". It answers only when picked (brain `ergo`,
+  research_brain `ergo`) and then alone: it is never anyone's automatic stand-in and nothing stands in for it (Justin:
+  no automatic fallback). 2 a Million thinks with only Ergo whenever the key is saved (`Researcher.think_ergo_first`);
+  a round Ergo can't answer fails and is retried later. Tests: tests/test_ergo.py.
 
 ## Done and tested on the laptop
 
@@ -259,7 +266,7 @@ GitHub copy (keeps going with the laptop off): `million/sync.py` + `million/clou
 so nobody overwrites work they didn't read. Jarvis (`MillionSyncClock`, autostart `MILLION_SYNC_AUTOSTART`) reads
 it at start (rounds wait for that), saves every 30 minutes as holder "laptop", and lets go ("none") at shutdown; a
 turned-off 2 a Million is saved as paused. The hourly job runs up to 4 rounds only when the laptop's heartbeat is
-older than 75 minutes, thinks with Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
+older than 75 minutes, thinks with Ergo 1.0 alone when `AWS_BEARER_TOKEN_BEDROCK` is set, else Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
 and its log shows counts only. If both sides did rounds, the copy with more rounds wins and the other is kept in
 `JarvisBooks\million_sync`. One-time setup on the laptop (needs a GitHub login in Git Credential Manager and `gh`):
 `python -m jarvis_books.million.sync setup` sets the secrets. Tests: tests/test_million.py,
@@ -306,7 +313,8 @@ tests/test_million_sync.py (a local bare git repo), tests/test_gui.py.
   and repairs until it passes, gates it (protected files, no tests removed, a new test, secrets) and has a second
   review. `improve` has read access only; `verify` reruns the suite with no secrets; `ship` pushes the one commit if
   main hasn't moved and starts `insaneprime-updates.yml`, which publishes the preview update. Code is copied only
-  from permissive licences, with notices. Needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
+  from permissive licences, with notices. Writes with Amazon Ergo 1.0 (`rsi.llm.Ergo`) when the
+  `AWS_BEARER_TOKEN_BEDROCK` secret is set, never falling back to Gemini; otherwise needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
 - **Suggestions** (`suggestions.py`, tools `rsi_suggest` (Outside world, waits for a yes), `rsi_suggestions`,
   `rsi_sign_in` in `assistant/suggestion_tools.py`): "suggest to your self-improver: ..." files an `rsi` issue as
   Justin through Git Credential Manager; offline ones are kept in `JarvisBooks\suggestions.json` and sent later.

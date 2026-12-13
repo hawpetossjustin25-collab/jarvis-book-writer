@@ -84,7 +84,7 @@ SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "n
                 "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
                 "voice_helper", "betting_learner", "game_tests", "million", "million_pace")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
-                   "brain": ("gemini", "groq", "local"), "research_brain": ("local", "groq", "gemini"),
+                   "brain": ("gemini", "groq", "local", "ergo"), "research_brain": ("local", "groq", "gemini", "ergo"),
                    "researcher": ("0", "1"), "million": ("0", "1")}
 APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder", "show_window", "hide_window")
 SPEEDS = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
@@ -322,13 +322,14 @@ DECLARATIONS = [
           "app restarts.", {"upgrade_id": I}),
     _decl("undo_last_change", "Undo the most recent change: a chapter rewrite, outline or title change, new "
           "chapter, story bible entry, accepted War Room idea, setting or voice."),
-    _decl("brain_status", "Which brain Jarvis is thinking with: Gemini (online), Groq (free online backup) or LFM3 "
-          "(on this computer), "
+    _decl("brain_status", "Which brain Jarvis is thinking with: Gemini (online), Groq (free online backup), Amazon "
+          "Ergo 1.0 (online, paid) or LFM3 (on this computer), "
           "which one comes first, whether the automatic switch is on, and how fast LFM3 runs here."),
     _decl("switch_brain", "Switch Jarvis's brain. use: 'gemini' (online, best writing), 'groq' (free online, "
-          "about 1,000 requests a day, needs its key in Settings) or 'lfm3' (runs on this computer, works offline, "
-          "weaker at long writing). automatic: 'on' to switch by itself when one isn't working, 'off' to never "
-          "switch.", {"use": {"type": "STRING", "enum": ["gemini", "groq", "lfm3"]},
+          "about 1,000 requests a day, needs its key in Settings), 'ergo' (Amazon Ergo 1.0, online, paid per use, "
+          "needs its key in Settings) or 'lfm3' (runs on this computer, works offline, weaker at long writing). "
+          "automatic: 'on' to switch by itself when one isn't working, 'off' to never switch.",
+          {"use": {"type": "STRING", "enum": ["gemini", "groq", "ergo", "lfm3"]},
                                               "automatic": {"type": "STRING", "enum": ["on", "off"]}}),
     _decl("voice_cast", "Audiobook voices of a book: the narrator and the voice each character speaks in "
           "(man, woman, boy, girl, older...).", {"book": BOOK}),
@@ -439,8 +440,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
                                   "picks tools", "pick the right tool"),
             "install_upgrade": ("upgrade", "install"),
             "undo_upgrade": ("upgrade", "undo", "put the app back", "old version"),
-            "brain_status": ("brain", "gemini", "groq", "lfm", "local model", "offline", "which model", "switch"),
-            "switch_brain": ("brain", "gemini", "groq", "lfm", "local model", "offline", "switch", "use the"),
+            "brain_status": ("brain", "gemini", "groq", "ergo", "lfm", "local model", "offline", "which model", "switch"),
+            "switch_brain": ("brain", "gemini", "groq", "ergo", "amazon", "lfm", "local model", "offline", "switch",
+                             "use the"),
             "voice_cast": ("voice", "cast", "narrator", "sound", "who reads"),
             "list_folder": ("file", "folder", "document", "desktop", "downloads", "my computer", "on my pc", "laptop", "code", ".py", ".txt", "save it to", "directory"),
             "read_file": ("file", "folder", "document", "desktop", "downloads", "my computer", "on my pc", "laptop", "code", ".py", ".txt", "save it to", "directory"),
@@ -1359,7 +1361,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
         changes = {}
         if use:
             u = use.lower()
-            changes["brain"] = "local" if u in ("lfm3", "local", "lfm") else "groq" if u == "groq" else "gemini"
+            changes["brain"] = ("local" if u in ("lfm3", "local", "lfm") else "groq" if u == "groq" else
+                                "ergo" if u in ("ergo", "amazon") else "gemini")
         if automatic:
             changes["brain_auto"] = "1" if automatic.lower() in _ON else "0"
         if not changes:
@@ -1370,12 +1373,15 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
         def back():
             for key in changes:
                 store.set_setting(key, old[key])
-        self._push_undo("brain back to " + {"local": "LFM3", "groq": "Groq"}.get(old["brain"], "Gemini"), back)
+        self._push_undo("brain back to " + {"local": "LFM3", "groq": "Groq", "ergo": "Ergo 1.0"}.get(old["brain"], "Gemini"),
+                        back)
         out = {"saved": True, **self._brain().status()}
         brain = self._brain()
         if changes.get("brain") == "gemini" and out["gemini"].startswith("resting"):
             out["warning"] = f"Gemini failed a moment ago ({out['gemini'][9:][:150]}); LFM3 answers until it works again"
 
+        if changes.get("brain") == "ergo" and out["ergo"] == "no key":
+            out["warning"] = "no Ergo 1.0 key is saved yet (Settings); the other brains answer until it is"
         if changes.get("brain") == "groq" and out["groq"] == "no key":
             out["warning"] = "no Groq key is saved yet (Settings); the other brains answer until it is"
         if changes.get("brain") == "local" and not brain.local.available and not brain.local.initialize():

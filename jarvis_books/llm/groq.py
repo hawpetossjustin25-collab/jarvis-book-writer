@@ -172,7 +172,7 @@ class GroqEngine:
         try:
             return self.key()
         except Exception as exc:  # an unreadable key file is "no key", not a crash
-            log.warning("could not read the Groq key: %s", type(exc).__name__)
+            log.warning("could not read the %s key: %s", self.label, type(exc).__name__)
             return None
 
     @property
@@ -182,7 +182,7 @@ class GroqEngine:
     def initialize(self) -> bool:
         ok = self.available
         if not ok:
-            self.problem = "no Groq key is saved (Settings)"
+            self.problem = f"no {self.label} key is saved (Settings)"
         return ok
 
     def status(self) -> dict:
@@ -191,7 +191,7 @@ class GroqEngine:
 
     def get_runtime_configuration(self) -> RuntimeConfig:
         if not self.available:
-            raise LLMError("no Groq key is saved", kind="unavailable")
+            raise LLMError(f"no {self.label} key is saved", kind="unavailable")
         out = self.output_tokens
         budget = ModelBudget(self.model, self.input_tokens, out, True, 30, None, None)
         return RuntimeConfig(version=0, routes={r: (self.model,) for r in TEXT_ROLES}, budgets={self.model: budget},
@@ -273,7 +273,7 @@ class GroqEngine:
     def generate(self, request: LLMRequest) -> LLMResponse:
         key = self._key()
         if not key:
-            raise LLMError("no Groq key is saved", kind="unavailable")
+            raise LLMError(f"no {self.label} key is saved", kind="unavailable")
         with self._lock:
             trimmed: list[str] = []
             payload = self.build(request, trimmed)
