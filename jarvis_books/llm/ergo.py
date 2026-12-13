@@ -57,6 +57,7 @@ def load_ergo_key(root: Optional[Path]) -> Optional[str]:
 
 class ErgoEngine(GroqEngine):
     provider = "ergo"
+    max_tools = None  # measured: Ergo took all 363 of Jarvis's tools in one request (no 128 cap)
 
     def __init__(self, key: Callable[[], Optional[str]], session: Optional[requests.Session] = None,
                  timeout_s: float = 300.0, context_tokens: int = CONTEXT_TOKENS, base_url: str = ERGO_URL,
@@ -74,8 +75,8 @@ class ErgoEngine(GroqEngine):
         return replace(super().get_runtime_configuration(), reason=f"Amazon {self.label} in {REGION}")
 
     def build(self, request: LLMRequest, trimmed: Optional[list] = None) -> dict:
-        """Ergo reads the whole tool list, the request's keyword-picked tools first so the 128-tool cap never cuts
-        the ones the request needs."""
+        """Ergo reads the whole tool list, the request's keyword-picked tools first so they are the last to go if the
+        tool share of a shrunken context runs out."""
         if request.local_tools is not None and request.tools:
             picked = {d["name"] for d in request.local_tools}
             first = [d for d in request.tools if d["name"] in picked]

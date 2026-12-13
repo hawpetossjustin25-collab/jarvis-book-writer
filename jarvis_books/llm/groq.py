@@ -151,6 +151,7 @@ def to_openai_messages(system: str, contents: list[dict]) -> list[dict]:
 
 class GroqEngine:
     provider = "groq"
+    max_tools = MAX_TOOLS
 
     def __init__(self, key: Callable[[], Optional[str]], model: str = CHAT_MODEL,
                  session: Optional[requests.Session] = None, timeout_s: float = 120.0,
@@ -206,7 +207,7 @@ class GroqEngine:
         'dropped:<name>', like the engine reports them)."""
         budget_in = self.input_tokens
         declarations = request.local_tools if request.local_tools is not None else request.tools
-        tools = to_tools(declarations or [])[:MAX_TOOLS]
+        tools = to_tools(declarations or [])[:self.max_tools]
         for t in tools:
             t["function"]["parameters"].setdefault("properties", {})
         while tools and estimate_tokens(json.dumps(tools), 3.0) > budget_in * TOOL_SHARE:
