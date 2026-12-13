@@ -1,6 +1,8 @@
-"""The RSI's brain: Gemini through its REST API, found and sized at run time. The model list comes from the API
-(only models that can generateContent), each model's own input and output token limits size the prompts, and a model
-that is retired (404), out of quota (429) or failing (5xx) hands over to the next one."""
+"""The RSI's brain: Amazon Ergo 1.0 when its key is set, else Gemini through its REST API, found and sized at run time.
+Gemini's model list comes from the API (only models that can generateContent), each model's own input and output token
+limits size the prompts, and a model that is retired (404), out of quota (429) or failing (5xx) hands over to the next
+one. Ergo answers through Bedrock's OpenAI-style endpoint in us-east-2, the one region the owner's AWS organization
+lets a Bedrock API key call; it never hands over to another model by itself."""
 from __future__ import annotations
 
 import json
@@ -14,6 +16,11 @@ TIMEOUT_S = 300
 CHARS_PER_TOKEN = 3  # conservative for code; prompts are sized from the model's real token limit
 # Families in order of preference for writing code; versions within a family are compared from the model name.
 FAMILIES = ("pro", "flash", "flash-lite")
+ERGO_URL = "https://bedrock-runtime.us-east-2.amazonaws.com/openai/v1/chat/completions"
+ERGO_MODEL = "us.amazon.ergo-1.0"
+# A 1,000,000-token prompt was accepted; Ergo is billed per token, so prompts use a fifth of that. Its thinking counts
+# as output, so the answer gets room. A "too long" answer halves the prompt size down to ERGO_MIN_INPUT.
+ERGO_INPUT_TOKENS, ERGO_OUTPUT_TOKENS, ERGO_MIN_INPUT = 200_000, 32_000, 8_000
 
 Http = Callable[[str, str, Optional[dict], dict], tuple[int, bytes]]  # method, url, json body, headers
 
@@ -181,3 +188,98 @@ def _refused(status: int, body) -> bool:
     raw = body if isinstance(body, (bytes, str)) else b""
     raw = raw.encode() if isinstance(raw, str) else raw
     return status == 400 and (b"API_KEY_INVALID" in raw or b"API key not valid" in raw)
+
+
+def openai_schema(schema):
+    """Gemini's responseSchema (OBJECT, STRING...) as JSON Schema (object, string...)."""
+    if isinstance(schema, dict):
+        return {k: (v.lower() if k == "type" and isinstance(v, str) else openai_schema(v)) for k, v in schema.items()}
+    if isinstance(schema, list):
+        return [openai_schema(v) for v in schema]
+    return schema
+
+
+TYPES = {"OBJECT": dict, "ARRAY": list, "STRING": str, "BOOLEAN": bool, "INTEGER": int, "NUMBER": (int, float)}
+
+
+def fits(value, schema: dict) -> bool:
+    """Ergo's json_object mode only promises JSON, so the answer is checked against the schema: "false" is no BOOLEAN."""
+    kind = str(schema.get("type", "")).upper()
+    want = TYPES.get(kind)
+    if want is not None and (not isinstance(value, want) or (kind != "BOOLEAN" and isinstance(value, bool))):
+        return False
+    if kind == "OBJECT":
+        props = schema.get("properties", {})
+        return all(k in value for k in schema.get("required", [])) and \
+            all(fits(v, props[k]) for k, v in value.items() if k in props)
+    if kind == "ARRAY" and "items" in schema:
+        return all(fits(v, schema["items"]) for v in value)
+    return True
+
+
+class Ergo:
+    """Amazon Ergo 1.0 with the same json() and prompt_chars() as Gemini, so the engine doesn't know which it has."""
+
+    def __init__(self, key: str, http: Http = http, max_calls: int = 20, sleep: Callable[[float], None] = time.sleep):
+        self._key = (key or "").strip()
+        if not self._key:
+            raise LLMError("no Ergo key (set the AWS_BEARER_TOKEN_BEDROCK secret)", "off")
+        self._http, self.max_calls, self._sleep = http, max_calls, sleep
+        self.calls = 0
+        self.model = Model(ERGO_MODEL, ERGO_INPUT_TOKENS, ERGO_OUTPUT_TOKENS)
+        self.log: list[dict] = []
+
+    def prompt_chars(self, share: float = 0.5, cap: int = 0) -> int:
+        n = int(self.model.input_tokens * CHARS_PER_TOKEN * share)
+        return min(n, cap) if cap else n
+
+    def json(self, system: str, prompt: str, schema: dict, max_out: int = 0, temperature: float = 0.2) -> dict:
+        unreadable = failing = 0
+        while True:
+            if self.calls >= self.max_calls:
+                raise LLMError(f"this run's limit of {self.max_calls} Ergo calls is used up", "budget")
+            m = self.model
+            body = {"model": m.name, "temperature": temperature,
+                    "max_completion_tokens": min(max_out or m.output_tokens, m.output_tokens),
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "system", "content": f"{system}\n\nAnswer with one JSON object only, "
+                                  f"matching this JSON schema: {json.dumps(openai_schema(schema))}"},
+                                 {"role": "user", "content": prompt[: m.input_tokens * CHARS_PER_TOKEN]}]}
+            try:
+                status, raw = self._http("POST", ERGO_URL, body, {"Authorization": f"Bearer {self._key}",
+                                                                 "Content-Type": "application/json"})
+            except OSError as exc:
+                status, raw = 0, str(exc).encode()
+            except Exception as exc:  # requests' connection errors and timeouts
+                if type(exc).__module__.split(".")[0] not in ("requests", "urllib3"):
+                    raise
+                status, raw = 0, type(exc).__name__.encode()
+            self.log.append({"model": m.name, "status": status, "prompt_chars": len(prompt), "key": 1})
+            if status not in (401, 403, 429):  # a refused key or throttling isn't billed
+                self.calls += 1
+            if status == 200:
+                try:
+                    text = json.loads(raw)["choices"][0]["message"].get("content") or ""
+                    got = json.loads(text[text.find("{"): text.rfind("}") + 1])
+                    if not isinstance(got, dict) or not fits(got, schema):
+                        raise ValueError("not the asked object")
+                    return got
+                except (KeyError, IndexError, TypeError, ValueError):
+                    unreadable += 1
+                    if unreadable >= 2:
+                        raise LLMError("Ergo's answer could not be read twice", "bad")
+                    continue
+            if status in (401, 403):
+                raise LLMError(f"Ergo refused the key ({status}); check the AWS_BEARER_TOKEN_BEDROCK secret", "off")
+            if status == 429:
+                raise LLMError("Ergo is throttled right now", "quota")
+            text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+            if status == 400 and "context" in text.lower() and m.input_tokens > ERGO_MIN_INPUT:
+                self.model = Model(m.name, max(ERGO_MIN_INPUT, m.input_tokens // 2), m.output_tokens)
+                continue
+            if status in (500, 502, 503, 504, 0) and failing < 2:
+                failing += 1
+                self._sleep(5 * failing)
+                continue
+            raise LLMError(f"Ergo answered {status}", "down")
+

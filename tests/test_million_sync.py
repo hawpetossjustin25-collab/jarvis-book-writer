@@ -246,7 +246,7 @@ def test_setup_puts_the_keys_on_github_as_secrets_through_stdin_only(tmp_path, m
     import sqlite3
     from jarvis_books.million.sync import setup_github
     for var in ("MILLION_SYNC_KEY", "JARVIS_TELEGRAM_KEY", "TELEGRAM_BOT_TOKEN", "JARVIS_GROQ_KEY", "GROQ_API_KEY",
-                "MILLION_GEMINI_KEY"):
+                "MILLION_GEMINI_KEY", "JARVIS_ERGO_KEY", "AWS_BEARER_TOKEN_BEDROCK"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:bot")
     db = sqlite3.connect(tmp_path / "library.db")
@@ -267,6 +267,11 @@ def test_setup_puts_the_keys_on_github_as_secrets_through_stdin_only(tmp_path, m
     assert all(key not in " ".join(c[0]) for c in calls)  # values never on the command line
     with pytest.raises(SyncError, match="isn't signed in"):
         setup_github(tmp_path, token=lambda: None, run=run)
+    from jarvis_books.llm.ergo import save_ergo_key
+    save_ergo_key("ABSK-ergo", tmp_path)
+    calls.clear()
+    assert setup_github(tmp_path, token=lambda: "gh-token", run=run)[-1] == "AWS_BEARER_TOKEN_BEDROCK"
+    assert calls[-1][1] == b"ABSK-ergo" and all("ABSK-ergo" not in " ".join(c[0]) for c in calls)
 
 
 def test_the_job_starts_gemini_before_asking_and_falls_through_to_the_next_brain():

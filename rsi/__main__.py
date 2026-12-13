@@ -14,6 +14,7 @@ from rsi.engine import Engine, Outcome
 
 
 KEY_NAMES = ("GEMINI_API_KEY", "GEMINI_API_KEY_2")  # repository secrets, tried in this order
+ERGO_KEY = "AWS_BEARER_TOKEN_BEDROCK"  # Amazon Ergo 1.0: when set, the RSI writes with Ergo instead of Gemini
 
 
 class _Resting(Exception):
@@ -34,7 +35,9 @@ def main(argv=None) -> int:
     try:
         if not today:
             raise _Resting(why)
-        brain = llm.Gemini(keys, prefer=tuple(cfg.prefer_models), max_calls=cfg.max_calls)
+        ergo = os.environ.get(ERGO_KEY, "").strip()
+        brain = llm.Ergo(ergo, max_calls=cfg.max_calls) if ergo else \
+            llm.Gemini(keys, prefer=tuple(cfg.prefer_models), max_calls=cfg.max_calls)
     except _Resting as exc:
         outcome = Outcome("nothing", reason=str(exc))
     except llm.LLMError as exc:

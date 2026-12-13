@@ -40,6 +40,7 @@ class ResearchTab(QWidget):
         self.brain.addItem("Free model on this computer", "local")
         self.brain.addItem("Groq (free online, about 1,000 a day)", "groq")
         self.brain.addItem("Gemini (uses its daily requests)", "gemini")
+        self.brain.addItem("Amazon Ergo 1.0 (paid, online)", "ergo")
         self.brain.currentIndexChanged.connect(self._set_brain)
         pace.addWidget(self.brain)
         left.addLayout(pace)
