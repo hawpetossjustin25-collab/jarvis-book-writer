@@ -6,36 +6,34 @@ import re
 from typing import Any
 
 _TYPES = {
-    "OBJECT": dict, "ARRAY": list, "STRING": str, "INTEGER": int, "NUMBER": (int, float), "BOOLEAN": bool,
+    "object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "boolean": bool,
 }
 
 
 def validate(value: Any, schema: dict, path: str = "$") -> list[str]:
     errors: list[str] = []
-    expected = str(schema.get("type", "")).upper()
+    expected = str(schema.get("type", "")).lower()
     if expected:
         py = _TYPES.get(expected)
         if py is None:
             return [f"{path}: unsupported schema type {expected}"]
-        if expected in ("INTEGER", "NUMBER") and isinstance(value, bool):
+        if expected in ("integer", "number") and isinstance(value, bool):
             return [f"{path}: expected {expected}, got boolean"]
         if not isinstance(value, py):
-            if expected == "INTEGER" and isinstance(value, float) and value.is_integer():
+            if expected == "integer" and isinstance(value, float) and value.is_integer():
                 pass
-            elif value is None and schema.get("nullable"):
-                return []
             else:
                 return [f"{path}: expected {expected}, got {type(value).__name__}"]
     if "enum" in schema and value not in schema["enum"]:
         errors.append(f"{path}: {value!r} not in {schema['enum']}")
-    if expected == "OBJECT":
+    if expected == "object":
         for key in schema.get("required", []):
             if key not in value:
                 errors.append(f"{path}: missing required '{key}'")
         for key, sub in schema.get("properties", {}).items():
             if key in value:
                 errors.extend(validate(value[key], sub, f"{path}.{key}"))
-    elif expected == "ARRAY" and "items" in schema:
+    elif expected == "array" and "items" in schema:
         for i, item in enumerate(value):
             errors.extend(validate(item, schema["items"], f"{path}[{i}]"))
         if "minItems" in schema and len(value) < int(schema["minItems"]):
@@ -64,3 +62,30 @@ def parse_json(text: str) -> Any:
             except json.JSONDecodeError:
                 continue
     raise ValueError("no valid JSON found in model output")
+
+
+SUBAGENT_TASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "parent_id": {},
+        "name": {"type": "string"},
+        "goal": {"type": "string"},
+        "status": {"type": "string", "enum": ["pending", "running", "completed", "failed"]},
+        "created_at": {"type": "number"},
+        "updated_at": {"type": "number"}
+    },
+    "required": ["id", "name", "goal", "status", "created_at", "updated_at"]
+}
+
+SUBAGENT_MESSAGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "integer"},
+        "task_id": {"type": "string"},
+        "role": {"type": "string", "enum": ["user", "assistant", "system"]},
+        "content": {"type": "string"},
+        "created_at": {"type": "number"}
+    },
+    "required": ["id", "task_id", "role", "content", "created_at"]
+}

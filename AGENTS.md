@@ -223,6 +223,45 @@ plus the open course, lesson and quiz questions (never their answers) from `Tuto
 tool used by voice refreshes the page. Every tutor and research tool also works by voice from any page.
 Tests: tests/test_tutor.py, tests/test_gui.py.
 
+## 2 a Million
+
+`jarvis_books/million/` + `ui/million_tab.py` (tab "2 a Million") + `assistant/million_tools.py` (`million_*`; the
+NEXUS bot on Telegram, voice and the phone use the same tools). Its own `JarvisBooks\million.db`. `MillionClock`
+(setting `million`, minutes `million_pace`) runs a round every few minutes forever and waits while the researcher
+would (voice, Brain Lab) or is mid-round; it thinks with the researcher's brain (`Researcher._think`) and reads
+pages with `Web.research` plus the researcher's saved notes. Rounds take turns: discover ways to $1 million
+(countries x angles, or what Justin asked it to learn), verify a way (a case counts only if its page says a
+million; 3 cases on different websites = proven, the catalog), write a plan into one of 8 slots, or work a plan.
+Practice money only, with real-money rules in code: tier 1 is $5,000 seed at the start and each calendar month
+for 4 months (ledger kind `grant`); tier 2 is $2,000 every 14 days forever from the end of tier 1 (`grant2`,
+`tier2_due`); tier 3 is $10,000 every 6 calendar months forever from the end of tier 1 (`grant3`, `tier3_due`);
+missed payments after a sleep are paid at once in one message; buys and sales only at a US-dollar price written on a page read that round (sales only from a
+page saying "sold"); every fee/shipping/tax an amount or percent on its page; goods arrive after 2+ days, sale money
+after 2+ days; plans losing half after 30 days or idle 45 days are retired with a lesson; $1M in cash records a win
+and starts a new run. Ways needing what Justin lacks (profile limits: no GED, no driver's license) are set aside.
+Justin's own ideas (`OWNER_IDEAS`: oil and gold bought abroad and sold in the USA; `million_idea` adds more) get
+plan slots and verify turns before researched ways. The "compare" turn prices goods bought abroad and sold in the
+USA (`goods` table; shipped in, or 1-2 pieces carried back on a trip, which must include a sourced flight), with
+both prices, every import and selling cost from the pages read, and ranks them by profit (`million_imports`, the
+Imports page); the top ones go into new plans' prompts. Best US states (`US_STATES`, `_states`): verify and
+price answers name states with why and a source; a state is kept only if it's real and its page names it. Ways
+collect them, a plan runs in the ones it picks (else its way's first 3), goods keep the best states to sell in.
+New countries: a discovered way's country that its page names and isn't in `COUNTRIES` joins `countries_found`
+and `country_queue` gets one discover round per angle there next; the catalog counts proven ways `by_country`.
+Updates go through `TelegramBridge.notify`.
+GitHub copy (keeps going with the laptop off): `million/sync.py` + `million/cloud.py` +
+`.github/workflows/two-a-million.yml`. The database travels, compressed and locked with the owner's sync key
+(Fernet; `million_sync.key` DPAPI-sealed, the `MILLION_SYNC_KEY` secret) because the repo is public, on the
+`million-state` branch: one commit (state.json + million.db.enc) replaced on every save with `--force-with-lease`,
+so nobody overwrites work they didn't read. Jarvis (`MillionSyncClock`, autostart `MILLION_SYNC_AUTOSTART`) reads
+it at start (rounds wait for that), saves every 30 minutes as holder "laptop", and lets go ("none") at shutdown; a
+turned-off 2 a Million is saved as paused. The hourly job runs up to 4 rounds only when the laptop's heartbeat is
+older than 75 minutes, thinks with Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
+and its log shows counts only. If both sides did rounds, the copy with more rounds wins and the other is kept in
+`JarvisBooks\million_sync`. One-time setup on the laptop (needs a GitHub login in Git Credential Manager and `gh`):
+`python -m jarvis_books.million.sync setup` sets the secrets. Tests: tests/test_million.py,
+tests/test_million_sync.py (a local bare git repo), tests/test_gui.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

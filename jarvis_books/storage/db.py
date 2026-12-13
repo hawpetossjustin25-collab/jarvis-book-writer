@@ -292,7 +292,8 @@ MIGRATIONS: dict[int, str] = {
         detail TEXT NOT NULL,
         created_at REAL NOT NULL
     );
-    """,    9: """
+    """,
+    9: """
     CREATE TABLE plan_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title TEXT NOT NULL,
@@ -356,6 +357,26 @@ MIGRATIONS: dict[int, str] = {
         detail TEXT NOT NULL,
         created_at REAL NOT NULL
     );
+    """,
+    11: """
+    CREATE TABLE subagent_tasks (
+        id TEXT PRIMARY KEY,
+        parent_id TEXT REFERENCES subagent_tasks(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    );
+    CREATE INDEX idx_subagent_tasks_parent ON subagent_tasks(parent_id);
+    CREATE TABLE subagent_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL REFERENCES subagent_tasks(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at REAL NOT NULL
+    );
+    CREATE INDEX idx_subagent_messages_task ON subagent_messages(task_id, id);
     """,
 }
 
@@ -431,6 +452,17 @@ class Database:
             finally:
                 dest.close()
         return target
+
+    def restore_from(self, source: Path) -> None:
+        """Replace everything in this database with the database file at `source`, in place: the connection stays
+        open (other threads keep working) and the copy is all-or-nothing. Older files are migrated after."""
+        with self._lock:
+            src = sqlite3.connect(str(source))
+            try:
+                src.backup(self._conn)
+            finally:
+                src.close()
+            self._migrate()
 
     def size_bytes(self) -> int:
         if not isinstance(self.path, Path):
