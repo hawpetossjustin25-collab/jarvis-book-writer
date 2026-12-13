@@ -6,7 +6,7 @@ from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.llm.errors import LLMError
 from jarvis_books.million import Million, MillionClock, MillionStore
 from jarvis_books.million.engine import ANGLES, DAY, MIN_READY_DAYS, PROVEN_CASES, SLOTS, Refused, us_state
-from jarvis_books.million.money import (GOAL_CENTS, GRANT_CENTS, TIER2_CENTS, TIER3_CENTS, tier2_due, tier3_due, add_months, cents, dollar_amounts, grants_due,
+from jarvis_books.million.money import (GOAL_CENTS, GRANT_CENTS, TIER2_CENTS, TIER3_CENTS, tier2_due, tier3_due, add_months, cents, dollar_amounts, grants_due, per_unit_on_page,
                                         month_of, on_page, percent_on_page, usd)
 
 START = 1_800_000_000.0  # 2027-01-15
@@ -104,6 +104,7 @@ def test_money_is_exact_cents_and_only_us_dollars_written_on_the_page():
     other = "Gold coin HK$2,310 or MX$900, C$40 and A$12. In the US: $25, or USD 1,999.00"
     assert dollar_amounts(other) == {2500, 199900}  # other dollars never count; '$25,' is $25
     assert dollar_amounts("Brent $82.345 a barrel") == set()  # a price with a fraction of a cent isn't $82.00
+    assert dollar_amounts("Freight $3.000 a barrel") == {300} and cents("3.000") == 300  # trailing zeros are exact
 
 
 def test_seed_money_is_5000_a_month_for_4_calendar_months_then_never():
@@ -606,5 +607,6 @@ def test_a_cost_per_unit_is_charged_for_every_unit(m):
     costs = m._costs([{"label": "freight", "usd": "3", "per_unit": True, "source": 1},
                       {"label": "customs broker", "usd": "150", "source": 1}], pages, 0, 1000)
     assert [c["cents"] for c in costs] == [300_000, 15_000] and costs[0]["each_cents"] == 300
+    assert per_unit_on_page("$3.00 USD per barrel", 300) and per_unit_on_page("Freight per barrel: $3.00", 300)
     with pytest.raises(Refused, match="for each unit"):  # a fee per entry isn't charged per barrel
         m._costs([{"label": "customs broker", "usd": "150", "per_unit": True, "source": 1}], pages, 0, 1000)

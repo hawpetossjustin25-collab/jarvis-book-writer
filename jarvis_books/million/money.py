@@ -15,8 +15,8 @@ TIER3_CENTS = 1_000_000  # and tier 3: $10,000.00 ...
 TIER3_MONTHS = 6  # ... twice a year, forever
 MILESTONES = (2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000, 75_000_000)
 
-_AMOUNT = re.compile(r"^\$?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?$")
-_NUM = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)(?![0-9]|\.[0-9])"  # $82.345 is no amount"
+_AMOUNT = re.compile(r"^\$?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2})0*)?$")
+_NUM = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2}0*)?)(?![0-9]|\.[0-9])"  # $3.000 is $3.00; $82.345 is no amount
 # a bare $ right after letters is another currency's sign (HK$, MX$, C$, A$): never US dollars
 _ON_PAGE = re.compile(r"(?:\bUS\s?\$|\bUSD\s?\$?|(?<![A-Za-z])\$)\s?" + _NUM +
                       r"|" + _NUM + r"\s?(?:USD|US dollars|dollars)\b", re.I)
@@ -57,15 +57,17 @@ def on_page(text: str, amount_cents: int) -> bool:
     return amount_cents in dollar_amounts(text)
 
 
-_EACH = re.compile(r"\s*(?:/\s*(?!order|entry|shipment)\w|each\b|"
-                   r"per\s+(?!order|entry|shipment|transaction|sale|invoice|declaration|trip|visit|booking|purchase)\w|"
-                   r"an?\s+(?:unit|piece|item|barrel|ounce|oz|gram|kg|pound|lb|ton)\b)", re.I)
+_NOT_UNIT = r"(?!order|entry|shipment|transaction|sale|invoice|declaration|trip|visit|booking|purchase)"
+_EACH = re.compile(r"\s*(?:USD|US dollars|dollars)?\s*(?:/\s*" + _NOT_UNIT + r"\w|each\b|per\s+" + _NOT_UNIT +
+                   r"\w|an?\s+(?:unit|piece|item|barrel|ounce|oz|gram|kg|pound|lb|ton)\b)", re.I)
+_EACH_BEFORE = re.compile(r"(?:\beach|\bper\s+" + _NOT_UNIT + r"\w+)\s*[:=\-]?\s*$", re.I)  # 'Freight per barrel: $3'
 
 
 def per_unit_on_page(text: str, amount_cents: int) -> bool:
     """The amount is written on the page as a price for each unit ('$3.00 per barrel', '$3/oz', '$3 each')."""
     text = text or ""
-    return any(cents(m.group(1) or m.group(2)) == amount_cents and _EACH.match(text, m.end())
+    return any(cents(m.group(1) or m.group(2)) == amount_cents
+               and (_EACH.match(text, m.end()) or _EACH_BEFORE.search(text, max(0, m.start() - 40), m.start()))
                for m in _ON_PAGE.finditer(text))
 
 
