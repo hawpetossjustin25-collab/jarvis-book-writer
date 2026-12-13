@@ -1,5 +1,5 @@
-"""million.db: the ways to $1 million found on the web, the sourced cases behind them, the 8 business plans, what
-each plan bought and sold, and every dollar of practice money moving between them."""
+"""million.db: the ways to $1 million found on the web, the sourced cases behind them, the business plans (8 for each
+of the 3 money tiers), what each plan bought and sold, and every dollar of practice money moving between them."""
 from __future__ import annotations
 
 import json
@@ -130,9 +130,26 @@ MIGRATIONS = {1: """
         ok INTEGER NOT NULL,
         summary TEXT NOT NULL
     );
+""", 2: """
+    ALTER TABLE ledger ADD COLUMN tier INTEGER NOT NULL DEFAULT 1;
+    UPDATE ledger SET tier=2 WHERE kind='grant2';
+    UPDATE ledger SET tier=3 WHERE kind='grant3';
+    UPDATE ledger SET tier=COALESCE((SELECT (p.slot - 1) / 8 + 1 FROM plans p WHERE p.id=ledger.plan_id), 1)
+        WHERE plan_id IS NOT NULL;
+    CREATE INDEX idx_ledger_tier ON ledger(run, tier);
 """}
 
 WAY_STATUSES = ("candidate", "proven", "blocked")
+SLOTS = 8  # plans in each tier
+TIERS = (1, 2, 3)  # each tier's money goes only to its own 8 plans: slots 1-8, 9-16 and 17-24
+
+
+def tier_of(slot: int) -> int:
+    return (int(slot) - 1) // SLOTS + 1
+
+
+def tier_slots(tier: int) -> range:
+    return range((tier - 1) * SLOTS + 1, tier * SLOTS + 1)
 
 
 class MillionStore:
@@ -216,10 +233,13 @@ class MillionStore:
         d["steps"], d["risks"], d["states"] = json.loads(d["steps"]), json.loads(d["risks"]), json.loads(d["states"])
         return d
 
-    def plans(self, run: int, status: Optional[str] = "active") -> list[dict]:
+    def plans(self, run: int, status: Optional[str] = "active", tier: Optional[int] = None) -> list[dict]:
         sql, args = "SELECT * FROM plans WHERE run=?", [run]
         if status:
             sql, args = sql + " AND status=?", args + [status]
+        if tier is not None:
+            slots = tier_slots(tier)
+            sql, args = sql + " AND slot BETWEEN ? AND ?", args + [slots[0], slots[-1]]
         return [self._plan(r) for r in self.db.query(sql + " ORDER BY slot, id", args)]
 
     def plan(self, plan_id: int) -> dict:
@@ -276,9 +296,12 @@ class MillionStore:
             sql, args = sql + " AND plan_id=?", args + [plan_id]
         return [dict(r) for r in self.db.query(sql + " ORDER BY id DESC LIMIT ?", args + [int(limit)])]
 
-    def cash(self, run: int, plan_id: Optional[int]) -> int:
-        """Practice cash in hand: a plan's own, or the unshared pool (plan_id None)."""
-        if plan_id is None:
+    def cash(self, run: int, plan_id: Optional[int], tier: Optional[int] = None) -> int:
+        """Practice cash in hand: a plan's own, or the unshared pool (plan_id None) of one tier or of all of them."""
+        if plan_id is None and tier is not None:
+            row = self.db.query_one("SELECT COALESCE(SUM(cents),0) FROM ledger WHERE run=? AND plan_id IS NULL "
+                                    "AND tier=?", (run, tier))
+        elif plan_id is None:
             row = self.db.query_one("SELECT COALESCE(SUM(cents),0) FROM ledger WHERE run=? AND plan_id IS NULL",
                                     (run,))
         else:
@@ -292,15 +315,39 @@ class MillionStore:
                                 "kind IN ('allocate','return')", (run, plan_id))
         return int(row[0])
 
+    def tier_cash(self, run: int, tier: int) -> int:
+        """All of a tier's cash: its pool and its plans' own."""
+        row = self.db.query_one("SELECT COALESCE(SUM(cents),0) FROM ledger WHERE run=? AND tier=?", (run, tier))
+        return int(row[0])
+
+    def funded_at(self, plan_id: int) -> Optional[float]:
+        """When a plan first got money from its tier: its clock for being judged starts then."""
+        row = self.db.query_one("SELECT MIN(at) FROM ledger WHERE plan_id=? AND kind='allocate' AND cents>0",
+                                (plan_id,))
+        return row[0]
+
     def grants(self, run: int, kind: str = "grant") -> int:
-        """Payments of seed money made in a run: tier 1 ('grant') or tier 2 ('grant2')."""
+        """Payments of seed money made in a run: tier 1 ('grant'), tier 2 ('grant2') or tier 3 ('grant3')."""
         row = self.db.query_one("SELECT COUNT(*) FROM ledger WHERE run=? AND kind=?", (run, kind))
         return int(row[0])
 
+    def granted(self, run: int, kind: str) -> int:
+        """Cents of one tier's money paid into a run."""
+        row = self.db.query_one("SELECT COALESCE(SUM(cents),0) FROM ledger WHERE run=? AND kind=?", (run, kind))
+        return int(row[0])
+
     def record(self, conn, run: int, kind: str, plan_id: Optional[int], cents: int, note: str = "",
-               url: str = "") -> None:
-        conn.execute("INSERT INTO ledger (run, at, kind, plan_id, cents, note, url) VALUES (?,?,?,?,?,?,?)",
-                     (run, self.clock(), kind, plan_id, int(cents), note, url))
+               url: str = "", tier: Optional[int] = None) -> None:
+        """One money move. A plan's moves belong to its slot's tier; pool moves name their tier."""
+        if plan_id is not None:
+            row = conn.execute("SELECT slot FROM plans WHERE id=?", (plan_id,)).fetchone()
+            if row is None:
+                raise NotFound(f"no plan {plan_id}")
+            tier = tier_of(row[0])
+        elif tier not in TIERS:
+            raise ValueError(f"a pool move needs its tier ({', '.join(map(str, TIERS))}), not {tier!r}")
+        conn.execute("INSERT INTO ledger (run, at, kind, plan_id, cents, note, url, tier) VALUES (?,?,?,?,?,?,?,?)",
+                     (run, self.clock(), kind, plan_id, int(cents), note, url, tier))
 
     # ---- rounds ------------------------------------------------------------------------
     # ---- goods compared for buying abroad and selling in the USA ---------------------------
