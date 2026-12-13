@@ -61,15 +61,22 @@ _NOT_UNIT = (r"(?!(?:order|entry|shipment|transaction|sale|invoice|declaration|t
              r"hour|day|night|week|month|quarter|year|annum)s?\b)")  # flat fees and time rates aren't per unit
 _EACH = re.compile(r"\s*(?:USD|US dollars|dollars)?\s*(?:/\s*" + _NOT_UNIT + r"\w|each\b|per\s+" + _NOT_UNIT +
                    r"\w|an?\s+(?:unit|piece|item|barrel|ounce|oz|gram|kg|pound|lb|ton)\b)", re.I)
-# a label just before the amount on the same line: 'Freight per barrel: $3'
-_EACH_BEFORE = re.compile(r"(?:\beach|\bper[ \t]+" + _NOT_UNIT + r"\w+)[ \t]*[:=\-][ \t]*$", re.I)
+# a label just before the amount on the same line: 'Freight per barrel: $3', 'Freight per barrel $3'
+_EACH_BEFORE = re.compile(r"(?:\beach|\bper[ \t\xa0]+" + _NOT_UNIT + r"\w+)[ \t\xa0]*[:=\-][ \t\xa0]*$", re.I)
+_PER_BEFORE = re.compile(r"\bper[ \t\xa0]+" + _NOT_UNIT + r"\w+[ \t\xa0]*$", re.I)
+
+
+def _label_before(text: str, start: int) -> bool:
+    line = text[text.rfind("\n", 0, start) + 1:start]
+    # without ':' the label must open the line's prices, or '$3 per barrel $20 fee' would make the fee per barrel
+    return bool(_EACH_BEFORE.search(line) or (_PER_BEFORE.search(line) and not _ON_PAGE.search(line)))
 
 
 def per_unit_on_page(text: str, amount_cents: int) -> bool:
     """The amount is written on the page as a price for each unit ('$3.00 per barrel', '$3/oz', '$3 each')."""
     text = text or ""
     return any(cents(m.group(1) or m.group(2)) == amount_cents
-               and (_EACH.match(text, m.end()) or _EACH_BEFORE.search(text, max(0, m.start() - 40), m.start()))
+               and (_EACH.match(text, m.end()) or _label_before(text, m.start()))
                for m in _ON_PAGE.finditer(text))
 
 
