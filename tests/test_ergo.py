@@ -149,6 +149,21 @@ def test_a_failing_ergo_never_hands_over_to_another_brain(auto):
     assert len(e.calls[0].tools) == 2  # Ergo reads the full tool list
 
 
+def test_ready_counts_only_the_brains_that_may_answer():
+    off = dict(gemini=Stub("gemini"), groq=Stub("groq", available=False), local=Stub("local", available=False))
+    assert brain({"brain": ERGO, "brain_auto": "1"}, Stub("ergo", available=False), **off).ready() is False
+    assert brain({"brain": GEMINI, "brain_auto": "1"}, Stub("ergo"), **off).ready() is False  # Ergo never stands in
+    assert brain({"brain": ERGO, "brain_auto": "1"}, Stub("ergo"), **off).ready() is True
+
+
+def test_ergo_gets_the_whole_tool_list_not_groqs_short_one():
+    e = ErgoEngine(lambda: "k", session=Session())
+    req = LLMRequest(role="chat", instruction="make it kindle-ready",
+                     tools=[{"name": "battery", "description": "b"}, {"name": "export_kindle", "description": "k"}],
+                     local_tools=[{"name": "battery", "description": "b"}])
+    assert [t["function"]["name"] for t in e.build(req)["tools"]] == ["battery", "export_kindle"]
+
+
 @pytest.fixture
 def studio(tmp_path):
     s = Studio(home=tmp_path / "home", mirror=tmp_path / "mirror", client=FakeGemini(), local_client=FakeOllama(),
@@ -244,3 +259,30 @@ def test_the_workflows_pass_the_ergo_secret():
     rsi = yaml.safe_load((root / ".github/workflows/jarvis-rsi.yml").read_text())
     env = next(s for s in rsi["jobs"]["improve"]["steps"] if s.get("id") == "rsi")["env"]
     assert env["AWS_BEARER_TOKEN_BEDROCK"] == "${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}"
+
+
+class Throttled:
+    available, model, problem = True, MODEL, ""
+
+    def generate(self, req):
+        raise LLMError("throttled", kind="rate")
+
+
+def test_research_set_to_gemini_never_sends_paid_ergo_calls_when_chat_uses_ergo(studio):
+    studio.set_ergo_key("ABSK-x")
+    studio.tools.run("switch_brain", {"use": "ergo"})
+    studio.tools.run("change_setting", {"key": "research_brain", "value": "gemini"})
+    studio.ergo.generate = lambda req: pytest.fail("research went to paid Ergo")
+    asked = []
+    studio.brain.gemini.generate = lambda req: asked.append(req.purpose) or LLMResponse(text="", model="g", data={"a": 1})
+    assert studio.researcher._think("s", "a", {}, "research") == {"a": 1} and asked == ["research"]
+
+
+def test_a_learn_about_request_survives_a_round_ergo_could_not_answer(studio):
+    m = studio.million
+    m.store.put("focus", ["gold in Mexico", "oil"])
+    m._pages = lambda query: [{"url": "https://example.com/a", "title": "A", "text": "case"}]
+    studio.researcher.ergo = Throttled()
+    with pytest.raises(LLMError):
+        m._discover()
+    assert m.store.get("focus", []) == ["gold in Mexico", "oil"]

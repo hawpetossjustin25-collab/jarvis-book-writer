@@ -590,9 +590,12 @@ class Million:
         if focus:
             subject = focus.pop(0)
             self.store.put("focus", focus)
+            undo = lambda: self.store.put("focus", [subject] + self.store.get("focus", []))  # noqa: E731
             query = f"how people made $1 million {subject} real examples"
         elif self.store.get("country_queue", []):
             queue = self.store.get("country_queue", [])
+            before = [list(q) for q in queue]
+            undo = lambda: self.store.put("country_queue", before)  # noqa: E731
             country, i = queue[0]
             subject = f"{ANGLES[i]} in {country}"
             queue = ([[country, i + 1]] if i + 1 < len(ANGLES) else []) + queue[1:]
@@ -601,12 +604,17 @@ class Million:
         else:
             n, places = int(self.store.get("angle", 0)), self.countries()
             self.store.put("angle", n + 1)
+            undo = lambda: self.store.put("angle", n)  # noqa: E731
             subject = f"{ANGLES[(n // len(places)) % len(ANGLES)]} in {places[n % len(places)]}"
             query = f"how people made $1 million {subject} real examples"
         pages = self._pages(query)
         if not pages:
             return self.store.log_round("discover", False, f"Searched '{query}': {self.problem}")
-        data = self._ask(DISCOVER, pages, WAYS_SCHEMA, "million discover")
+        try:
+            data = self._ask(DISCOVER, pages, WAYS_SCHEMA, "million discover")
+        except LLMError:
+            undo()  # a round the brain couldn't answer (Ergo throttled) keeps its request for the next round
+            raise
         added, more, places = [], 0, []
         known = self.store.ways()
         for w in (data.get("ways") or [])[:8]:
