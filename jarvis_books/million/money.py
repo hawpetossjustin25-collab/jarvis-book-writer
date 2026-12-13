@@ -16,8 +16,10 @@ TIER3_MONTHS = 6  # ... twice a year, forever
 MILESTONES = (2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000, 75_000_000)
 
 _AMOUNT = re.compile(r"^\$?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?$")
-_ON_PAGE = re.compile(r"(?:US\s?\$|USD\s?\$?|\$)\s?([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
-                      r"|([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s?(?:USD|US dollars|dollars)\b", re.I)
+_NUM = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)(?![0-9])"
+# a bare $ right after letters is another currency's sign (HK$, MX$, C$, A$): never US dollars
+_ON_PAGE = re.compile(r"(?:\bUS\s?\$|\bUSD\s?\$?|(?<![A-Za-z])\$)\s?" + _NUM +
+                      r"|" + _NUM + r"\s?(?:USD|US dollars|dollars)\b", re.I)
 _PERCENT = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s?(?:%|percent)", re.I)
 
 

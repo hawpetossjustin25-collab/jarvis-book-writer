@@ -112,7 +112,9 @@ CASES_SCHEMA = {"type": "OBJECT", "properties": {
 PLAN_SCHEMA = {"type": "OBJECT", "properties": {
     "title": STR, "summary": STR, "steps": STRS, "risks": STRS, "buy_search": STR, "sell_search": STR,
     "monthly_target_usd": STR, "states": STRS}, "required": ["title", "summary", "steps", "buy_search", "sell_search"]}
-COST = {"type": "OBJECT", "properties": {"label": STR, "usd": STR, "percent": STR, "source": INT},
+SOLD = re.compile(r"(?<!not )(?<!never )(?<!un)\bsold\b(?! out)", re.I)  # a sold price, not "not sold"
+COST = {"type": "OBJECT", "properties": {"label": STR, "usd": STR, "per_unit": {"type": "BOOLEAN"}, "percent": STR,
+                                         "source": INT},
         "required": ["label", "source"]}
 GOODS_SCHEMA = {"type": "OBJECT", "properties": {"goods": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
     "name": STR, "mode": {"type": "STRING", "enum": ["ship", "carry"]}, "country": STR, "source": INT},
@@ -149,7 +151,7 @@ PLAN = ("Write a practical business plan for slot {slot} of 8 using this way: {n
 WORK = ("You run practice business plan {slot}: {title}: {summary}\nSteps: {steps}\nCash: {cash}. Goods held:\n"
         "{holdings}\nRules: buy only at a US-dollar price written on one of the numbered pages; sell only goods "
         "marked READY, at a price from a page of SOLD items; list every fee, shipping cost and tax with its source "
-        "(an amount or a percent written on that page); goods take at least {ready} days to arrive and sale money "
+        "(an amount or a percent written on that page; per_unit true when an amount is for each unit); goods take at least {ready} days to arrive and sale money "
         "{payout} days to pay out; never spend more than the cash. If no page gives a good deal, hold.\n{lessons}"
         "Decide one action: buy (item, quantity, unit_price_usd, price_source, ready_days, costs), sell (holding, "
         "sale_price_usd, sale_source, payout_days, costs) or hold, and say why.")
@@ -162,7 +164,7 @@ PRICE = ("Good: {name}, {how}. Country to buy in: {country}.\nFrom these pages f
          "buy it in that country in US dollars (buy_usd, buy_source), the price it sells for in the USA for the same "
          "unit (sell_usd, sell_source), the unit (e.g. 'per ounce', 'per barrel', 'each'), the quantity {qty}, "
          "import_costs for that quantity ({costs}) and selling_costs in the USA (fees), each an amount or a percent "
-         "written on its page with its source, and what someone needs to do it (permits, registrations, a "
+         "written on its page with its source (per_unit true when the amount is for each unit), and what someone needs to do it (permits, registrations, a "
          "passport...), and the best US states to sell it in (states): each state a page names, why (higher prices, "
          "more buyers, the port or airport it comes in through, lower sales tax) and the source number. Leave a "
          "price empty if no page gives it; never guess.")
@@ -775,13 +777,13 @@ class Million:
         top = CARRY_MAX if good["mode"] == "carry" else MAX_QUANTITY * 1000
         if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= top:
             raise Refused(f"the quantity must be 1 to {top}")
-        bring = self._costs(data.get("import_costs"), pages, qty * buy)
+        bring = self._costs(data.get("import_costs"), pages, qty * buy, qty)
         if not bring:
             raise Refused("bringing it into the USA has costs (shipping, duty or the trip) and none were sourced")
         if good["mode"] == "carry" and not any(re.search(r"flight|airfare|air fare|plane", c["label"], re.I)
                                                for c in bring):
             raise Refused("a trip needs a real flight price")
-        selling = self._costs(data.get("selling_costs"), pages, qty * sell)
+        selling = self._costs(data.get("selling_costs"), pages, qty * sell, qty)
         costs = [{**c, "side": "bring"} for c in bring] + [{**c, "side": "sell"} for c in selling]
         spent = qty * buy + sum(c["cents"] for c in bring)
         profit = qty * sell - spent - sum(c["cents"] for c in selling)
@@ -938,7 +940,8 @@ class Million:
         return self.store.log_round("work", True, f"Plan {plan['slot']} {summary}" + (f" Why: {why}" if why else ""),
                                     plan["id"])
 
-    def _costs(self, items, pages: list[dict], base_cents: int) -> list[dict]:
+    def _costs(self, items, pages: list[dict], base_cents: int, qty: int = 1) -> list[dict]:
+        """Sourced costs in cents: an amount (times the quantity when it's per_unit) or a percent of base_cents."""
         out = []
         for c in (items or [])[:10]:
             label = _clean(c.get("label"), 80)
@@ -949,7 +952,10 @@ class Million:
             if amount is not None:
                 if not on_page(page["text"], amount):
                     raise Refused(f"the {label} of {usd(amount)} isn't written on source {c.get('source')}")
-                out.append({"label": label, "cents": amount, "url": page["url"]})
+                if c.get("per_unit") is True:
+                    out.append({"label": label, "cents": amount * qty, "each_cents": amount, "url": page["url"]})
+                else:
+                    out.append({"label": label, "cents": amount, "url": page["url"]})
                 continue
             try:
                 pct = float(str(c.get("percent", "")).strip().rstrip("%"))
@@ -976,7 +982,9 @@ class Million:
         days = d.get("ready_days")
         if not isinstance(days, int) or days < MIN_READY_DAYS:
             raise Refused(f"goods take at least {MIN_READY_DAYS} days to arrive")
-        costs = self._costs(d.get("costs"), pages, qty * unit)
+        costs = self._costs(d.get("costs"), pages, qty * unit, qty)
+        if not costs:
+            raise Refused("a buy must list its shipping and sales tax")
         extra = sum(c["cents"] for c in costs)
         total = qty * unit + extra
         if total > cash:
@@ -1004,7 +1012,7 @@ class Million:
         if not unit:
             raise Refused("no US-dollar sale price was given")
         page = self._page(pages, d.get("sale_source"))
-        if not re.search(r"\bsold\b", page["text"], re.I):
+        if not SOLD.search(page["text"]):
             raise Refused("a sale price must come from a page of sold items, not asking prices")
         if not on_page(page["text"], unit):
             raise Refused(f"the sale price {usd(unit)} isn't written on source {d.get('sale_source')}")
@@ -1012,7 +1020,7 @@ class Million:
         if not isinstance(days, int) or days < MIN_PAYOUT_DAYS:
             raise Refused(f"sale money takes at least {MIN_PAYOUT_DAYS} days to pay out")
         gross = h["quantity"] * unit
-        costs = self._costs(d.get("costs"), pages, gross)
+        costs = self._costs(d.get("costs"), pages, gross, h["quantity"])
         if not costs:
             raise Refused("a sale must list its fees and shipping")
         fees = sum(c["cents"] for c in costs)

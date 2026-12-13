@@ -101,6 +101,8 @@ def test_money_is_exact_cents_and_only_us_dollars_written_on_the_page():
     assert dollar_amounts(text) == {2499, 850, 3000}
     assert on_page(text, 2499) and not on_page(text, 50000)  # pesos never count as dollars
     assert percent_on_page(text, 13.25) and not percent_on_page(text, 12.9)
+    other = "Gold coin HK$2,310 or MX$900, C$40 and A$12. In the US: $25, or USD 1,999.00"
+    assert dollar_amounts(other) == {2500, 199900}  # other dollars never count; '$25,' is $25
 
 
 def test_seed_money_is_5000_a_month_for_4_calendar_months_then_never():
@@ -471,8 +473,9 @@ def test_a_buy_must_use_a_price_on_the_page_list_its_costs_wait_for_delivery_and
     h = m.store.holdings(plan["id"])[0]
     assert h["costs_cents"] == 850 + 350 and h["ready_at"] == m.c() + 5 * DAY  # 7% of $49.98 is $3.50
     assert m.store.cash(1, plan["id"]) == 100_000 - (4998 + 1200)
+    assert "shipping and sales tax" in work(m, {**buy, "costs": []}, [page(1, BUY_PAGE)])["summary"]
     assert m.total() == 100_000  # bought goods still count, at what they cost
-    assert len(m.store.rounds(ok=False)) == 5 and "Recent refused moves" in m._lessons()
+    assert len(m.store.rounds(ok=False)) == 6 and "Recent refused moves" in m._lessons()
 
 
 def test_a_sale_waits_for_delivery_uses_sold_prices_takes_out_fees_and_pays_out_later(m):
@@ -487,6 +490,7 @@ def test_a_sale_waits_for_delivery_uses_sold_prices_takes_out_fees_and_pays_out_
     assert "hasn't arrived" in work(m, sell, pages)["summary"]
     m.c.days(MIN_READY_DAYS)
     assert "sold items" in work(m, sell, [page(1, "Asking $79.00"), page(2, FEES_PAGE)])["summary"]
+    assert "sold items" in work(m, sell, [page(1, "Not sold: $79.00, unsold"), page(2, FEES_PAGE)])["summary"]
     assert "fees and shipping" in work(m, {**sell, "costs": []}, pages)["summary"]
     assert "at least 2 days to pay out" in work(m, {**sell, "payout_days": 1}, pages)["summary"]
     r = work(m, sell, pages)
@@ -594,3 +598,10 @@ def test_the_clock_waits_while_held_or_off_and_backs_off_when_no_brain_answers(m
     assert clock.running
     clock.stop()
     assert not clock.running
+
+
+def test_a_cost_per_unit_is_charged_for_every_unit(m):
+    pages = [page(1, "Freight $3.00 per barrel. Broker fee $150.00 per entry.")]
+    costs = m._costs([{"label": "freight", "usd": "3", "per_unit": True, "source": 1},
+                      {"label": "customs broker", "usd": "150", "source": 1}], pages, 0, 1000)
+    assert [c["cents"] for c in costs] == [300_000, 15_000] and costs[0]["each_cents"] == 300
