@@ -33,6 +33,7 @@ from jarvis_books.assistant.phone_device_tools import (PHONE_DEVICE_DECLARATIONS
                                                        PhoneDeviceTools)
 from jarvis_books.assistant.research_tools import RESEARCH_DECLARATIONS, RESEARCH_WORDS, ResearchTools
 from jarvis_books.assistant.tutor_tools import TUTOR_DECLARATIONS, TUTOR_WORDS, TutorTools
+from jarvis_books.assistant.million_tools import MILLION_DECLARATIONS, MILLION_WORDS, MillionTools
 from jarvis_books.audio.narrator import EDGE_VOICES, GEMINI_VOICES
 from jarvis_books.audio.voices import AGES, ANOTHER, GEMINI_CATALOG, GENDERS, NARRATOR, another_edge, \
     another_voice, default_style, describe_voice, edge_matching, who
@@ -77,14 +78,14 @@ def _decl(name: str, description: str, props: Optional[dict] = None, required: O
 
 
 BOOK = {"type": "STRING", "description": "Book title (partial titles are fine). Omit for the open book."}
-TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "games", "insaneprime", "sports betting", "ai tutor", "tell jarvis")
+TABS = ("jarvis", "chat", "library", "write", "listen", "settings", "war room", "publish", "workshop", "planner", "research", "games", "insaneprime", "sports betting", "ai tutor", "2 a million", "tell jarvis")
 SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "narration_speed", "auto_mute",
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
                 "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
-                "voice_helper", "betting_learner", "game_tests")
+                "voice_helper", "betting_learner", "game_tests", "million", "million_pace")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local"), "research_brain": ("local", "groq", "gemini"),
-                   "researcher": ("0", "1")}
+                   "researcher": ("0", "1"), "million": ("0", "1")}
 APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder", "show_window", "hide_window")
 SPEEDS = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
 
@@ -347,7 +348,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -359,7 +360,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -478,6 +479,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, GameTools, 
             **{d["name"]: DESKTOP_WORDS for d in DESKTOP_DECLARATIONS},
             **{d["name"]: RESEARCH_WORDS for d in RESEARCH_DECLARATIONS},
             **{d["name"]: TUTOR_WORDS for d in TUTOR_DECLARATIONS},
+            **{d["name"]: MILLION_WORDS for d in MILLION_DECLARATIONS},
             **{d["name"]: NEXUS_WORDS + WEB_WORDS for d in NEXUS_DECLARATIONS},
             **{d["name"]: PHONE_WORDS for d in PHONE_DECLARATIONS},
             **{d["name"]: PHONE_DEVICE_WORDS for d in PHONE_DEVICE_DECLARATIONS},
@@ -1064,6 +1066,10 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, GameTools, 
         if key == "research_pace":
             if not v.isdigit() or not 1 <= int(v) <= 24 * 60:
                 raise ValueError("research_pace is the minutes between research rounds, 1 to 1440")
+            return str(int(v))
+        if key == "million_pace":
+            if not v.isdigit() or not 1 <= int(v) <= 240:
+                raise ValueError("million_pace is the minutes between 2 a Million rounds, 1 to 240")
             return str(int(v))
         if key == "author":
             if len(v) > 100:

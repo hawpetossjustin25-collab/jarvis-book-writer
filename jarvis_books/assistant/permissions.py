@@ -71,6 +71,10 @@ TOOL_LEVELS = MappingProxyType({
     "tutor_courses": READ, "tutor_sources": READ, "tutor_start": SAFE, "tutor_lesson": SAFE, "tutor_answer": SAFE,
     "tutor_ask": SAFE, "tutor_research": SAFE, "tutor_delete": CHANGE,
     "tutor_reteach": CHANGE,
+    # 2 a Million only has practice money: nothing it does reaches the outside world
+    "million_status": READ, "million_plans": READ, "million_catalog": READ, "million_ways": READ,
+    "million_ledger": READ, "million_how": READ, "million_imports": READ, "million_learn": SAFE, "million_idea": SAFE, "million_round": SAFE,
+    "million_limits": SAFE,
     "brain_lab_status": READ, "brain_lab_switch": SAFE, "brain_lab_round": SAFE, "drop_research": CHANGE,
     # the Atlanta game only changes the game, so moves need no yes; starting over does
     "game_status": READ, "game_market": READ, "game_inspect": READ, "game_renovation_quotes": READ,
