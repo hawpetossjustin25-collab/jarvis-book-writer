@@ -16,7 +16,7 @@ TIER3_MONTHS = 6  # ... twice a year, forever
 MILESTONES = (2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000, 75_000_000)
 
 _AMOUNT = re.compile(r"^\$?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2})0*)?$")
-_NUM = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2}0*)?)(?![0-9]|\.[0-9])"  # $3.000 is $3.00; $82.345 is no amount
+_NUM = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2}0*)?)(?![0-9]|[.,][0-9])"  # $3.000 is $3.00; $82.345 and 3.000,50 are no amount
 # a bare $ right after letters is another currency's sign (HK$, MX$, C$, A$): never US dollars
 _ON_PAGE = re.compile(r"(?:\bUS\s?\$|\bUSD\s?\$?|(?<![A-Za-z])\$)\s?" + _NUM +
                       r"|" + _NUM + r"\s?(?:USD|US dollars|dollars)\b", re.I)
@@ -57,10 +57,12 @@ def on_page(text: str, amount_cents: int) -> bool:
     return amount_cents in dollar_amounts(text)
 
 
-_NOT_UNIT = r"(?!order|entry|shipment|transaction|sale|invoice|declaration|trip|visit|booking|purchase)"
+_NOT_UNIT = (r"(?!(?:order|entry|shipment|transaction|sale|invoice|declaration|trip|visit|booking|purchase|"
+             r"hour|day|night|week|month|quarter|year|annum)s?\b)")  # flat fees and time rates aren't per unit
 _EACH = re.compile(r"\s*(?:USD|US dollars|dollars)?\s*(?:/\s*" + _NOT_UNIT + r"\w|each\b|per\s+" + _NOT_UNIT +
                    r"\w|an?\s+(?:unit|piece|item|barrel|ounce|oz|gram|kg|pound|lb|ton)\b)", re.I)
-_EACH_BEFORE = re.compile(r"(?:\beach|\bper\s+" + _NOT_UNIT + r"\w+)\s*[:=\-]?\s*$", re.I)  # 'Freight per barrel: $3'
+# a label just before the amount on the same line: 'Freight per barrel: $3'
+_EACH_BEFORE = re.compile(r"(?:\beach|\bper[ \t]+" + _NOT_UNIT + r"\w+)[ \t]*[:=\-][ \t]*$", re.I)
 
 
 def per_unit_on_page(text: str, amount_cents: int) -> bool:

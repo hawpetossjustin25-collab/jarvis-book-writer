@@ -608,5 +608,8 @@ def test_a_cost_per_unit_is_charged_for_every_unit(m):
                       {"label": "customs broker", "usd": "150", "source": 1}], pages, 0, 1000)
     assert [c["cents"] for c in costs] == [300_000, 15_000] and costs[0]["each_cents"] == 300
     assert per_unit_on_page("$3.00 USD per barrel", 300) and per_unit_on_page("Freight per barrel: $3.00", 300)
+    assert per_unit_on_page("Shipping $3/tripod", 300) and not per_unit_on_page("Storage per month: $150", 15000)
+    assert not per_unit_on_page("Gold coin $5 each\n$20 surcharge", 2000)  # a flat fee on the next line
+    assert dollar_amounts("US$3.000,50") == set()  # a decimal comma is never read as $3
     with pytest.raises(Refused, match="for each unit"):  # a fee per entry isn't charged per barrel
         m._costs([{"label": "customs broker", "usd": "150", "per_unit": True, "source": 1}], pages, 0, 1000)
