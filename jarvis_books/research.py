@@ -141,9 +141,13 @@ class Researcher:
         req = LLMRequest(role="summarizer", system=system, instruction=ask, json_schema=schema, temperature=0.2,
                          purpose=purpose)
         if self.uses_gemini():
-            if self.brain is None:
+            # The main brain, unless Justin picked paid Ergo for chat: research set to Gemini then asks Gemini itself.
+            engine = self.brain
+            if engine is not None and getattr(engine, "primary", lambda: "")() == "ergo":
+                engine = engine.gemini
+            if engine is None:
                 raise LLMError("Gemini is not set up", kind="unavailable")
-            data = self.brain.generate(req).data
+            data = engine.generate(req).data
             self.problem = ""
             return data if isinstance(data, dict) else {}
         problems = []
