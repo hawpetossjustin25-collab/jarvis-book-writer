@@ -1225,7 +1225,8 @@ class Million:
         run, now = self.run(), self.clock()
         rows = []
         for p in self.store.plans(run, status=None):
-            value, given = self._plan_value(p), max(0, self.store.given(run, p["id"]))
+            put_in, handed_back = self.store.moved(run, p["id"])
+            value, given = self._plan_value(p) + handed_back, put_in
             sold = [h for h in self.store.holdings(p["id"]) if h["sold_at"] is not None]
             results = [h["sale_cents"] - h["sale_costs_cents"] - (h["quantity"] * h["unit_cents"] + h["costs_cents"])
                        for h in sold]

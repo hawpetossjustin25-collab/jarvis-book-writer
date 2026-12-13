@@ -747,3 +747,25 @@ def test_a_tier_with_no_way_left_to_try_doesnt_stop_the_other_tiers_planning(m):
     m.t.queue("million plan", {"title": "Tier two try", "summary": "s", "steps": ["a", "b", "c"], "risks": [],
                                "buy_search": "b", "sell_search": "s"})
     assert m.store.plan(m._plan()["plan"])["slot"] == 9
+
+
+def test_a_retired_plan_keeps_what_it_made_on_the_leaderboard(m):
+    winner, loser = tier_plan(m, 1, "Winner"), tier_plan(m, 2, "Loser")
+    with m.store.db.transaction() as conn:
+        m.store.record(conn, 1, "grant", None, 20_000, "money", tier=1)
+        m.store.record(conn, 1, "allocate", None, -20_000, "to plans", tier=1)
+        m.store.record(conn, 1, "allocate", winner["id"], 10_000, "share")
+        m.store.record(conn, 1, "allocate", loser["id"], 10_000, "share")
+        m.store.record(conn, 1, "payout", winner["id"], 5_000, "a good sale")
+        m.store.record(conn, 1, "buy", loser["id"], -6_000, "a bad buy")
+    m.c.days(31)
+    for plan in (winner, loser):  # retiring hands each plan's cash back to tier 1's pool
+        cash = m.store.cash(1, plan["id"])
+        with m.store.db.transaction() as conn:
+            m.store.record(conn, 1, "return", plan["id"], -cash, "back to the pool")
+            m.store.record(conn, 1, "return", None, cash, "back from the plan", tier=1)
+        m.store.retire_plan(plan["id"], "test")
+    rows = {r["title"]: r for r in m.leaderboard()["plans"]}
+    assert rows["Winner"]["given"] == "$100.00" and rows["Winner"]["gain"] == "$50.00"
+    assert rows["Winner"]["return_percent"] == 50.0 and rows["Winner"]["value"] == "$150.00"
+    assert rows["Loser"]["gain"] == "-$60.00" and rows["Loser"]["return_percent"] == -60.0

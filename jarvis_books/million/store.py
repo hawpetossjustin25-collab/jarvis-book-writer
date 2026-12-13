@@ -315,6 +315,15 @@ class MillionStore:
                                 "kind IN ('allocate','return')", (run, plan_id))
         return int(row[0])
 
+    def moved(self, run: int, plan_id: int) -> tuple[int, int]:
+        """(money its tier put into a plan, money that went back to the tier's pool), so a retired plan that handed
+        its cash back still shows what it made."""
+        row = self.db.query_one(
+            "SELECT COALESCE(SUM(CASE WHEN kind='allocate' AND cents>0 THEN cents ELSE 0 END),0), "
+            "COALESCE(SUM(CASE WHEN kind='return' OR (kind='allocate' AND cents<0) THEN -cents ELSE 0 END),0) "
+            "FROM ledger WHERE run=? AND plan_id=?", (run, plan_id))
+        return int(row[0]), int(row[1])
+
     def tier_cash(self, run: int, tier: int) -> int:
         """All of a tier's cash: its pool and its plans' own."""
         row = self.db.query_one("SELECT COALESCE(SUM(cents),0) FROM ledger WHERE run=? AND tier=?", (run, tier))
