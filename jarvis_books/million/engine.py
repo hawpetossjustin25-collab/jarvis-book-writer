@@ -530,7 +530,7 @@ class Million:
         for step in range(len(TURNS)):
             kind = TURNS[(turn + step) % len(TURNS)]
             if (kind in ("discover", "compare") or (kind == "verify" and self._due_way(now)) or
-                    (kind == "plan" and self._free_slot() and self._usable_way()) or
+                    (kind == "plan" and self._slot_and_way()[0]) or
                     (kind == "work" and self._workable())):
                 self.store.put("turn", (turn + step + 1) % len(TURNS))
                 return kind
@@ -909,9 +909,19 @@ class Million:
                                         w["id"])) \
             if ways else None
 
+    def _slot_and_way(self) -> tuple[Optional[int], Optional[dict]]:
+        """The first empty slot in a tier that has a way to plan; a tier with nothing left to try doesn't hold up
+        the others."""
+        used = {p["slot"] for p in self.store.plans(self.run())}
+        for tier in TIERS:
+            slot = next((s for s in tier_slots(tier) if s not in used), None)
+            way = self._usable_way(tier) if slot else None
+            if way:
+                return slot, way
+        return None, None
+
     def _plan(self) -> dict:
-        slot = self._free_slot()
-        way = self._usable_way(tier_of(slot)) if slot else None
+        slot, way = self._slot_and_way()
         if slot is None or way is None:
             return self.store.log_round("plan", True, "No slot is free, or no way is ready for a plan.")
         cases = [e for e in self.store.evidence(way["id"], "case") if e["reached_million"]]

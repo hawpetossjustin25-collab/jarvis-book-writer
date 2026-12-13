@@ -734,3 +734,16 @@ def test_an_old_database_moves_tier_money_to_its_own_tier(tmp_path):
     assert store.cash(1, None, 2) == 200_000 and store.cash(1, None, 3) == 1_000_000
     assert store.tier_cash(1, 1) == 500_000 + 62_500 and store.cash(1, 1) == 62_500
     store.close()
+
+
+def test_a_tier_with_no_way_left_to_try_doesnt_stop_the_other_tiers_planning(m):
+    m._ensure_started(m.c())
+    way = proven_way(m)
+    for _ in range(2):  # tier 1 tried this way twice: nothing left for its slot 1
+        m.store.retire_plan(m.store.add_plan(1, 1, way["id"], "t", "", ["a", "b", "c"], [], "b", "s", 0, True)["id"],
+                            "no deal")
+    assert m._free_slot() == 1 and m._usable_way(1) is None
+    assert m._slot_and_way() == (9, m.store.way(way["id"]))
+    m.t.queue("million plan", {"title": "Tier two try", "summary": "s", "steps": ["a", "b", "c"], "risks": [],
+                               "buy_search": "b", "sell_search": "s"})
+    assert m.store.plan(m._plan()["plan"])["slot"] == 9
