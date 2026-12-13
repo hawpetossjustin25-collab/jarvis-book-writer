@@ -30,7 +30,8 @@ from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.llm.errors import LLMError
 from jarvis_books.million.money import (GOAL_CENTS, GRANT_CENTS, GRANT_MONTHS, MILESTONES, TIER2_CENTS, TIER2_DAYS,
                                         TIER3_CENTS, add_months, cents, dollar_amounts, grants_due, month_of,
-                                        on_page, percent_on_page, tier2_at, tier2_due, tier3_at, tier3_due, usd)
+                                        on_page, per_unit_on_page, percent_on_page, tier2_at, tier2_due, tier3_at,
+                                        tier3_due, usd)
 from jarvis_books.million.store import MillionStore
 from jarvis_books.research import _norm, _same, _same_url
 
@@ -953,6 +954,9 @@ class Million:
                 if not on_page(page["text"], amount):
                     raise Refused(f"the {label} of {usd(amount)} isn't written on source {c.get('source')}")
                 if c.get("per_unit") is True:
+                    if not per_unit_on_page(page["text"], amount):
+                        raise Refused(f"the {label} of {usd(amount)} isn't written as a price for each unit on "
+                                      f"source {c.get('source')}")
                     out.append({"label": label, "cents": amount * qty, "each_cents": amount, "url": page["url"]})
                 else:
                     out.append({"label": label, "cents": amount, "url": page["url"]})
