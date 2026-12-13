@@ -59,7 +59,7 @@ def on_page(text: str, amount_cents: int) -> bool:
 
 _NOT_UNIT = (r"(?!(?:order|entry|shipment|transaction|sale|invoice|declaration|trip|visit|booking|purchase|"
              r"hour|day|night|week|month|quarter|year|annum)s?\b)")  # flat fees and time rates aren't per unit
-_UNIT = _NOT_UNIT + r"[A-Za-z]"  # a word: 'per 100' is a bulk rate, not a price for each unit
+_UNIT = _NOT_UNIT + r"[^\W\d_]"  # a word in any script ('/kg', '/公斤'): 'per 100' is a bulk rate, not a unit
 _EACH = re.compile(r"\s*(?:USD|US dollars|dollars)?\s*(?:/\s*" + _UNIT + r"|each\b|per\s+" + _UNIT +
                    r"|an?\s+(?:unit|piece|item|barrel|ounce|oz|gram|kg|pound|lb|ton)\b)", re.I)
 # a label right before the amount on the same line, ending in ':', '=' or '-': 'Freight per barrel: $3'
