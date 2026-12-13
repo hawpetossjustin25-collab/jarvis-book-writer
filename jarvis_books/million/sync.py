@@ -36,7 +36,7 @@ REF = f"refs/heads/{BRANCH}"
 STATE_FILE, DB_FILE = "state.json", "million.db.enc"
 KEY_FILE = "million_sync.key"
 KEY_ENV = "MILLION_SYNC_KEY"
-SCHEMA = 1
+SCHEMA = 2  # 2: the ledger has a tier for each move; a copy saved by a newer Jarvis is never opened by an older one
 BEAT_S = 30 * 60  # the laptop saves this often while it holds the state
 LAPTOP_FRESH_S = 75 * 60  # the GitHub job leaves the state alone while the laptop's heartbeat is newer than this
 KEEP_BACKUPS = 5
@@ -139,6 +139,8 @@ class GitRemote:
                 raise SyncError("the million-state branch doesn't hold a 2 a Million state") from exc
             if not isinstance(state, dict) or hashlib.sha256(blob).hexdigest() != state.get("sha256"):
                 raise SyncError("the saved 2 a Million state is damaged (its checksum doesn't match)")
+            if int(state.get("schema", 1)) > SCHEMA:
+                raise SyncError("GitHub's 2 a Million copy was saved by a newer Jarvis; update Jarvis to keep syncing")
             return Snapshot(sha, state, blob)
 
     def push(self, state: dict, blob: bytes, expect: Optional[str]) -> bool:
