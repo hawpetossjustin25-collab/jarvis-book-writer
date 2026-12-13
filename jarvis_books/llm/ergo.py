@@ -73,6 +73,12 @@ class ErgoEngine(GroqEngine):
     def get_runtime_configuration(self):
         return replace(super().get_runtime_configuration(), reason=f"Amazon {self.label} in {REGION}")
 
+    def build(self, request: LLMRequest, trimmed: Optional[list] = None) -> dict:
+        """Ergo reads the whole tool list: the keyword-picked short list is only for Groq's small per-minute share."""
+        if request.local_tools is not None and request.tools:
+            request = replace(request, local_tools=None)
+        return super().build(request, trimmed)
+
     def generate(self, request: LLMRequest) -> LLMResponse:
         while True:
             try:
