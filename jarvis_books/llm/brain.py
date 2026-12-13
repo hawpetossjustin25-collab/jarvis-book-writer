@@ -89,7 +89,7 @@ class Brain:
         ok = {GEMINI: self.gemini is not None and getattr(self.gemini, "_config", None) is not None,
               GROQ: self._has_groq(), LOCAL: self.local is not None and self.local.available, POOL: self._has_pool(),
               ERGO: self._has_ergo()}
-        return any(ok.values()) if self.automatic() else ok[self.primary()]
+        return any(ok[b] for b in self.order())
 
     # ---- the engine API -------------------------------------------------------------------
     def generate(self, request: LLMRequest) -> LLMResponse:
