@@ -398,6 +398,8 @@ class TelegramBridge:
         from jarvis_books.openclaw.games import is_new_game
         if self.make_game is not None and is_new_game(text):  # built in stages, each stage reported here
             r = self.make_game(text)
+            if r.get("needs_approval") and (self._openclaw_ask or (None,))[0] == r.get("request_id"):
+                return  # the question with its Yes/No buttons is already on Telegram
             say = (f"I'll start once you say yes to: {r['asking']}" if r.get("needs_approval")
                    else r.get("say") or r.get("error") or "Started.")
             self._openclaw_record(api.send_message(chat_id, f"[{RELAY_NAMES[OPENCLAW]}] {say}"))

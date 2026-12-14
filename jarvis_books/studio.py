@@ -25,7 +25,7 @@ from jarvis_books.computer.files import Computer
 from jarvis_books.computer.terminal import Terminal
 from jarvis_books.computer.web import Web
 from jarvis_books.assistant import Assistant, ToolBox
-from jarvis_books.assistant.permissions import PermissionGate, level_of
+from jarvis_books.assistant.permissions import OPENCLAW as GATE_OPENCLAW, PermissionGate, level_of
 from jarvis_books.audio import Narrator
 from jarvis_books.audio.script import VoiceDirector
 from jarvis_books.audio.export import export_audiobook
@@ -227,7 +227,7 @@ class Studio:
         self.openclaw = OpenClawManager(self.home, self._ergo_key, self.openclaw_bridge,
                                     lambda: self.settings()["openclaw"] != "0")
         self.telegram.openclaw = self.openclaw
-        self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source="telegram")
+        self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source=GATE_OPENCLAW)
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
         from jarvis_books.steam.steamcmd import SteamCmd
         self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
@@ -294,7 +294,8 @@ class Studio:
                                      lambda: AgentSConfig.from_pool(self.keypool, self.settings()))
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
         self.tools.studio_apps = self.war_tools.studio_apps = StudioApps(
-            games=lambda game: self.insaneprime.find_project(game).game_dir)
+            games=lambda game: self.insaneprime.find_project(game).game_dir,
+            chosen=lambda app: self.insaneprime.settings()["tools"].get(app))
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
         self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate

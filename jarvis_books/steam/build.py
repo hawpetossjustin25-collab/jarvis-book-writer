@@ -78,6 +78,8 @@ def check_content(folder: Path) -> list[str]:
     folder = Path(folder)
     if not folder.is_dir():
         raise SteamError(f"the exported game folder {folder} doesn't exist; export the game first")
+    if folder.is_symlink():
+        raise SteamError(f"{folder} is a link to another folder; Steam would get the wrong files")
     root = folder.resolve()
     files = []
     for p in sorted(folder.rglob("*")):

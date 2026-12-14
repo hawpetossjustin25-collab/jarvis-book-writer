@@ -120,6 +120,8 @@ class SteamTools:
                     raise SteamError(f"SteamCMD isn't signed in as {app.account} ({who['why']}): run steam_signin")
                 progress(0.2, "Exporting the game for Windows")
                 export = project.root / EXPORT_DIR
+                if project.root.resolve() not in export.resolve().parents:
+                    raise SteamError(f"{export} leads outside the game's folder; Steam would get the wrong files")
                 exe = export / f"{project.name}.exe"
                 made = apps.godot().export("Windows Desktop", str(exe))
                 if not made["ok"]:

@@ -156,6 +156,20 @@ def test_install_refuses_an_unsigned_or_wrong_download_and_keeps_the_old_copy(tm
     assert s.exe.read_text() == "old" and not (tmp_path / "steamcmd.new").exists()
 
 
+def test_the_signature_check_hands_powershell_the_file_by_environment(monkeypatch, tmp_path):
+    from jarvis_books.steam import steamcmd
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((cmd, kw["env"]["JARVIS_SIGNED_FILE"]))
+        return subprocess.CompletedProcess(cmd, 0, "VALVE\r\n", "")
+    monkeypatch.setattr(steamcmd.subprocess, "run", fake_run)
+    exe = tmp_path / "my files" / "steamcmd.exe"
+    assert steamcmd._valve_signed(exe)
+    (cmd, given), = seen
+    assert given == str(exe) and "$env:JARVIS_SIGNED_FILE" in cmd[-1] and str(exe) not in cmd
+
+
 def test_install_on_linux_unpacks_valves_tarball(tmp_path):
     s = SteamCmd(tmp_path, runner=FakeRunner("", 0), fetch=lambda url: linux_tar(), windows=False)
     s.install()
@@ -301,3 +315,17 @@ def test_steam_problems_come_back_in_plain_words(box):
     assert "error" in box._t_steam_status("No Such Game")
     box.steam = None
     assert box._t_steam_install() == {"error": "Steam isn't part of this Jarvis"}
+
+
+def test_an_export_folder_linked_outside_the_game_is_never_uploaded(box, tmp_path):
+    box._t_steam_setup("Cube Run", "1000", "1001", "jbuilds")
+    elsewhere = tmp_path / "private"
+    elsewhere.mkdir()
+    (elsewhere / "taxes.pdf").write_text("x")
+    (box.project.root / "exports" / "steam").mkdir(parents=True)
+    (box.project.root / "exports" / "steam" / "windows").symlink_to(elsewhere)
+    job = wait_job(box, box._t_steam_upload("Cube Run")["job_id"])
+    assert job.status == "failed" and "leads outside the game's folder" in job.error
+    assert box.studio_apps._godot.exports == [] and len(box.steam.runner.calls) == 1  # only the sign-in check
+    with pytest.raises(SteamError, match="is a link"):
+        check_content(box.project.root / "exports" / "steam" / "windows")

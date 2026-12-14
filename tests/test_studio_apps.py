@@ -382,6 +382,25 @@ def test_game_calls_work_on_the_named_game(project, tmp_path, monkeypatch):
     assert s.path("art/a.png") == project / "art" / "a.png"  # the default view is unchanged
 
 
+def test_the_program_chosen_in_insaneprime_wins(tmp_path, monkeypatch):
+    found, picked = tmp_path / "found-godot", tmp_path / "picked-godot"
+    found.write_text("")
+    picked.write_text("")
+    monkeypatch.setenv("JARVIS_GODOT", str(found))
+    choice = {"godot": str(picked)}
+    s = StudioApps(home=tmp_path, chosen=choice.get)
+    assert s.app("godot") == str(picked) and s.for_game(str(_plain_project(tmp_path))).godot().exe == str(picked)
+    choice["godot"] = str(tmp_path / "deleted")
+    assert s.app("godot") == str(found)
+    assert StudioApps(home=tmp_path).app("godot") == str(found)
+
+
+def _plain_project(tmp_path):
+    (tmp_path / "plain").mkdir(exist_ok=True)
+    (tmp_path / "plain" / "project.godot").write_text("config_version=5\n")
+    return tmp_path / "plain"
+
+
 def test_a_game_that_cant_be_found_says_so(tmp_path):
     no_names = StudioApps()
     assert "needs a project.godot" in no_names.call("godot_list", {"game": str(tmp_path)})["error"]

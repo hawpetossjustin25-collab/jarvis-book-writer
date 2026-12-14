@@ -33,6 +33,7 @@ OPENCLAW_DECLARATIONS = [
           {"action": {"type": "STRING", "enum": list(SETUP_ACTIONS)}}, ["action"]),
 ]
 OPENCLAW_TOOLS = tuple(d["name"] for d in OPENCLAW_DECLARATIONS)
+GAME_JOB = "OpenClaw makes the game "
 OPENCLAW_WORDS = ("openclaw", "open claw", "hand it to", "hand off", "big job", "make a game", "new game")
 
 
@@ -88,8 +89,12 @@ class OpenClawTools:
             return {"error": str(exc)}
         if taken(name):
             return {"error": f"there's already a game folder called {name!r}; pick another name"}
+        busy = [j for j in self.jobs.active() if j.title.startswith(GAME_JOB)]
+        if busy:  # each build holds a job worker for hours, and its Godot and Blender jobs need the other one
+            return {"error": f"OpenClaw is still making another game ({busy[0].title[len(GAME_JOB):]}); "
+                             "one game at a time"}
         build = GameBuild(openclaw, hub, self.openclaw_notify or None)
-        job = self.jobs.submit("openclaw", f"OpenClaw makes the game {name}",
+        job = self.jobs.submit("openclaw", f"{GAME_JOB}{name}",
                                lambda progress, cancel: build.run(idea, name, progress, cancel))
         return {"started": True, "job_id": job.id, "game": name, "folder": str(folder / name),
                 "say": f"OpenClaw is making the game '{name}'. You'll hear after each stage."}

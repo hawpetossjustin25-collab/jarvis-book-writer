@@ -86,6 +86,12 @@ FIX = ("Jarvis opened '{name}' in headless Godot and it failed:\n{errors}\n\nFix
        "(game='{name}'), check the scripts again, and answer with what you changed.")
 
 
+def _saved(root) -> dict:
+    """Every game file and when it last changed, leaving out notes/ (Jarvis's log) and Godot's .godot cache."""
+    return {p: p.stat().st_mtime_ns for p in root.rglob("*")
+            if p.is_file() and not {"notes", ".godot"} & set(p.relative_to(root).parts)}
+
+
 def _short(text: str) -> str:
     text = (text or "").strip()
     return text if len(text) <= SAY_CHARS else text[:SAY_CHARS].rstrip() + "..."
@@ -113,6 +119,7 @@ class GameBuild:
         fill = {"name": name, "idea": idea, "root": project.root, "game": project.game_dir}
         self._say(f"Making the game '{name}' in {project.root}: {total} stages, and I'll tell you after each one.")
         answers: dict[str, str] = {}
+        before = _saved(project.root)
         for i, stage in enumerate(STAGES, 1):
             if cancel.is_set():
                 raise Cancelled(f"stopped before stage {i}")
@@ -126,6 +133,12 @@ class GameBuild:
             answers[stage.key] = answer
             log_activity(project.root, f"openclaw_{stage.key}", True, answer[:500])
             self._say(f"'{name}' stage {i}/{total}, {stage.title}, is done.\n{_short(answer)}")
+        if _saved(project.root) == before:
+            log_activity(project.root, "openclaw_build", False, "no files saved")
+            self._say(f"'{name}' wasn't made: OpenClaw finished the stages without saving any game files, so it's "
+                      "still the empty starter game.")
+            return {"ok": False, "game": name, "folder": str(project.root), "error": "OpenClaw saved no game files",
+                    "fix_rounds": 0, "answers": {k: _short(v) for k, v in answers.items()}}
         progress(total / (total + 1), f"Stage {total}/{total}: opening the game in Godot")
         check, fixes = self._check(project), 0
         while not check.get("ok") and fixes < self.max_fixes:

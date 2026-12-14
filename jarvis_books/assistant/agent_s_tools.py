@@ -15,7 +15,8 @@ RELAY_NOTE = ("From now on the author is talking to Agent S. Pass everything the
               "aloud starting with 'Agent S:'. When they ask for Jarvis again, call switch_assistant with "
               "to='jarvis'.")
 OPENCLAW_NOTE = ("From now on the author is talking to OpenClaw. Pass everything they say to openclaw_task word for "
-                 "word; when they ask how it's going, read that job with job_status and read OpenClaw's answer aloud "
+                 "word, except a whole new game ('make me a racing game'), which goes to openclaw_make_game with "
+                 "their words as the idea; when they ask how it's going, read that job with job_status and read OpenClaw's answer aloud "
                  "starting with 'OpenClaw:'. When they ask for Jarvis again, call switch_assistant with to='jarvis'.")
 BACK_NOTE = "The author is talking to Jarvis again. Answer as Jarvis, as usual."
 NOTES = {"agent_s": RELAY_NOTE, "openclaw": OPENCLAW_NOTE}

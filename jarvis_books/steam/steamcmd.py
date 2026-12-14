@@ -5,6 +5,7 @@ own window once, and SteamCMD keeps its login token in its config folder for lat
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -34,10 +35,11 @@ def _download(url: str) -> bytes:
 
 def _valve_signed(exe: Path) -> bool:
     """Windows: steamcmd.exe carries a valid Authenticode signature from Valve."""
-    ps = ("$s = Get-AuthenticodeSignature -LiteralPath $args[0]; "
+    ps = ("$s = Get-AuthenticodeSignature -LiteralPath $env:JARVIS_SIGNED_FILE; "
           "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'Valve') { 'VALVE' }")
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps, str(exe)], capture_output=True, text=True,
-                         timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "JARVIS_SIGNED_FILE": str(exe)},
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return out.stdout.strip() == "VALVE"
 
 

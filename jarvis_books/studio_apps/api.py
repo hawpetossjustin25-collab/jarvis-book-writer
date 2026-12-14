@@ -79,13 +79,20 @@ def agent_s_context(task: str, limit: int = 3500) -> str:
 class StudioApps:
     def __init__(self, home: Optional[Path] = None, python: str = sys.executable,
                  runner: Callable[..., subprocess.CompletedProcess] = run_app,
-                 books_root: Optional[Path] = None, games: Optional[Callable[[str], Path]] = None):
+                 books_root: Optional[Path] = None, games: Optional[Callable[[str], Path]] = None,
+                 chosen: Optional[Callable[[str], Optional[str]]] = None):
         self.home = Path(home) if home else None
         self.python = python
         self.runner = runner
         self.books_root = books_root
         self.games = games  # an InsanePrime game's name -> its Godot project folder (set by the Studio)
+        self.chosen = chosen  # the program the author picked for an app in InsanePrime (set by the Studio)
         self._game: Optional[Path] = None
+
+    def app(self, name: str) -> Optional[str]:
+        """The program the author chose in InsanePrime, else the one found on this computer."""
+        picked = self.chosen(name) if self.chosen is not None else None
+        return picked if picked and Path(picked).is_file() else find_app(name, self.home)
 
     # ---- where things are
     def game_dir(self, game: str) -> Path:
@@ -128,16 +135,16 @@ class StudioApps:
         return q if q.is_absolute() else self.project() / q
 
     def godot(self) -> GodotControl:
-        return GodotControl(find_app("godot", self.home), self._game or find_project(self.home))
+        return GodotControl(self.app("godot"), self._game or find_project(self.home))
 
     def blender(self) -> BlenderControl:
-        return BlenderControl(find_app("blender", self.home))
+        return BlenderControl(self.app("blender"))
 
     def krita(self) -> KritaControl:
-        return KritaControl(find_app("krita", self.home))
+        return KritaControl(self.app("krita"))
 
     def material_maker(self) -> MaterialMakerControl:
-        return MaterialMakerControl(find_app("material_maker", self.home))
+        return MaterialMakerControl(self.app("material_maker"))
 
     # ---- general
     def status(self) -> dict:
@@ -151,7 +158,7 @@ class StudioApps:
         if app == "godot":
             return self.godot().open_editor()
         if app == "blender":
-            exe = find_app("blender", self.home)
+            exe = self.app("blender")
             if not exe:
                 raise StudioError("Blender wasn't found on this computer")
             subprocess.Popen([exe] + ([str(self.path(file))] if file else []), close_fds=True)
