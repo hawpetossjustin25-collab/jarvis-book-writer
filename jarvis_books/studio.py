@@ -9,6 +9,7 @@ from typing import Optional
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
+from jarvis_books.assets3d.kit import AssetKit
 from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
 from jarvis_books.betting import BettingStore, Feeds, Simulator, Tracker, TrackerClock
 from jarvis_books.betting.feeds import ODDS_KEY_NAME
@@ -295,7 +296,7 @@ class Studio:
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
         self.tools.studio_apps = self.war_tools.studio_apps = StudioApps(
             games=lambda game: self.insaneprime.find_project(game).game_dir,
-            chosen=lambda app: self.insaneprime.settings()["tools"].get(app))
+            chosen=lambda app: self.insaneprime.settings()["tools"].get(app), kit=AssetKit(self.home))
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
         self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate

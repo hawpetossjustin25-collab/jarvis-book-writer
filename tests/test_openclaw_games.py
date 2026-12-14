@@ -93,7 +93,7 @@ def test_each_stage_is_its_own_turn_in_one_game_session_and_justin_hears_after_e
     assert [c for _, c in openclaw.asked] == [f"game-{project.id}"] * len(STAGES)
     first = openclaw.asked[0][0]
     assert "game='Coin Cube'" in first and str(project.game_dir) in first and "a cube that collects coins" in first
-    assert [s.key for s in STAGES] == ["design", "models", "art", "scenes"]
+    assert [s.key for s in STAGES] == ["design", "assets", "models", "art", "scenes"]
     assert sum("is done" in s for s in said) == len(STAGES) and "opens in Godot (2 parts" in said[-1]
     assert progress[-1].startswith(f"Stage {len(STAGES) + 1}/{len(STAGES) + 1}")
     log = (project.root / "notes" / "activity.jsonl").read_text()
@@ -125,7 +125,7 @@ def test_openclaw_failing_a_stage_stops_the_build_and_says_where(hub):
     with pytest.raises(OpenClawError):
         GameBuild(ScriptedOpenClaw(on_ask), hub, said.append).run("cats", "Cats", lambda f, t: None,
                                                                     threading.Event())
-    assert "stopped at stage 2/5 (the 3D models)" in said[-1]
+    assert "stopped at stage 2/6 (the land, city and assets)" in said[-1]
 
 
 @needs_godot
@@ -135,7 +135,7 @@ def test_real_godot_check_sends_a_broken_script_back_and_the_fix_opens_the_game(
 
     def on_ask(text, n):
         player = Path(hub.last_project.game_dir if hub.last_project else "") / "scripts" / "player.gd"
-        if "Stage 4" in text:
+        if "Stage 5" in text:
             good["code"] = player.read_text()
             player.write_text(BROKEN)
         elif text.startswith("Jarvis opened"):

@@ -337,9 +337,22 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
 `openclaw/games.py` (deep doc `docs/openclaw/game-making-deep-doc.md`): "make me a ... game" (`is_new_game`) to
 OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
 job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
-design, models, art, scenes) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
+design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
 (headless Godot) with up to `MAX_FIXES` fix turns. A change to a game ("make the snails faster") stays one normal
 turn. Tests: tests/test_openclaw_games.py (one real Godot check).
+
+## Free pictures and 3D assets
+
+`jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into
+`JarvisBooks\assets3d` stable-diffusion.cpp (CPU build) + SDXS-512 for pictures and TripoSR (code, weights and DINO's
+config, all pinned with SHA-256 in `pins.py`) in its own venv with CPU PyTorch. `worker.py` runs in that venv
+(TripoSR -> Y-up .glb with vertex colours; heightmap + texture -> terrain .glb); it replaces torchmcubes with
+scikit-image and rembg with a plain-background flood fill. Studio calls `assets_status` (Read), `assets_install`
+(System), `image_make`/`model_from_image`/`asset_make`/`terrain_make` (Change, take `game`); every made file is
+logged in `ai_assets.jsonl` in the Godot project for Valve's AI question. GameBuild's stage "assets" uses them by
+itself. `JARVIS_SD_CLI` / `JARVIS_ASSETS_PYTHON` point at other copies. Tests: tests/test_assets3d.py (real tests run
+with `JARVIS_SD_CLI`, `JARVIS_TEST_SDXS`, `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`,
+`JARVIS_TEST_KEEP_ASSET_ENV=1`).
 
 ## Steam
 

@@ -74,6 +74,24 @@ STUDIO_DECLARATIONS = [
           ["source", "out_dir"]),
     _decl("send_art_to_game", "Send all changed art from Blender, Material Maker, Krita and Inkscape into the game "
           "and check it in Godot (the 'Send Art to Imagination' button).", {"force": B, "size": I}),
+    _decl("assets_status", "Whether the free picture maker and 3D model maker (they run on this computer, no "
+          "internet or tokens needed) are installed."),
+    _decl("assets_install", "Install the free picture maker (stable-diffusion.cpp with SDXS) and the picture-to-3D "
+          "maker (TripoSR) into Jarvis's folder: about 3 GB, downloaded once and checked."),
+    _decl("image_make", "Make a picture on this computer for the game. kind: texture (seamless 512x512 ground, wall, "
+          "road or roof texture that tiles), sky (1024x512 panorama), heightmap (grayscale land shape), object (one "
+          "thing on a white background, for model_from_image) or picture. path defaults to art/ai/<prompt>.png. "
+          "About 10-30 s.", {"prompt": S, "path": S, "kind": S, "seed": I}, ["prompt"]),
+    _decl("model_from_image", "Turn an object picture into a 3D model (.glb with its colours) with TripoSR, "
+          "standing height metres tall. out defaults to models/<picture>.glb. About 1-2 minutes.",
+          {"image": S, "out": S, "height": N}, ["image"]),
+    _decl("asset_make", "Make a 3D game asset from words in one step: a building, prop, vehicle, tree or "
+          "character (object picture, then a 3D model). Saves art/ai/<name>.png and models/<name>.glb; height in "
+          "metres (a house is about 6, a person 1.8).", {"prompt": S, "name": S, "height": N}, ["prompt"]),
+    _decl("terrain_make", "Make land as one textured 3D mesh (.glb): hills from a heightmap and a seamless ground "
+          "texture, both made from prompt unless heightmap/texture are given. size is the width in metres, "
+          "height the tallest hill.", {"prompt": S, "out": S, "size": N, "height": N, "heightmap": S,
+                                       "texture": S}),
     _decl("finished_books", "List the author's books that can be turned into games (from the Jarvis Books folder)."),
     _decl("book_to_game", "Turn a book into a real game: read it chapter by chapter, find its characters, places, "
           "items and events, design the game, and build the playable world. step: read, design, build or all.",
@@ -93,6 +111,7 @@ for _d in STUDIO_DECLARATIONS:
 QUICK = {n for n in CALLS if level_of(n) in (READ, SAFE)} - {"godot_run_tests"}
 BOOK_TITLE = ("book_to_game", "book_rights")  # Worldcraft reads the book folder, not the open Jarvis book
 STUDIO_WORDS = ("godot", "blender", "krita", "material maker", "game studio", "scene", "gdscript", "model", "mesh",
+                "picture", "image", "terrain", "land", "city", "building", "asset", "sky",
                 "texture", "material", "3d", "art", "export", "game", "level", "book into a game", "book to a game")
 
 
@@ -167,6 +186,11 @@ class StudioAppTools:
             "krita_export": f"export the Krita picture {f('source')} to {f('out')}",
             "material_maker_export": f"render the material {f('source')} into textures in {f('out_dir')}",
             "send_art_to_game": "send all changed art into the game and check it",
+            "assets_install": "install the free picture and 3D model makers (about 3 GB)",
+            "image_make": f"make a {f('kind') or 'picture'} picture of {f('prompt')}",
+            "model_from_image": f"turn the picture {f('image')} into a 3D model",
+            "asset_make": f"make a 3D model of {f('prompt')}",
+            "terrain_make": f"make the land{(': ' + f('prompt')) if args.get('prompt') else ''}",
             "book_to_game": f"turn the book '{f('title')}' into a game ({f('step') or 'all'})",
             "book_rights": f"mark the rights of '{f('title')}' as {f('status')}",
         }.get(name, f"{name.replace('_', ' ')}") + (f" (game: {f('game')})" if args.get("game") else "")

@@ -60,25 +60,37 @@ class Stage:
 START = ("You are making a new game for Justin with Jarvis's tools (look each one up with jarvis_find_tools before "
          "using it). The game is '{name}': its InsanePrime folder is {root} and its Godot 4.8 project is {game}. "
          "Every Godot, Blender, Krita and Material Maker tool takes game='{name}', and relative paths are inside the "
-         "Godot project (res://). studio_guide explains each app's settings. Justin's idea: {idea}\n\n")
+         "Godot project (res://). studio_guide explains each app's settings. Every game is a 3D game (Node3D, "
+         "Camera3D, 3D models), whatever the idea. Justin's idea: {idea}\n\n")
 STAGES = (
     Stage("design", "the design",
           START + "Stage 1, the design: pick the genre, the player, the controls (keyboard and gamepad), the goal, "
           "how you win and lose, and 3 to 6 objects or characters. Keep it small enough to finish today. Save it as "
           "design/brief.md with insaneprime_propose_change then insaneprime_apply_change (game='{name}'). Answer "
           "with the design in at most 6 lines."),
+    Stage("assets", "the land, city and assets",
+          "Stage 2, the land, city and assets, made on this computer with the free picture and 3D makers "
+          "(game='{name}'; assets_status first, and assets_install if they aren't installed). Make the land with "
+          "terrain_make (a prompt like 'green hills with a river valley') unless the game is set indoors or in "
+          "space; a sky picture with image_make kind=sky; with asset_make, every building, prop, vehicle, tree and "
+          "character from the design (at most 8, height in metres; for a city, 3 to 5 different buildings to repeat "
+          "along the streets); and with image_make kind=texture, the seamless textures for roads, walls and floors. "
+          "Answer with the files you made."),
     Stage("models", "the 3D models",
-          "Stage 2, the 3D models: make each object and character from the design in Blender (blender_add_object "
-          "or blender_run_code, game='{name}'), save each as ../assets/source/blender/<object>.blend and export it "
-          "with blender_export to models/<object>.glb. Answer with the list of .glb files."),
+          "Stage 3, the 3D models: in Blender (blender_add_object or blender_run_code, game='{name}') make only "
+          "what stage 2 couldn't: exact shapes like walls, floors, platforms, roads, pickups and the city's street "
+          "layout. Save each as ../assets/source/blender/<object>.blend and export it with blender_export to "
+          "models/<object>.glb. Answer with the list of .glb files."),
     Stage("art", "colours and pictures",
-          "Stage 3, colours and pictures: give the models their colours and materials in Blender and export them "
-          "again, and make any texture or menu picture the game needs (godot_run_code can draw a PNG with Godot's "
-          "Image class and save it under textures/; material_maker_export and krita_export turn .ptex and .kra "
-          "files into pictures). Skip what this game doesn't need. Answer with the files you made."),
+          "Stage 4, colours and pictures: give the Blender models their colours and materials (the textures from "
+          "stage 2 for roads, walls and floors) and export them again, and make any other texture or menu picture "
+          "the game needs with image_make (material_maker_export and krita_export turn .ptex and .kra files into "
+          "pictures). Skip what this game doesn't need. Answer with the files you made."),
     Stage("scenes", "the scenes and scripts",
-          "Stage 4, the scenes and scripts (game='{name}'): run godot_import, build res://scenes/main.tscn with "
-          "godot_new_scene (overwrite=true) with a camera, a light, the player and the models, write the scripts "
+          "Stage 5, the scenes and scripts (game='{name}'): run godot_import, build res://scenes/main.tscn with "
+          "godot_new_scene (overwrite=true) with a Camera3D, a light, the sky (a WorldEnvironment with the sky "
+          "picture as a PanoramaSkyMaterial), the land, the player and the models (the city's buildings repeated "
+          "along its streets), give the land and buildings collision, write the scripts "
           "with godot_write_script (movement on the arrow keys, WASD and a gamepad; the goal; winning and losing) "
           "and check each with godot_check_script. Set application/run/main_scene to res://scenes/main.tscn with "
           "godot_set_setting. Answer with the scenes and scripts."),
