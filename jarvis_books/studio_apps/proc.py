@@ -25,6 +25,12 @@ def cancelling(cancel: Optional[threading.Event]) -> Iterator[None]:
         _local.cancel = old
 
 
+def cancel_requested() -> bool:
+    """True when this thread runs inside `cancelling` and its job has been stopped (for work that isn't a command)."""
+    cancel = getattr(_local, "cancel", None)
+    return cancel is not None and cancel.is_set()
+
+
 def run(cmd: list, *, timeout: Optional[float] = None, capture_output: bool = False,
         **kw) -> subprocess.CompletedProcess:
     """subprocess.run, but killed when this thread's job is cancelled (raises writer.pipeline.Cancelled)."""

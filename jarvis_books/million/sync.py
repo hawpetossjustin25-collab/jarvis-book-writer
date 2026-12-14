@@ -36,7 +36,7 @@ REF = f"refs/heads/{BRANCH}"
 STATE_FILE, DB_FILE = "state.json", "million.db.enc"
 KEY_FILE = "million_sync.key"
 KEY_ENV = "MILLION_SYNC_KEY"
-SCHEMA = 1
+SCHEMA = 2  # 2: the ledger has a tier for each move; a copy saved by a newer Jarvis is never opened by an older one
 BEAT_S = 30 * 60  # the laptop saves this often while it holds the state
 LAPTOP_FRESH_S = 75 * 60  # the GitHub job leaves the state alone while the laptop's heartbeat is newer than this
 KEEP_BACKUPS = 5
@@ -139,6 +139,8 @@ class GitRemote:
                 raise SyncError("the million-state branch doesn't hold a 2 a Million state") from exc
             if not isinstance(state, dict) or hashlib.sha256(blob).hexdigest() != state.get("sha256"):
                 raise SyncError("the saved 2 a Million state is damaged (its checksum doesn't match)")
+            if int(state.get("schema", 1)) > SCHEMA:
+                raise SyncError("GitHub's 2 a Million copy was saved by a newer Jarvis; update Jarvis to keep syncing")
             return Snapshot(sha, state, blob)
 
     def push(self, state: dict, blob: bytes, expect: Optional[str]) -> bool:
@@ -370,9 +372,10 @@ def _telegram_owner(home: Path) -> Optional[str]:
 def setup_github(home: Path, token: Optional[Callable[[], Optional[str]]] = None,
                  run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[str]:
     """Give the GitHub job what it needs, as hidden repository secrets: the sync key (made now if new) and, when
-    Jarvis has them, the Telegram bot key and owner (so the job texts NEXUS itself), the Groq key, and 2 a Million's
-    own Gemini key from MILLION_GEMINI_KEY in the environment. Uses the
+    Jarvis has them, the Telegram bot key and owner (so the job texts NEXUS itself), the Groq and Ergo 1.0 keys, and
+    2 a Million's own Gemini key from MILLION_GEMINI_KEY in the environment. Uses the
     GitHub login Git Credential Manager already has. Returns the secret names set, never their values."""
+    from jarvis_books.llm.ergo import load_ergo_key
     from jarvis_books.llm.groq import load_groq_key
     from jarvis_books.suggestions import git_token
     from jarvis_books.telegram import load_bot_key
@@ -381,7 +384,8 @@ def setup_github(home: Path, token: Optional[Callable[[], Optional[str]]] = None
         raise SyncError("GitHub isn't signed in on this computer (send a suggestion in Jarvis once to sign in)")
     values = {"MILLION_SYNC_KEY": ensure_sync_key(home), "TELEGRAM_BOT_TOKEN": load_bot_key(Path(home)),
               "TELEGRAM_OWNER_ID": _telegram_owner(home), "GROQ_API_KEY": load_groq_key(Path(home)),
-              "MILLION_GEMINI_KEY": os.environ.get("MILLION_GEMINI_KEY", "").strip()}
+              "MILLION_GEMINI_KEY": os.environ.get("MILLION_GEMINI_KEY", "").strip(),
+              "AWS_BEARER_TOKEN_BEDROCK": load_ergo_key(Path(home))}
     done = []
     for name, value in values.items():
         if not value:

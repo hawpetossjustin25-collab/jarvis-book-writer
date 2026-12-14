@@ -37,7 +37,7 @@ RESEARCH_DECLARATIONS = [
     _decl("researcher_switch", "Turn the background researcher on or off, set the minutes between rounds, or "
           "pick its brain: 'local' (free model on this computer, no daily limit), 'groq' (free online, "
           "about 1,000 requests a day, separate from Jarvis's) or 'gemini' (uses Gemini's daily requests).",
-          {"on": B, "minutes": I, "brain": {"type": "STRING", "enum": ["local", "groq", "gemini"]}}),
+          {"on": B, "minutes": I, "brain": {"type": "STRING", "enum": ["local", "groq", "gemini", "ergo"]}}),
     _decl("brain_lab_status", "RSI mode (the Brain Lab, where Jarvis keeps improving his own brain on this "
           "computer without a graphics card): this computer's measured specs, the targets set from them, the best "
           "setup so far and its scores (tool calls, coding tests, long project, reply speed, RAM), which targets "
@@ -147,7 +147,7 @@ class ResearchTools:
             store.set_setting("researcher", "1" if on else "0")
         if minutes is not None:
             store.set_setting("research_pace", str(max(1, min(int(minutes), 24 * 60))))
-        if brain in ("local", "groq", "gemini"):
+        if brain in ("local", "groq", "gemini", "ergo"):
             store.set_setting("research_brain", brain)
         self._poke()
         return self._res().status()

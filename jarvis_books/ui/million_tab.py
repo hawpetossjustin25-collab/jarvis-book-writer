@@ -1,4 +1,5 @@
-"""The 2 a Million tab: the 8 business plans and their practice money, the catalog of proven ways to $1 million
+"""The 2 a Million tab: the business plans (8 for each of the 3 money tiers) and their practice money, the
+leaderboard, the catalog of proven ways to $1 million
 with their sourced cases, the ways still being checked, the money record and what each round did. Rounds run by
 themselves in the background (MillionClock); "Run a round now" and "Learn about" work off the window thread."""
 from __future__ import annotations
@@ -11,7 +12,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressBar,
                              QPushButton, QSpinBox, QSplitter, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
-from jarvis_books.million import SLOTS
+from jarvis_books.million import ALL_SLOTS, SLOTS, TIER_RULES, TIERS, tier_slots
 from jarvis_books.ui.workers import run_async
 
 log = logging.getLogger(__name__)
@@ -54,13 +55,49 @@ def plan_html(p: dict) -> str:
     recent = "".join(f"<li>{_e(r)}</li>" for r in p["recent"])
     backed = (f"proven by {p['proven_by_cases']} sourced cases" if p["proven_by_cases"] >= 3
               else "its way is still being checked") + ("; your idea" if p.get("your_idea") else "")
-    return (f"<h2>Plan {p['slot']}: {_e(p['title'])}</h2><p><i>{_e(p['way'])} - {backed}</i></p>"
+    return (f"<h2>Plan {p['slot']}: {_e(p['title'])}</h2><p><i>Tier {p['tier']} ({_e(p['tier_rule'])}), running "
+            f"{_e(p['running_for'])}. {_e(p['way'])} - {backed}</i></p>"
             f"<p>{_e(p['summary'])}</p><p><b>Worth {p['value']}</b> (given {p['given']}, cash {p['cash']}, "
             f"monthly target {p['monthly_target']})</p>" + states_html(p.get("best_states", []))
             + f"<p><b>Steps</b></p><ol>{steps}</ol>"
             + (f"<p><b>Risks</b></p><ul>{risks}</ul>" if risks else "")
             + (f"<p><b>Goods</b></p><ul>{goods}</ul>" if goods else "<p><i>Nothing bought yet.</i></p>")
             + (f"<p><b>Latest rounds</b></p><ul>{recent}</ul>" if recent else ""))
+
+
+def _pct(value) -> str:
+    return "-" if value is None else f"{value:+.2f}%"
+
+
+def leaderboard_html(board: dict) -> str:
+    """The tiers and every plan ranked by money made, with every detail and how long each has run."""
+    tiers = "".join(
+        f"<tr><td><b>{t['rank']}</b></td><td><b>Tier {t['tier']}</b><br><small>{_e(t['rule'])}, plans "
+        f"{t['slots']}</small></td><td>{t['given']}</td><td>{t['value']}</td><td><b>{t['gain']}</b></td>"
+        f"<td>{_pct(t['return_percent'])}</td><td>{t['progress_percent']}%</td><td>{t['plans']} of {SLOTS}</td>"
+        f"<td>{_e(t['time_with_money'])}" + (f"<br><small>starts in {_e(t['starts_in'])}</small>" if t["starts_in"]
+                                              else "") + "</td></tr>" for t in board["tiers"])
+    plans = "".join(
+        f"<tr><td><b>{p['rank']}</b></td><td><b>{p['slot']}. {_e(p['title'])}</b><br><small>{_e(p['way'] or '')}"
+        + (" (your idea)" if p["your_idea"] else "") + f", proven by {p['proven_by_cases']}</small>"
+        + (f"<br><i>retired: {_e(p['retired_why'])}</i>" if p["status"] == "retired" else "")
+        + f"</td><td>{p['tier']}</td><td>{p['given']}</td><td>{p['value']}</td><td><b>{p['gain']}</b></td>"
+        f"<td>{_pct(p['return_percent'])}</td><td>{p['cash']}</td>"
+        f"<td>{p['buys']} buys, {p['sales']} sales ({p['winning_sales']} won, {p['losing_sales']} lost), "
+        f"{p['goods_held']} held" + (f"<br><small>best {p['best_sale']}, worst {p['worst_sale']}</small>"
+                                     if p["best_sale"] else "")
+        + f"</td><td>{p['monthly_target']}</td><td>{_e(', '.join(p['best_states']) or '-')}</td>"
+        f"<td>{_e(p['running_for'])}<br><small>since {p['started']}; with money {_e(p['with_money_for'])}"
+        + (f"; last trade {_e(p['since_last_trade'])} ago" if p["since_last_trade"] else "")
+        + "</small></td></tr>" for p in board["plans"])
+    return (f"<p><b>Run {board['run']}</b>, started {_e(board['run_started'] or '-')}, running "
+            f"{_e(board['run_length'])}. <i>Ranked by {_e(board['ranked_by'])}.</i></p>"
+            "<h3>Tiers</h3><table cellpadding='3'><tr><th>#</th><th>Tier</th><th>Given</th><th>Worth</th><th>Made</th>"
+            "<th>Return</th><th>To $1M</th><th>Plans</th><th>Time with money</th></tr>" + tiers + "</table>"
+            "<h3>Plans</h3>" + ("<table cellpadding='3'><tr><th>#</th><th>Plan</th><th>Tier</th><th>Given</th>"
+                                "<th>Worth</th><th>Made</th><th>Return</th><th>Cash</th><th>Trades</th>"
+                                "<th>Monthly target</th><th>Best states</th><th>Time</th></tr>" + plans + "</table>"
+                                if plans else "<p><i>No plans yet.</i></p>"))
 
 
 def catalog_html(cat: dict) -> str:
@@ -169,10 +206,11 @@ class MillionTab(QWidget):
         split.addWidget(self.plan_view)
         split.setStretchFactor(0, 2)
         split.setStretchFactor(1, 5)
-        self.pages.addTab(split, f"{SLOTS} Plans")
-        self.catalog_view, self.imports_view, self.ways_view, self.ledger_view, self.activity_view = (
-            QTextBrowser() for _ in range(5))
-        for view, name in ((self.catalog_view, "Catalog"), (self.imports_view, "Imports"),
+        self.pages.addTab(split, f"{ALL_SLOTS} Plans")
+        self.leaderboard_view, self.catalog_view, self.imports_view, self.ways_view, self.ledger_view, \
+            self.activity_view = (QTextBrowser() for _ in range(6))
+        for view, name in ((self.leaderboard_view, "Leaderboard"), (self.catalog_view, "Catalog"),
+                           (self.imports_view, "Imports"),
                            (self.ways_view, "Being checked"),
                            (self.ledger_view, "Money"), (self.activity_view, "Activity")):
             view.setOpenExternalLinks(True)
@@ -214,15 +252,25 @@ class MillionTab(QWidget):
         self.plan_list.blockSignals(True)
         self.plan_list.clear()
         taken = {p["slot"]: p for p in s["plans"]}
-        for slot in range(1, SLOTS + 1):
-            p = taken.get(slot)
-            item = QListWidgetItem(f"{slot}. {p['title']} - {p['value']}" if p else f"{slot}. (planning...)")
-            item.setData(ROLE, slot if p else None)
-            self.plan_list.addItem(item)
+        tiers = {t["tier"]: t for t in s.get("tiers", [])}
+        for tier in TIERS:
+            t = tiers.get(tier)
+            head = QListWidgetItem(f"Tier {tier} ({TIER_RULES[tier]})" + (f": worth {t['value']}" if t else ""))
+            head.setFlags(Qt.ItemFlag.NoItemFlags)
+            font = head.font()
+            font.setBold(True)
+            head.setFont(font)
+            self.plan_list.addItem(head)
+            for slot in tier_slots(tier):
+                p = taken.get(slot)
+                item = QListWidgetItem(f"{slot}. {p['title']} - {p['value']}" if p else f"{slot}. (planning...)")
+                item.setData(ROLE, slot if p else None)
+                self.plan_list.addItem(item)
         self.plan_list.blockSignals(False)
         rows = [self.plan_list.item(i).data(ROLE) for i in range(self.plan_list.count())]
-        self.plan_list.setCurrentRow(rows.index(chosen) if chosen is not None and chosen in rows else 0)
+        self.plan_list.setCurrentRow(rows.index(chosen) if chosen is not None and chosen in rows else 1)
         self._show_plan()
+        self.leaderboard_view.setHtml(leaderboard_html(self.engine.leaderboard()))
         self.catalog_view.setHtml(catalog_html(self.engine.catalog()))
         self.imports_view.setHtml(imports_html(self.engine.imports()))
         self.ways_view.setHtml(ways_html(self.engine.ways_report()))
@@ -298,7 +346,7 @@ class MillionTab(QWidget):
 
         def done(r):
             self.learn.clear()
-            self.status.setText(f"'{r['idea']}' gets one of the 8 plans next; it is checked like any other way.")
+            self.status.setText(f"'{r['idea']}' gets a plan in each tier next; it is checked like any other way.")
             self.studio.million_clock.poke()
 
         self._work("Adding your idea...", lambda: self.engine.add_idea(idea), done)

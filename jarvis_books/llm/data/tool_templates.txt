@@ -541,6 +541,14 @@ krita_export | export the krita [picture|file] {source:text} to {out:text}
 material_maker_export | render the material {source:text} into {out_dir:text}
 send_art_to_game | send [the|my|all the] art to [imagination|the game]
 send_art_to_game | sync the art [into the game|]
+assets_status | is the [picture|image] [maker|generator] [installed|ready]
+assets_install | install the [free|] [picture|image] [maker|generator]
+image_make | make a [seamless|tileable] texture of {prompt:text} | {"kind": "texture"}
+image_make | make a sky [picture|] of {prompt:text} | {"kind": "sky"}
+image_make | [make|draw|generate] a picture of {prompt:text}
+model_from_image | turn the picture {image:text} into a 3d model
+asset_make | make a 3d [model|asset] of {prompt:text}
+terrain_make | make [the|some] land [with|of|that looks like] {prompt:text}
 finished_books | which [of my|] books can [become|be made into|be turned into] [a game|games]
 finished_books | [list|show] [my|the] finished books
 book_to_game | [turn|make] [my book|the book|] {title:text} into a game
@@ -788,6 +796,12 @@ million_catalog | proven ways to make a million with {query:mgood}
 million_ways | what ways is 2 a million still checking
 million_ways | which ways did 2 a million set aside
 million_ledger | show me the 2 a million money [record|ledger]
+million_plans | tell me about [all|] [the|] 24 [business|] plans
+million_status | how is tier [1|2|3|one|two|three] doing in 2 a million
+million_status | compare [all|] [the|] three tiers
+million_leaderboard | show me the [2 a million|] [leaderboard|leader board]
+million_leaderboard | which [tier|plan] is [winning|doing best] in 2 a million
+million_leaderboard | rank [all|] the 2 a million [plans|tiers]
 million_ledger | what did plan {plan:mplan} buy and sell
 million_imports | what's the most profitable thing to import [into america|]
 million_imports | [compare|rank] the goods [bought abroad|from other countries] by profit
@@ -809,3 +823,23 @@ million_catalog | what are the best states to make a million [in|]
 million_imports | what are the best states to sell {query:mgood} in
 million_catalog | [what are the|show me] ways to make a million in {query:mregion}
 million_status | which countries is 2 a million researching
+# ---- openclaw agent
+openclaw_status | [is|] openclaw [agent|] [running|working|installed|ready]
+openclaw_status | [how is|check on|what's up with] openclaw [agent|]
+openclaw_task | [have|ask|let|tell] openclaw [to|] {task:instructions}
+openclaw_task | [have|ask|let|tell] zubzero studio [to|] {task:instructions}
+# ---- steam
+steam_status | is {game:title} ready for steam
+steam_status | [what's|what is] the steam status [of|for] {game:title}
+steam_setup | {game:title} [has|got] steam app id {app_id:callid} [and|] depot {depot_id:callid} [account|build account] {account:name} | {}
+steam_install | install [steamcmd|the steam upload tool]
+steam_signin | sign [in|into] steam [as|with] {account:name}
+steam_upload | upload {game:title} to steam
+steam_upload | put {game:title} on steam [for testing|]
+openclaw_make_game | [have|ask|let] openclaw [make|build] [me|] a game about {idea:idea}
+openclaw_make_game | [make|build|create] me a [new|small|] game about {idea:idea} with openclaw
+openclaw_task | hand [this|it|that] [off|] to openclaw [and|] {task:instructions}
+openclaw_setup | install openclaw [agent|] | {"action": "install"}
+openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
+openclaw_setup | [stop|shut down] openclaw [agent|] | {"action": "stop"}
+openclaw_setup | restart openclaw [agent|] | {"action": "restart"}

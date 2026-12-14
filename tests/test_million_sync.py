@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from jarvis_books.million import Million, MillionStore
 from jarvis_books.llm.errors import LLMError
 from jarvis_books.million import cloud
-from jarvis_books.million.sync import (DB_FILE, LAPTOP_FRESH_S, STATE_FILE, GitRemote, MillionSync,
+from jarvis_books.million.sync import (DB_FILE, LAPTOP_FRESH_S, SCHEMA, STATE_FILE, GitRemote, MillionSync,
                                        MillionSyncClock, SyncError, ensure_sync_key, load_sync_key, lock, new_state,
                                        unlock)
 
@@ -246,7 +246,7 @@ def test_setup_puts_the_keys_on_github_as_secrets_through_stdin_only(tmp_path, m
     import sqlite3
     from jarvis_books.million.sync import setup_github
     for var in ("MILLION_SYNC_KEY", "JARVIS_TELEGRAM_KEY", "TELEGRAM_BOT_TOKEN", "JARVIS_GROQ_KEY", "GROQ_API_KEY",
-                "MILLION_GEMINI_KEY"):
+                "MILLION_GEMINI_KEY", "JARVIS_ERGO_KEY", "AWS_BEARER_TOKEN_BEDROCK"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:bot")
     db = sqlite3.connect(tmp_path / "library.db")
@@ -267,6 +267,11 @@ def test_setup_puts_the_keys_on_github_as_secrets_through_stdin_only(tmp_path, m
     assert all(key not in " ".join(c[0]) for c in calls)  # values never on the command line
     with pytest.raises(SyncError, match="isn't signed in"):
         setup_github(tmp_path, token=lambda: None, run=run)
+    from jarvis_books.llm.ergo import save_ergo_key
+    save_ergo_key("ABSK-ergo", tmp_path)
+    calls.clear()
+    assert setup_github(tmp_path, token=lambda: "gh-token", run=run)[-1] == "AWS_BEARER_TOKEN_BEDROCK"
+    assert calls[-1][1] == b"ABSK-ergo" and all("ABSK-ergo" not in " ".join(c[0]) for c in calls)
 
 
 def test_the_job_starts_gemini_before_asking_and_falls_through_to_the_next_brain():
@@ -337,4 +342,19 @@ def test_a_pause_made_since_the_last_heartbeat_is_saved_at_shutdown(tmp_path, ba
     on["v"] = False  # turned off, then Jarvis quits before the next heartbeat
     ticker.stop()
     assert bare.fetch().state["paused"] is True
+    eng.store.close()
+
+
+def test_a_copy_saved_by_a_newer_jarvis_is_never_opened_or_overwritten(tmp_path, bare):
+    clock = Clock()
+    eng, sync = laptop(tmp_path, bare, clock)
+    eng.tick()
+    assert sync.sync("laptop")["ok"]
+    snap = bare.fetch()
+    assert snap.state["schema"] == SCHEMA == 2
+    assert bare.push({**snap.state, "schema": SCHEMA + 1, "version": 9}, snap.blob, snap.sha)
+    result = sync.sync("laptop")
+    assert not result["ok"] and "newer Jarvis" in result["problem"]
+    with pytest.raises(SyncError, match="newer Jarvis"):  # still the newer copy: the laptop didn't overwrite it
+        bare.fetch()
     eng.store.close()

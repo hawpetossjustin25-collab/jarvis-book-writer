@@ -56,10 +56,16 @@ DOC = {"type": "OBJECT", "properties": {
     "rules": {"type": "STRING"},
     "stages": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
         "name": {"type": "STRING"}, "build": {"type": "STRING"},
-        "files": {"type": "ARRAY", "items": {"type": "STRING"}}, "tests": {"type": "STRING"}},
-        "required": ["name", "build", "tests"]}}},
+        "files": {"type": "ARRAY", "items": {"type": "STRING"}}, "tests": {"type": "STRING"},
+        "todo": {"type": "ARRAY", "items": {"type": "STRING"}}},
+        "required": ["name", "build", "tests", "todo"]}}},
     "required": ["title", "what", "structure", "rules", "stages"]}
+PLAN_CHECK = {"type": "OBJECT", "properties": {"approve": {"type": "BOOLEAN"},
+                                               "problems": {"type": "ARRAY", "items": {"type": "STRING"}}},
+              "required": ["approve", "problems"]}
+EXPLAIN = {"type": "OBJECT", "properties": {"how": {"type": "STRING"}}, "required": ["how"]}
 MAX_STAGES = 8
+MAX_DOC_REWRITES = 2
 DOC_DIR = "docs/rsi"
 DOC_MARK = re.compile(r"<!-- rsi-doc (\{.*\}) -->\s*$", re.S)
 
@@ -68,6 +74,10 @@ Runner = Callable[[list, Path, int, dict], tuple[int, str]]  # command, cwd, tim
 
 class RejectedEdit(ValueError):
     pass
+
+
+class PlanRejected(ValueError):
+    """The deep doc still had problems after the whole-plan review and every rewrite."""
 
 
 @dataclass
@@ -417,18 +427,20 @@ class Engine:
                                      "next stage. (Code may not be copied from another project in this round.)"))
         return out
 
-    def write_doc(self, cand: Candidate, brief: str) -> dict:
-        got = self.llm.json(SYSTEM, f"{brief}\n\nBefore any code is written, write the deep doc for this task: the "
+    def write_doc(self, cand: Candidate, brief: str, feedback: str = "") -> dict:
+        got = self.llm.json(SYSTEM, f"{brief}{feedback}\n\nBefore any code is written, write the deep doc for this task: the "
                             "plan you and later rounds will build from. what: what it is and why, in plain words, "
                             "and what the user will see. structure: the code structure: which modules, classes and "
                             "functions to add or change, in which files, and how they connect to the existing code. "
                             "rules: how the code must be written (this project's conventions, error handling, "
                             "security, what must keep working). stages: the build in order, each small enough to "
                             "finish and test in one round (one stage for a small task, at most "
-                            f"{MAX_STAGES}); for each, what to build, the files, and the tests that prove it works.",
+                            f"{MAX_STAGES}); for each, what to build, the files, the tests that prove it works, and "
+                            "todo: its to-do list, the concrete steps in the order you'll do them.",
                             DOC)
         stages = [{"name": str(x.get("name", ""))[:200], "build": str(x.get("build", ""))[:3000],
-                   "files": [str(f) for f in x.get("files") or []][:20], "tests": str(x.get("tests", ""))[:2000]}
+                   "files": [str(f) for f in x.get("files") or []][:20], "tests": str(x.get("tests", ""))[:2000],
+                   "todo": [str(t)[:500] for t in (x.get("todo") if isinstance(x.get("todo"), list) else [])][:20]}
                   for x in (got.get("stages") or []) if isinstance(x, dict)][:MAX_STAGES]
         if not stages:
             raise LLMError("the deep doc had no build stages", "unreadable")
@@ -436,18 +448,66 @@ class Engine:
                 "what": str(got.get("what", ""))[:6000], "structure": str(got.get("structure", ""))[:8000],
                 "rules": str(got.get("rules", ""))[:4000], "stages": stages, "done": 0}
 
+    def plan_doc(self, cand: Candidate, brief: str) -> dict:
+        """Writes the deep doc, then looks at the whole plan before any code; a plan with problems is written again."""
+        feedback, found = "", []
+        for _ in range(MAX_DOC_REWRITES + 1):
+            doc = self.write_doc(cand, brief, feedback)
+            plan = self.render_doc(doc).split("<!-- rsi-doc")[0]
+            problems = [f"Stage {n} ({st['name']}) has no to-do list" for n, st in enumerate(doc["stages"], 1)
+                        if not st["todo"]]
+            if not problems:
+                check = self.llm.json(SYSTEM, f"{brief}\n\nThe deep doc written for this task:\n{plan}\n\nBefore any "
+                                      "code is written, look at the whole plan as a strict senior engineer, against "
+                                      "the project's files: does it build what was asked, does it fit the existing "
+                                      "code, is anything missing from the to-do lists (steps, edge cases, error "
+                                      "handling, security, tests), is any stage too big for one round, and is the "
+                                      "order right? Approve only if it can be built as written.", PLAN_CHECK,
+                                      temperature=0.0)
+                problems = [str(p)[:500] for p in check.get("problems") or []][:10]
+                if check.get("approve") and not problems:
+                    doc["review"] = found
+                    return doc
+                problems = problems or ["the whole-plan review didn't approve it"]
+            found += problems
+            feedback = (f"\n\nAn earlier deep doc for this task was reviewed as a whole and isn't ready. That deep "
+                        f"doc:\n{plan}\nIts problems:\n- " + "\n- ".join(problems) +
+                        "\nWrite the whole deep doc again with all of these fixed.")
+        raise PlanRejected("the deep doc failed its whole-plan review: " + "; ".join(problems)[:1000])
+
+    def explain_stage(self, brief: str, stage_no: int, files: str) -> str:
+        """Before the code: the model explains to itself what the stage does and exactly how it's built in code."""
+        got = self.llm.json(SYSTEM, f"{brief}\n\n{files}\n\nBefore writing any code, explain to yourself what stage "
+                            f"{stage_no} does and exactly how you'll build it in code: the functions and classes with "
+                            "their signatures and the files they go in, how the data flows through them and the "
+                            "existing code, every edge case and error and how it's handled, and each test you'll "
+                            "write and what it proves.", EXPLAIN)
+        how = str(got.get("how", "")).strip()[:6000]
+        if not how:
+            raise LLMError("the explanation of how to build the stage was empty", "unreadable")
+        return how
+
     @staticmethod
     def render_doc(doc: dict) -> str:
         lines = [f"# {doc['title'] or doc['goal'][:80]}", "", f"Job: `{doc['id']}`. Written by the RSI before any code; "
                  "it builds one stage per round and ticks it off here.", "", "## What it is", "", doc["what"], "",
-                 "## Code structure", "", doc["structure"], "", "## How the code is written", "", doc["rules"], "",
-                 "## Build stages", ""]
+                 "## Code structure", "", doc["structure"], "", "## How the code is written", "", doc["rules"], ""]
+        if "review" in doc:
+            lines += ["## Whole-plan review", ""]
+            lines += [f"- Fixed before any code: {p}" for p in doc["review"]] or ["- Approved as first written."]
+            lines.append("")
+        lines += ["## Build stages", ""]
         for n, st in enumerate(doc["stages"], 1):
             tick = "x" if n <= doc["done"] else " "
             lines += [f"- [{tick}] **Stage {n}: {st['name']}**", f"  - Build: {st['build']}"]
             if st["files"]:
                 lines.append("  - Files: " + ", ".join(f"`{f}`" for f in st["files"]))
             lines.append(f"  - Tests: {st['tests']}")
+            if st.get("todo"):
+                lines.append("  - To do:")
+                lines += [f"    - [{tick}] {t}" for t in st["todo"]]
+            if st.get("how"):
+                lines.append("  - How it's built in code: " + st["how"].replace("\n", "\n    "))
         body = "\n".join(lines).replace("-->", "-- >")
         return body + "\n\n<!-- rsi-doc " + json.dumps(doc, ensure_ascii=False).replace("-->", "--\\u003e") + " -->\n"
 
@@ -456,12 +516,18 @@ class Engine:
         head = git(self.root, "rev-parse", "HEAD").strip()
         brief = (f"Project: {self.cfg.product}: {self.cfg.description}\n\nTask: {cand.goal}\n\n{cand.context}\n\n"
                  f"Files ([protected] ones can't be changed):\n{repo_map}\n\n{docs}")
-        doc = self.load_doc(cand.id) or self.write_doc(cand, brief)
+        try:
+            doc = self.load_doc(cand.id) or self.plan_doc(cand, brief)
+        except PlanRejected as exc:
+            out.reason = str(exc)
+            self._record(cand.id, False)
+            return out
         stage_no = doc["done"] + 1
         stage = doc["stages"][stage_no - 1]
         out.candidate["stage"] = f"{stage_no} of {len(doc['stages'])}"
+        plan = {**doc, "stages": [{k: v for k, v in st.items() if k != "how"} for st in doc["stages"]]}
         brief += (f"\n\nThe deep doc for this task (the plan; follow its structure and rules):\n"
-                  f"{self.render_doc(doc).split('<!-- rsi-doc')[0]}\n\nThis round builds ONLY stage {stage_no} of "
+                  f"{self.render_doc(plan).split('<!-- rsi-doc')[0]}\n\nThis round builds ONLY stage {stage_no} of "
                   f"{len(doc['stages'])}: {stage['name']}. {stage['build']} Tests: {stage['tests']}")
         ext = ""
         if cand.scout and cand.scout.get("copyable"):
@@ -478,6 +544,9 @@ class Engine:
                         external += self.scout.read(cand.scout["repo"], cand.scout["commit"], path)
                     except OSError:
                         pass
+        files = self._files_text(self.workdir, reading, max(self._budget() - len(brief) - len(external), 20_000))
+        stage["how"] = self.explain_stage(brief, stage_no, files + external)
+        brief += f"\n\nHow you'll build this stage in code (your own explanation; follow it):\n{stage['how']}"
         feedback, copied = "", []
         for attempt in range(1, self.cfg.max_attempts + 1):
             if attempt > 1 and (attempt - 1) % self.cfg.fresh_every == 0:
@@ -518,7 +587,8 @@ class Engine:
                 try:
                     review = self.llm.json(SYSTEM, f"Task: {cand.goal}\n\nThis change should build stage {stage_no} "
                                            f"of the deep doc: {stage['name']}. {stage['build']}\nCode structure "
-                                           f"planned: {doc['structure'][:3000]}\nRules: {doc['rules'][:2000]}\n\n"
+                                           f"planned: {doc['structure'][:3000]}\nRules: {doc['rules'][:2000]}\n"
+                                           f"How it was to be built: {stage['how'][:3000]}\n\n"
                                            "Review this change as a strict senior engineer: real bugs, missing edge "
                                            "cases, tests that don't really prove it works, security problems, broken "
                                            "existing behaviour, and whether it builds that stage the way the doc "

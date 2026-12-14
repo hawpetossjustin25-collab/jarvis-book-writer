@@ -27,10 +27,13 @@
     "tests/fakes.py",
     "jarvis_books_voice.pyw",
     "jarvis_books/million/money.py",
-    "jarvis_books/million/sync.py"
+    "jarvis_books/million/sync.py",
+    "jarvis_books/openclaw/manager.py",
+    "jarvis_books/openclaw/bridge.py"
   ],
   "goals": [
-    "Make 2 a Million (jarvis_books/million/) find and prove better ways to $1 million and run its 8 plans better: sharper research queries, better use of the researcher's notes, clearer NEXUS bot reports. Never loosen its real-money rules (prices, fees and sold prices only from pages read, waiting times, the funding tiers in money.py) and never add real money, accounts or orders."
+    "Make 2 a Million (jarvis_books/million/) find and prove better ways to $1 million and run its 8 plans better: sharper research queries, better use of the researcher's notes, clearer NEXUS bot reports. Never loosen its real-money rules (prices, fees and sold prices only from pages read, waiting times, the funding tiers in money.py) and never add real money, accounts or orders.",
+    "Help OpenClaw (jarvis_books/openclaw/) do Justin's jobs in Jarvis in fewer steps and fewer Ergo tokens: a shorter, clearer workspace guide (guide.py), clearer openclaw_* tools (assistant/openclaw_tools.py), a clearer OpenClaw tab and Telegram routing. OpenClaw stays on Ergo 1.0 only with no fallback model, its own shell and file tools stay off, and every action still goes through Jarvis's yes/no gate."
   ],
   "scout_queries": [
     "ai book writing assistant",

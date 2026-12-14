@@ -1,16 +1,19 @@
 """2 a Million: a business-plan researcher that never stops.
 
 Each round does one thing: finds ways people really reached $1 million (the USA, Mexico, Hong Kong and anywhere
-else), checks a way against sourced cases, writes a business plan into one of 8 slots, or works a plan with
-practice money. The money follows real-world rules so the results carry over to real money later:
+else), checks a way against sourced cases, writes a business plan into a free slot, or works a plan with
+practice money. Each of the 3 money tiers has its own 8 plan slots (1-8, 9-16, 17-24) and its money goes only to
+them, so each tier's results stand on their own (the leaderboard ranks them). The money follows real-world rules
+so the results carry over to real money later:
 
-- Seed capital: $5,000 at the start and each calendar month for 4 months ($20,000), then never again.
+- Tier 1: $5,000 at the start and each calendar month for 4 months ($20,000), then never again. Tier 2: $2,000
+  every 2 weeks forever, and tier 3: $10,000 every 6 months forever, both from the end of tier 1.
 - A buy or a sale only happens at a US-dollar price that is written on a page Jarvis read this round, a sale
   price only from a page of sold items, and every fee, shipping cost or tax is taken out (an amount or a percent
   that is on its page too).
 - Nothing is instant: bought goods take at least 2 days to arrive, sale money at least 2 days to pay out.
-- A plan that loses half its money after 30 days, or trades nothing in 45, is retired with what it taught, its
-  cash goes back to the pool and a new plan takes the slot. Reaching $1 million records the win and starts over.
+- A plan that loses half its money in its first 30 days with money, or trades nothing in 45, is retired with what
+  it taught, its cash goes back to its tier's pool and a new plan takes the slot. Reaching $1 million records the win and starts over.
 
 Only ways with at least 3 sourced cases (on different websites) of people reaching $1 million go in the catalog,
 and a way that needs something the owner doesn't have (no GED, no driver's license) is set aside.
@@ -32,12 +35,17 @@ from jarvis_books.million.money import (GOAL_CENTS, GRANT_CENTS, GRANT_MONTHS, M
                                         TIER3_CENTS, add_months, cents, dollar_amounts, grants_due, month_of,
                                         on_page, per_unit_on_page, percent_on_page, tier2_at, tier2_due, tier3_at,
                                         tier3_due, usd)
-from jarvis_books.million.store import MillionStore
+from jarvis_books.million.store import SLOTS, TIERS, MillionStore, tier_of, tier_slots
 from jarvis_books.research import _norm, _same, _same_url
 
 log = logging.getLogger(__name__)
 
-SLOTS = 8
+ALL_SLOTS = SLOTS * len(TIERS)
+TIER_RULES = {1: f"{usd(GRANT_CENTS)} a month for {GRANT_MONTHS} months",
+              2: f"{usd(TIER2_CENTS)} every {TIER2_DAYS // 7} weeks forever",
+              3: f"{usd(TIER3_CENTS)} twice a year forever"}
+TIER_PAYMENT = {1: GRANT_CENTS, 2: TIER2_CENTS, 3: TIER3_CENTS}
+TIER_KIND = {1: "grant", 2: "grant2", 3: "grant3"}
 PROVEN_CASES = 3  # sourced million-dollar cases, on different websites, before a way joins the catalog
 MAX_CHECKS = 6  # a way checked this many times without enough cases stops being checked
 PAGES = 3
@@ -142,8 +150,9 @@ VERIFY = ("Way to check: {name}: {summary}\nFrom these pages, list the real peop
           "and the source number. Also list what someone needs to do it and the start-up money, from the pages, and "
           "the best US states to do it in (states): each state a page names, why it's good there (more buyers, "
           "lower taxes or costs, easier permits, a port...) and the source number.")
-PLAN = ("Write a practical business plan for slot {slot} of 8 using this way: {name}: {summary}\n"
-        "Proven by {cases} sourced case(s):\n{evidence}\nMoney it starts with: {money} of practice money. "
+PLAN = ("Write a practical business plan for slot {slot} of {of} (tier {tier}: {rule}) using this way: {name}: "
+        "{summary}\n"
+        "Proven by {cases} sourced case(s):\n{evidence}\nMoney it starts with: {money}. "
         "It must work for someone with these limits: {limits}. Countries: {countries}.\n{lessons}"
         "Give a title, a summary, at least 3 concrete steps, the risks, the web search that finds things to buy at "
         "a good price (buy_search), the web search that finds what those things really sold for (sell_search), "
@@ -173,6 +182,16 @@ SHIP_HOW = ("shipped into the USA", "the smallest real order or shipment",
             "shipping, customs duty, customs broker, insurance")
 CARRY_HOW = ("carried back by a traveler on a trip", f"of pieces the traveler brings back (1 to {CARRY_MAX})",
              "the round-trip flight, lodging, and US customs duty above the duty-free allowance if a page states it")
+
+
+def span(seconds: float) -> str:
+    """A length of time in plain words: '3 months 12 days', '5 days 4 hours', '40 minutes'."""
+    s = max(0, int(seconds))
+    days, hours, minutes = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    parts = ([(days // 365, "year"), (days % 365 // 30, "month"), (days % 365 % 30, "day")] if days >= 30 else
+             [(days, "day"), (hours, "hour")] if days else [(hours, "hour"), (minutes, "minute")])
+    words = [f"{n} {unit}{'s' if n != 1 else ''}" for n, unit in parts if n]
+    return " ".join(words[:2]) or "under a minute"
 
 
 class Refused(Exception):
@@ -263,7 +282,7 @@ class Million:
             way = self.store.update_way(way["id"], owner=1, **({"summary": summary} if summary else {}))
         self.learn(name)
         return {"idea": way["name"], "status": way["status"],
-                "note": "it gets one of the 8 plan slots before researched ways, and its cases and requirements "
+                "note": "it gets a plan in each tier before researched ways, and its cases and requirements "
                         "are checked like any other way"}
 
     def blocked_by(self, needs: list[str]) -> str:
@@ -318,7 +337,7 @@ class Million:
             given = self.store.grants(run)
             for k in range(given, min(grants_due(self.started_at(), now), GRANT_MONTHS)):
                 self.store.record(conn, run, "grant", None, GRANT_CENTS,
-                                  f"tier 1 seed money for month {k + 1} of {GRANT_MONTHS}")
+                                  f"tier 1 seed money for month {k + 1} of {GRANT_MONTHS}", tier=1)
                 news.append(f"Seed money for month {k + 1} of {GRANT_MONTHS}: {usd(GRANT_CENTS)}." +
                             (f" That's the last of tier 1; tier 2 ({usd(TIER2_CENTS)} every {TIER2_DAYS // 7} weeks, "
                              f"forever) and tier 3 ({usd(TIER3_CENTS)} twice a year, forever) start "
@@ -328,7 +347,7 @@ class Million:
             due = tier2_due(self.started_at(), now)
             for k in range(paid, due):
                 self.store.record(conn, run, "grant2", None, TIER2_CENTS,
-                                  f"tier 2 money #{k + 1} ({usd(TIER2_CENTS)} every {TIER2_DAYS // 7} weeks)")
+                                  f"tier 2 money #{k + 1} ({usd(TIER2_CENTS)} every {TIER2_DAYS // 7} weeks)", tier=2)
             if due > paid:  # after a long sleep, the payments missed are made at once and told in one message
                 news.append(f"Tier 2 money: {usd(TIER2_CENTS * (due - paid))}"
                             + (f" ({due - paid} payments)" if due - paid > 1 else "")
@@ -337,7 +356,7 @@ class Million:
             due = tier3_due(self.started_at(), now)
             for k in range(paid, due):
                 self.store.record(conn, run, "grant3", None, TIER3_CENTS,
-                                  f"tier 3 money #{k + 1} ({usd(TIER3_CENTS)} twice a year)")
+                                  f"tier 3 money #{k + 1} ({usd(TIER3_CENTS)} twice a year)", tier=3)
             if due > paid:
                 news.append(f"Tier 3 money: {usd(TIER3_CENTS * (due - paid))}"
                             + (f" ({due - paid} payments)" if due - paid > 1 else "")
@@ -365,25 +384,37 @@ class Million:
             "ON p.id=h.plan_id WHERE p.run=?", (run,))[0]
         return cash + int(held)
 
+    def tier_value(self, tier: int, run: Optional[int] = None) -> int:
+        """A tier's practice money: its cash (pool and plans) plus its plans' goods and unpaid sales."""
+        run = self.run() if run is None else run
+        held = sum(self._plan_value(p) - self.store.cash(run, p["id"])
+                   for p in self.store.plans(run, status=None, tier=tier))
+        return self.store.tier_cash(run, tier) + held
+
+    def tier_start(self, tier: int) -> Optional[float]:
+        started = self.started_at()
+        if started is None:
+            return None
+        return {1: started, 2: tier2_at(started, 0), 3: tier3_at(started, 0)}[tier]
+
     def _share_pool(self) -> None:
-        """Each of the 8 slots has an equal share of the money; a plan gets topped up to its share and the
-        shares of empty slots wait in the pool for the plans that will fill them."""
+        """Each tier's money is shared only among its own 8 slots: a plan gets topped up to an equal share and the
+        shares of empty slots wait in the tier's pool for the plans that will fill them."""
         run = self.run()
-        plans = self.store.plans(run)
-        if not plans:
-            return
-        pool = self.store.cash(run, None)
-        if pool <= 0:
-            return
-        given = {p["id"]: max(0, self.store.given(run, p["id"])) for p in plans}
-        share = (pool + sum(given.values())) // SLOTS
-        with self.store.db.transaction() as conn:
-            for p in plans:
-                top = min(share - given[p["id"]], pool)
-                if top > 0:
-                    self.store.record(conn, run, "allocate", None, -top, f"to plan {p['slot']}")
-                    self.store.record(conn, run, "allocate", p["id"], top, "share of the money")
-                    pool -= top
+        for tier in TIERS:
+            plans = self.store.plans(run, tier=tier)
+            pool = self.store.cash(run, None, tier)
+            if not plans or pool <= 0:
+                continue
+            given = {p["id"]: max(0, self.store.given(run, p["id"])) for p in plans}
+            share = (pool + sum(given.values())) // SLOTS
+            with self.store.db.transaction() as conn:
+                for p in plans:
+                    top = min(share - given[p["id"]], pool)
+                    if top > 0:
+                        self.store.record(conn, run, "allocate", None, -top, f"to plan {p['slot']}", tier=tier)
+                        self.store.record(conn, run, "allocate", p["id"], top, f"tier {tier} share of the money")
+                        pool -= top
 
     def _payouts(self, now: float) -> list[str]:
         news = []
@@ -402,16 +433,16 @@ class Million:
     def _retire_weak(self, now: float) -> list[str]:
         news, run = [], self.run()
         for p in self.store.plans(run):
-            age = now - p["started_at"]
-            if age < RETIRE_AFTER_DAYS * DAY:
-                continue
+            funded = self.store.funded_at(p["id"])
+            if funded is None or now - funded < RETIRE_AFTER_DAYS * DAY:
+                continue  # judged only once its tier has given it money to work with, and given it time
             if any(h["sold_at"] is None or not h["paid"] for h in self.store.holdings(p["id"])):
                 continue  # goods still out or money still coming: let them finish first
             value, given = self._plan_value(p), self.store.given(run, p["id"])
             why = ""
             if given > 0 and value < given * RETIRE_BELOW:
                 why = f"it lost more than half its money ({usd(value)} left of {usd(given)})"
-            elif now - (p["last_trade"] or p["started_at"]) > IDLE_RETIRE_DAYS * DAY:
+            elif now - max(p["last_trade"] or 0, funded) > IDLE_RETIRE_DAYS * DAY:
                 why = f"it found no deal it could prove in {IDLE_RETIRE_DAYS} days"
             if not why:
                 continue
@@ -419,7 +450,8 @@ class Million:
             with self.store.db.transaction() as conn:
                 if cash:
                     self.store.record(conn, run, "return", p["id"], -cash, "plan retired")
-                    self.store.record(conn, run, "return", None, cash, f"back from plan {p['slot']}")
+                    self.store.record(conn, run, "return", None, cash, f"back from plan {p['slot']}",
+                                      tier=tier_of(p["slot"]))
             self.store.retire_plan(p["id"], why)
             lessons = self.store.get("lessons", [])
             way = self.store.way(p["way_id"])["name"] if p["way_id"] else "no way"
@@ -435,6 +467,13 @@ class Million:
         news = [f"Run {run} reached {usd(m)} of practice money." for m in MILESTONES if total >= m and m not in hit]
         if news:
             self.store.put(f"milestones.{run}", sorted(set(hit) | {m for m in MILESTONES if total >= m}))
+        for tier in TIERS:
+            value, key = self.tier_value(tier, run), f"milestones.{run}.tier{tier}"
+            hit = self.store.get(key, [])
+            reached = [m for m in MILESTONES if value >= m and m not in hit]
+            if reached:
+                news.append(f"Tier {tier} ({TIER_RULES[tier]}) reached {usd(max(reached))} on its own.")
+                self.store.put(key, sorted(set(hit) | set(reached)))
         return news
 
     def _check_win(self, now: float) -> list[str]:
@@ -491,8 +530,8 @@ class Million:
         for step in range(len(TURNS)):
             kind = TURNS[(turn + step) % len(TURNS)]
             if (kind in ("discover", "compare") or (kind == "verify" and self._due_way(now)) or
-                    (kind == "plan" and self._free_slot() and self._usable_way()) or
-                    (kind == "work" and self.store.plans(self.run()))):
+                    (kind == "plan" and self._slot_and_way()[0]) or
+                    (kind == "work" and self._workable())):
                 self.store.put("turn", (turn + step + 1) % len(TURNS))
                 return kind
         return "discover"
@@ -551,9 +590,12 @@ class Million:
         if focus:
             subject = focus.pop(0)
             self.store.put("focus", focus)
+            undo = lambda: self.store.put("focus", [subject] + self.store.get("focus", []))  # noqa: E731
             query = f"how people made $1 million {subject} real examples"
         elif self.store.get("country_queue", []):
             queue = self.store.get("country_queue", [])
+            before = [list(q) for q in queue]
+            undo = lambda: self.store.put("country_queue", before)  # noqa: E731
             country, i = queue[0]
             subject = f"{ANGLES[i]} in {country}"
             queue = ([[country, i + 1]] if i + 1 < len(ANGLES) else []) + queue[1:]
@@ -562,12 +604,17 @@ class Million:
         else:
             n, places = int(self.store.get("angle", 0)), self.countries()
             self.store.put("angle", n + 1)
+            undo = lambda: self.store.put("angle", n)  # noqa: E731
             subject = f"{ANGLES[(n // len(places)) % len(ANGLES)]} in {places[n % len(places)]}"
             query = f"how people made $1 million {subject} real examples"
         pages = self._pages(query)
         if not pages:
             return self.store.log_round("discover", False, f"Searched '{query}': {self.problem}")
-        data = self._ask(DISCOVER, pages, WAYS_SCHEMA, "million discover")
+        try:
+            data = self._ask(DISCOVER, pages, WAYS_SCHEMA, "million discover")
+        except LLMError:
+            undo()  # a round the brain couldn't answer (Ergo throttled) keeps its request for the next round
+            raise
         added, more, places = [], 0, []
         known = self.store.ways()
         for w in (data.get("ways") or [])[:8]:
@@ -852,30 +899,48 @@ class Million:
 
     # ---- plans ---------------------------------------------------------------------------------
     def _free_slot(self) -> Optional[int]:
+        """The first empty slot: tier 1's fill first, then tier 2's and tier 3's (planned before their money comes)."""
         used = {p["slot"] for p in self.store.plans(self.run())}
-        return next((s for s in range(1, SLOTS + 1) if s not in used), None)
+        return next((s for s in range(1, ALL_SLOTS + 1) if s not in used), None)
 
-    def _usable_way(self) -> Optional[dict]:
+    def _usable_way(self, tier: Optional[int] = None) -> Optional[dict]:
+        """The best way a tier isn't running yet. Each tier picks on its own, so the same way can run in all 3."""
         run = self.run()
-        active = {p["way_id"] for p in self.store.plans(run)}
-        tried = [p["way_id"] for p in self.store.plans(run, status="retired")]
+        if tier is None:
+            slot = self._free_slot()
+            tier = tier_of(slot) if slot else 1
+        active = {p["way_id"] for p in self.store.plans(run, tier=tier)}
+        tried = [p["way_id"] for p in self.store.plans(run, status="retired", tier=tier)]
         ways = [w for w in self.store.ways(("proven", "candidate"))
                 if w["id"] not in active and tried.count(w["id"]) < 2]
         return min(ways, key=lambda w: (not w["owner"], w["status"] != "proven", -w["cases"], w["start_cost_cents"],
                                         w["id"])) \
             if ways else None
 
+    def _slot_and_way(self) -> tuple[Optional[int], Optional[dict]]:
+        """The first empty slot in a tier that has a way to plan; a tier with nothing left to try doesn't hold up
+        the others."""
+        used = {p["slot"] for p in self.store.plans(self.run())}
+        for tier in TIERS:
+            slot = next((s for s in tier_slots(tier) if s not in used), None)
+            way = self._usable_way(tier) if slot else None
+            if way:
+                return slot, way
+        return None, None
+
     def _plan(self) -> dict:
-        slot, way = self._free_slot(), self._usable_way()
+        slot, way = self._slot_and_way()
         if slot is None or way is None:
             return self.store.log_round("plan", True, "No slot is free, or no way is ready for a plan.")
         cases = [e for e in self.store.evidence(way["id"], "case") if e["reached_million"]]
         evidence = "\n".join(f"- {e['who']}: {e['detail']} ({e['url']})" for e in cases[:8]) or "- none yet"
         run, profile = self.run(), self.profile()
-        share = (self.store.cash(run, None) + sum(max(0, self.store.given(run, p["id"]))
-                                                  for p in self.store.plans(run))) // SLOTS
-        ask = PLAN.format(slot=slot, name=way["name"], summary=way["summary"], cases=len(cases), evidence=evidence,
-                          money=usd(share), limits="; ".join(profile["limits"]) or "none",
+        tier = tier_of(slot)
+        share = (self.store.cash(run, None, tier) + sum(max(0, self.store.given(run, p["id"]))
+                                                        for p in self.store.plans(run, tier=tier))) // SLOTS
+        ask = PLAN.format(slot=slot, of=ALL_SLOTS, tier=tier, rule=TIER_RULES[tier], name=way["name"],
+                          summary=way["summary"], cases=len(cases), evidence=evidence,
+                          money=self._money_text(tier, share), limits="; ".join(profile["limits"]) or "none",
                           countries=", ".join(profile["countries"]), lessons=self._lessons(),
                           imports=self._imports_text(),
                           states="; ".join(f"{s['state']} ({s['why']})" for s in way["states"]) or
@@ -890,11 +955,19 @@ class Million:
                                    _strs(data.get("risks")), buy, sell, cents(data.get("monthly_target_usd")) or 0,
                                    way["status"] == "proven", self._plan_states(way, data.get("states")))
         backed = f"proven by {way['cases']} sourced cases" if plan["proven"] else "its way is still being checked"
-        return {**self.store.log_round("plan", True, f"Plan {slot}: '{title}' from '{way['name']}' ({backed}).",
-                                       plan["id"]),
-                "news": [f"New plan {slot}: '{title}' ({backed})." +
+        return {**self.store.log_round("plan", True, f"Plan {slot} (tier {tier}): '{title}' from '{way['name']}' "
+                                                     f"({backed}).", plan["id"]),
+                "news": [f"New plan {slot} in tier {tier}: '{title}' ({backed})." +
                          (f" Best states: {', '.join(s['state'] for s in plan['states'])}." if plan["states"] else "")],
                 "plan": plan["id"]}
+
+    def _money_text(self, tier: int, share: int) -> str:
+        if share > 0:
+            return f"{usd(share)} of practice money"
+        start = self.tier_start(tier)
+        when = datetime.fromtimestamp(start).strftime("%b %d, %Y") if start else "soon"
+        return (f"no money yet: tier {tier} pays {TIER_RULES[tier]} starting {when}, shared by its {SLOTS} plans "
+                f"({usd(TIER_PAYMENT[tier] // SLOTS)} each per payment) of practice money")
 
     @staticmethod
     def _plan_states(way: dict, picks) -> list[dict]:
@@ -903,10 +976,16 @@ class Million:
         return [s for s in way["states"] if s["state"] in chosen] or way["states"][:3]
 
     # ---- working a plan with practice money ----------------------------------------------------
+    def _workable(self) -> list[dict]:
+        """Plans with something to work with: cash from their tier, or goods bought."""
+        run = self.run()
+        return [p for p in self.store.plans(run)
+                if self.store.cash(run, p["id"]) > 0 or self.store.holdings(p["id"], open_only=True)]
+
     def _work(self) -> dict:
-        plans = self.store.plans(self.run())
+        plans = self._workable()
         if not plans:
-            return self.store.log_round("work", True, "No plan to work yet.")
+            return self.store.log_round("work", True, "No plan has money or goods to work with yet.")
         plan = min(plans, key=lambda p: (p["last_worked"] or 0, p["slot"]))
         self.store.touch_plan(plan["id"])
         now, run = self.clock(), self.run()
@@ -1049,7 +1128,11 @@ class Million:
         lines = [f"Daily report, run {s['run']} month {s['month']}: {s['total']} of practice money "
                  f"({s['progress_percent']}% of $1 million). Catalog: {s['catalog']} proven way(s), "
                  f"{s['checking']} being checked."]
-        lines += [f"Plan {p['slot']}: {p['title']} - worth {p['value']} (given {p['given']})" for p in s["plans"]]
+        for t in s["tiers"]:
+            lines.append(f"Tier {t['tier']} ({t['rule']}): worth {t['value']}, given {t['given']}, "
+                         f"{t['plans']} of {SLOTS} plans.")
+            lines += [f"  Plan {p['slot']}: {p['title']} - worth {p['value']} (given {p['given']})"
+                      for p in s["plans"] if p["tier"] == t["tier"]]
         return ["\n".join(lines)]
 
     def status(self) -> dict:
@@ -1061,7 +1144,8 @@ class Million:
         for p in self.store.plans(run):
             value, given = self._plan_value(p), self.store.given(run, p["id"])
             held = self.store.holdings(p["id"], open_only=True)
-            plans.append({"slot": p["slot"], "id": p["id"], "title": p["title"], "proven": bool(p["proven"]),
+            plans.append({"slot": p["slot"], "tier": tier_of(p["slot"]), "id": p["id"], "title": p["title"],
+                          "proven": bool(p["proven"]),
                           "value": usd(value), "given": usd(given), "gain": usd(value - given),
                           "goods_held": len(held), "cash": usd(self.store.cash(run, p["id"]))})
         total = self.total(run)
@@ -1077,7 +1161,8 @@ class Million:
                                if started else None),
                 "pool": usd(self.store.cash(run, None)), "total": usd(total), "total_cents": total,
                 "goal": usd(GOAL_CENTS), "progress_percent": round(100 * max(total, 0) / GOAL_CENTS, 2),
-                "plans": plans, "free_slots": SLOTS - len(plans),
+                "plans": plans, "free_slots": ALL_SLOTS - len(plans),
+                "tiers": [self._tier_summary(t, run, now) for t in TIERS],
                 "catalog": len(self.store.ways(("proven",))), "checking": len(self.store.ways(("candidate",))),
                 "set_aside": len(self.store.ways(("blocked",))), "wins": self.store.get("wins", []),
                 "limits": self.profile()["limits"], "learning_next": self.store.get("focus", []),
@@ -1089,9 +1174,26 @@ class Million:
                 "recent": [r["summary"] for r in self.store.rounds(limit=6)], "problem": self.problem,
                 "money": "practice money, following real-world prices, fees and waiting times"}
 
+    def _tier_summary(self, tier: int, run: int, now: float) -> dict:
+        payments = self.store.grants(run, TIER_KIND[tier])
+        given, value = self.store.granted(run, TIER_KIND[tier]), self.tier_value(tier, run)
+        start = self.tier_start(tier)
+        return {"tier": tier, "rule": TIER_RULES[tier], "payments": payments, "given": usd(given),
+                "value": usd(value), "value_cents": value, "gain": usd(value - given), "gain_cents": value - given,
+                "return_percent": round(100 * (value - given) / given, 2) if given else None,
+                "progress_percent": round(100 * max(value, 0) / GOAL_CENTS, 2),
+                "pool": usd(self.store.cash(run, None, tier)), "plans": len(self.store.plans(run, tier=tier)),
+                "slots": f"{tier_slots(tier)[0]}-{tier_slots(tier)[-1]}",
+                "money_since": datetime.fromtimestamp(start).strftime("%b %d, %Y") if start else None,
+                "time_with_money": span(now - start) if start and now >= start else "not started",
+                "starts_in": span(start - now) if start and now < start else None}
+
     def _find_plan(self, which) -> dict:
         plans = self.store.plans(self.run())
-        text = str(which or "").strip().lower()
+        text = re.sub(r"\s+", " ", str(which or "").strip().lower())
+        m = re.fullmatch(r"(?:tier|t) ?([1-3])[ ,/-]*(?:plan|#)? ?([1-8])", text)
+        if m:  # "tier 2 plan 3" is the third plan of tier 2: slot 11
+            text = str(tier_slots(int(m.group(1)))[int(m.group(2)) - 1])
         for p in plans:
             if text in (str(p["slot"]), f"plan {p['slot']}", f"#{p['slot']}"):
                 return p
@@ -1114,14 +1216,64 @@ class Million:
                       **({"sold_for": usd(h["sale_cents"]), "sale_fees": usd(h["sale_costs_cents"]),
                           "sold_at": h["sell_url"]} if h["sold_at"] else {})}
                      for h in self.store.holdings(p["id"])]
-            out.append({"slot": p["slot"], "title": p["title"], "summary": p["summary"], "steps": p["steps"],
+            out.append({"slot": p["slot"], "tier": tier_of(p["slot"]), "tier_rule": TIER_RULES[tier_of(p["slot"])],
+                        "title": p["title"], "summary": p["summary"], "steps": p["steps"],
+                        "running_for": span(self.clock() - p["started_at"]),
                         "risks": p["risks"], "monthly_target": usd(p["monthly_target_cents"]),
                         "way": way["name"] if way else None, "proven_by_cases": way["cases"] if way else 0,
                         "your_idea": bool(way and way["owner"]), "best_states": _states_out(p["states"]),
                         "value": usd(self._plan_value(p)), "given": usd(self.store.given(p["run"], p["id"])),
                         "cash": usd(self.store.cash(p["run"], p["id"])), "goods": goods[-10:],
                         "recent": [r["summary"] for r in self.store.rounds(limit=5, plan_id=p["id"])]})
-        return {"plans": out, "free_slots": SLOTS - len(self.store.plans(self.run()))}
+        return {"plans": out, "free_slots": ALL_SLOTS - len(self.store.plans(self.run()))}
+
+    def leaderboard(self) -> dict:
+        """Every plan of this run (working and retired) and the 3 tiers, ranked by money made, with every detail
+        and how long each has run."""
+        run, now = self.run(), self.clock()
+        rows = []
+        for p in self.store.plans(run, status=None):
+            put_in, handed_back = self.store.moved(run, p["id"])
+            value, given = self._plan_value(p) + handed_back, put_in
+            sold = [h for h in self.store.holdings(p["id"]) if h["sold_at"] is not None]
+            results = [h["sale_cents"] - h["sale_costs_cents"] - (h["quantity"] * h["unit_cents"] + h["costs_cents"])
+                       for h in sold]
+            way = self.store.way(p["way_id"]) if p["way_id"] else None
+            end = p["retired_at"] or now
+            funded = self.store.funded_at(p["id"])
+            rows.append({
+                "slot": p["slot"], "tier": tier_of(p["slot"]), "title": p["title"],
+                "status": "working" if p["status"] == "active" else "retired",
+                "retired_why": p["retired_why"] or None, "way": way["name"] if way else None,
+                "proven_by_cases": way["cases"] if way else 0, "your_idea": bool(way and way["owner"]),
+                "given": usd(given), "value": usd(value), "gain": usd(value - given), "gain_cents": value - given,
+                "return_percent": round(100 * (value - given) / given, 2) if given else None,
+                "cash": usd(self.store.cash(run, p["id"])),
+                "buys": len(self.store.holdings(p["id"])), "sales": len(sold),
+                "goods_held": sum(1 for h in self.store.holdings(p["id"]) if h["sold_at"] is None),
+                "winning_sales": sum(1 for r in results if r >= 0), "losing_sales": sum(1 for r in results if r < 0),
+                "best_sale": usd(max(results)) if results else None,
+                "worst_sale": usd(min(results)) if results else None,
+                "monthly_target": usd(p["monthly_target_cents"]),
+                "best_states": [x["state"] for x in p["states"]],
+                "started": datetime.fromtimestamp(p["started_at"]).strftime("%b %d, %Y"),
+                "running_for": span(end - p["started_at"]),
+                "with_money_for": span(end - funded) if funded else "no money yet",
+                "last_trade": datetime.fromtimestamp(p["last_trade"]).strftime("%b %d, %Y") if p["last_trade"] else None,
+                "since_last_trade": span(now - p["last_trade"]) if p["last_trade"] else None,
+            })
+        rows.sort(key=lambda r: (r["status"] != "working", -r["gain_cents"],
+                                 -(r["return_percent"] if r["return_percent"] is not None else -1e9), r["slot"]))
+        for i, r in enumerate(rows, 1):
+            r["rank"] = i
+        tiers = sorted((self._tier_summary(t, run, now) for t in TIERS),
+                       key=lambda t: (-t["gain_cents"], t["tier"]))
+        for i, t in enumerate(tiers, 1):
+            t["rank"] = i
+        started = self.started_at()
+        return {"run": run, "run_started": datetime.fromtimestamp(started).strftime("%b %d, %Y") if started else None,
+                "run_length": span(now - started) if started else "not started", "tiers": tiers, "plans": rows,
+                "ranked_by": "money made (value now minus money given), then percent return; retired plans last"}
 
     def catalog(self, query: str = "") -> dict:
         """The proven ways, each with the sourced cases of people who reached $1 million."""
@@ -1180,18 +1332,21 @@ class Million:
                            "Compare goods: price things bought in other countries and sold in the USA (oil, gold "
                            "and whatever else it finds), shipped in or 1-2 pieces you carry back on a trip, after "
                            "shipping, duty, flights and fees, and rank them by profit.",
-                           f"Plan: write a business plan for each of the {SLOTS} slots from the best-proven ways.",
+                           f"Plan: write a business plan for each of the {SLOTS} slots of each tier ({ALL_SLOTS} "
+                           "in all) from the best-proven ways; each tier picks on its own.",
                            "Work a plan: search real prices, then buy, sell or hold with practice money."],
                 "money_rules": [f"Tier 1: {usd(GRANT_CENTS)} seed money at the start and each month for "
                                 f"{GRANT_MONTHS} months ({usd(GRANT_CENTS * GRANT_MONTHS)}).",
                                 f"Tier 2: after that, {usd(TIER2_CENTS)} every {TIER2_DAYS // 7} weeks, forever.",
                                 f"Tier 3: after tier 1 too, {usd(TIER3_CENTS)} twice a year (every 6 months), "
                                 "forever.",
+                                f"Each tier's money goes only to its own {SLOTS} plans (tier 1: plans 1-8, tier 2: "
+                                "9-16, tier 3: 17-24), so the leaderboard shows what each tier does on its own.",
                                 "Prices only from real pages it read, in US dollars; sale prices only from sold items.",
                                 "Every fee, shipping cost and tax is taken out, each from a real page.",
                                 f"Goods take {MIN_READY_DAYS}+ days to arrive, sale money {MIN_PAYOUT_DAYS}+ days.",
-                                f"A plan that loses half its money after {RETIRE_AFTER_DAYS} days or trades nothing "
-                                f"in {IDLE_RETIRE_DAYS} is retired and its lesson kept.",
+                                f"A plan that loses half its money after {RETIRE_AFTER_DAYS} days with money, or "
+                                f"trades nothing in {IDLE_RETIRE_DAYS}, is retired and its lesson kept.",
                                 "At $1 million in cash the run is recorded and it starts over."],
                 "never": "It never spends real money or opens accounts; it's practice for your real business."}
 

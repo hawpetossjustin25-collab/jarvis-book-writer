@@ -9,6 +9,7 @@ from typing import Optional
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
+from jarvis_books.assets3d.kit import AssetKit
 from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
 from jarvis_books.betting import BettingStore, Feeds, Simulator, Tracker, TrackerClock
 from jarvis_books.betting.feeds import ODDS_KEY_NAME
@@ -25,7 +26,7 @@ from jarvis_books.computer.files import Computer
 from jarvis_books.computer.terminal import Terminal
 from jarvis_books.computer.web import Web
 from jarvis_books.assistant import Assistant, ToolBox
-from jarvis_books.assistant.permissions import PermissionGate, level_of
+from jarvis_books.assistant.permissions import OPENCLAW as GATE_OPENCLAW, PermissionGate, level_of
 from jarvis_books.audio import Narrator
 from jarvis_books.audio.script import VoiceDirector
 from jarvis_books.audio.export import export_audiobook
@@ -36,8 +37,11 @@ from jarvis_books.phone import PhoneServer, Tunnel, URL_META, phone_line, phone_
 from jarvis_books.telegram import TelegramBridge, forget_bot_key, load_bot_key, save_bot_key
 from jarvis_books.voice.notes import VoiceNotes
 from jarvis_books.llm.brain import GEMINI, Brain
-from jarvis_books.telegram_relay import TelegramRelay
+from jarvis_books.telegram_relay import OPENCLAW, TelegramRelay
+from jarvis_books.openclaw.bridge import JarvisBridge, bridge_token
+from jarvis_books.openclaw.manager import OpenClawManager
 from jarvis_books.llm.keypool import KeyPool, PoolEngine
+from jarvis_books.llm.ergo import ErgoEngine, load_ergo_key, save_ergo_key
 from jarvis_books.llm.groq import CHAT_MODEL as GROQ_CHAT, RESEARCH_MODEL as GROQ_RESEARCH, GroqEngine, \
     GroqSearch, load_groq_key, save_groq_key
 from jarvis_books.llm.engine import AdaptiveLLMEngine
@@ -87,6 +91,7 @@ SCOUT_AUTOSTART = True  # the GitHub scout's daily scan (it waits 10 minutes aft
 LAB_AUTOSTART = True  # likewise for the Brain Lab's background rounds
 MATTER_AUTOSTART = True  # The Matter Compiler's world keeps the real clock's pace (40 s a game day)
 PHONE_AUTOSTART = True  # the phone app's server and secure link start with Jarvis
+OPENCLAW_AUTOSTART = True  # OpenClaw's gateway starts with Jarvis when it's installed and turned on
 NEXUS_API_AUTOSTART = True  # the NEXUS API listens on 127.0.0.1 only, behind bearer tokens
 COLLECTIVE_AUTOSTART = True  # this computer joins its own NEXUS Collective as a worker, within the owner's limits
 IDLE_S = 180  # the Brain Lab waits this long after the author's last message
@@ -120,7 +125,8 @@ class Studio:
         self.groq = GroqEngine(self._groq_key, GROQ_CHAT)
         self.keypool = KeyPool(self.home)
         self.pool = PoolEngine(self.keypool)
-        self.brain = Brain(self.engine, self.local, self.settings, groq=self.groq, pool=self.pool)
+        self.ergo = ErgoEngine(self._ergo_key)
+        self.brain = Brain(self.engine, self.local, self.settings, groq=self.groq, pool=self.pool, ergo=self.ergo)
         self.index = StoryIndex(self.library, self.engine)
         self.context = ContextBuilder(self.library, self.index)
         self.writer = BookWriter(self.library, self.brain, self.index, self.context)
@@ -215,6 +221,18 @@ class Studio:
                                        lambda: load_bot_key(self.home), planner=self.planner, voice=self.voice_notes,
                                        relay=self.telegram_relay)
         self.telegram_relay.bridge = self.telegram
+        # OpenClaw: runs on Ergo only and reaches Jarvis's tools through the bridge, with its own full-control
+        # switch; "OpenClaw ..." on Telegram goes to it.
+        self.gate.openclaw_control = lambda: self.settings()["openclaw_full_control"] == "1"
+        self.openclaw_bridge = JarvisBridge(self.tools, lambda: bridge_token(self.home), self.gate.openclaw_control)
+        self.openclaw = OpenClawManager(self.home, self._ergo_key, self.openclaw_bridge,
+                                    lambda: self.settings()["openclaw"] != "0")
+        self.telegram.openclaw = self.openclaw
+        self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source=GATE_OPENCLAW)
+        self.tools.openclaw = self.war_tools.openclaw = self.openclaw
+        from jarvis_books.steam.steamcmd import SteamCmd
+        self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
+        self.tools.openclaw_notify = self.war_tools.openclaw_notify = lambda text: self.telegram_relay.send_all(text, OPENCLAW)
         self.tools.planner = self.war_tools.planner = self.planner
         self.phone = PhoneServer(self.library, self.phone_assistant, self.gate, voice=self.voice_notes)
         self.tunnel = Tunnel(self.home / "bin", lambda: self.phone.port, on_url=self._on_phone_url)
@@ -232,10 +250,11 @@ class Studio:
                                      brain=self.brain, notes_dir=self.mirror_root / "_Research")
         self.researcher.backup = self.local
         self.researcher.cloud = GroqEngine(self._groq_key, GROQ_RESEARCH)
+        self.researcher.ergo = self.ergo
         self.research_clock = ResearchClock(self.researcher)
         self.tutor = Teacher(TutorStore(self.home), self.brain, self.web, self.researcher)
         self.tools.tutor = self.war_tools.tutor = self.tutor
-        self.million = Million(MillionStore(self.home), self.web, self.researcher._think, self.researcher,
+        self.million = Million(MillionStore(self.home), self.web, self.researcher.think_ergo_first, self.researcher,
                                notify=self.telegram.notify)
         self.million_clock = MillionClock(self.million, lambda: self.settings()["million"] != "0",
                                           lambda: 60 * float(self.settings()["million_pace"] or 15))
@@ -275,7 +294,9 @@ class Studio:
         self.agent_s = AgentSSession(self.home / "agent_s",
                                      lambda: AgentSConfig.from_pool(self.keypool, self.settings()))
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
-        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps()
+        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps(
+            games=lambda game: self.insaneprime.find_project(game).game_dir,
+            chosen=lambda app: self.insaneprime.settings()["tools"].get(app), kit=AssetKit(self.home))
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
         self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate
@@ -317,7 +338,8 @@ class Studio:
                 "wake_word": "1", "voice_helper": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
                 "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "million": "1", "million_pace": "15", "tool_brain": "1",
-                "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
+                "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1",
+                "openclaw": "1", "openclaw_full_control": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
         """Gemini looks at an image (LFM3 can't see, so this never falls back to it)."""
@@ -346,6 +368,9 @@ class Studio:
             self.nexus_api.start() if str(value) != "0" else self.nexus_api.stop()
         elif key == "collective":
             self._start_worker() if str(value) != "0" else self.nexus_collective.stop_local_worker()
+        elif key == "openclaw":
+            work = self.openclaw.autostart if str(value) != "0" else self._stop_openclaw
+            threading.Thread(target=work, name="jarvis-openclaw", daemon=True).start()
 
     # ---- lifecycle -------------------------------------------------------------------
     @staticmethod
@@ -407,6 +432,8 @@ class Studio:
             threading.Thread(target=self._start_worker, name="jarvis-collective", daemon=True).start()
         if PHONE_AUTOSTART and self.settings()["phone"] != "0":
             self._start_phone()
+        if OPENCLAW_AUTOSTART:
+            threading.Thread(target=self.openclaw.autostart, name="jarvis-openclaw", daemon=True).start()
         try:
             self._start_local()
         except Exception:
@@ -481,6 +508,12 @@ class Studio:
 
     def _groq_key(self) -> Optional[str]:
         return load_groq_key(self.home)
+
+    def _ergo_key(self) -> Optional[str]:
+        return load_ergo_key(self.home)
+
+    def set_ergo_key(self, key: str) -> None:
+        save_ergo_key(key, self.home)
 
     def add_llm_key(self, provider: str, key: str, label: str = "", account: str = "",
                     daily_limit: Optional[int] = None) -> dict:
@@ -661,8 +694,16 @@ class Studio:
         except Exception:
             log.exception("Collective worker start failed")
 
+    def _stop_openclaw(self) -> None:
+        try:
+            self.openclaw.stop()
+        except Exception:
+            log.exception("stopping OpenClaw failed")
+        self.openclaw_bridge.stop()
+
     def close(self) -> None:
         self._closing.set()
+        self._stop_openclaw()
         self.nexus_api.stop()
         self.nexus_hub.close()
         self.nexus_collective.close()

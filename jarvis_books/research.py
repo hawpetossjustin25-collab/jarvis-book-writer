@@ -120,6 +120,7 @@ class Researcher:
         self.local = local  # the model on this computer that researches for free (Qwen3-4B)
         self.backup = None  # the app's own local model (LFM3), when the research model isn't there
         self.cloud = None  # Groq's free cloud model: chosen in Settings, or the last resort when no local model runs
+        self.ergo = None  # Amazon Ergo 1.0 (paid, online): only when the author picks it, and for 2 a Million
         self.brain = brain  # Gemini first; used only when the author picks it in Settings
         self.clock = clock
         self.pause: Callable[[float], None] = time.sleep
@@ -131,7 +132,7 @@ class Researcher:
     # ---- thinking ---------------------------------------------------------------------
     def choice(self) -> str:
         c = self.settings().get("research_brain", "local")
-        return c if c in ("local", "groq", "gemini") else "local"
+        return c if c in ("local", "groq", "gemini", "ergo") else "local"
 
     def uses_gemini(self) -> bool:
         return self.choice() == "gemini"
@@ -140,13 +141,18 @@ class Researcher:
         req = LLMRequest(role="summarizer", system=system, instruction=ask, json_schema=schema, temperature=0.2,
                          purpose=purpose)
         if self.uses_gemini():
-            if self.brain is None:
+            # The main brain, unless Justin picked paid Ergo for chat: research set to Gemini then asks Gemini itself.
+            engine = self.brain
+            if engine is not None and getattr(engine, "primary", lambda: "")() == "ergo":
+                engine = engine.gemini
+            if engine is None:
                 raise LLMError("Gemini is not set up", kind="unavailable")
-            data = self.brain.generate(req).data
+            data = engine.generate(req).data
             self.problem = ""
             return data if isinstance(data, dict) else {}
         problems = []
-        chain = [self.cloud, self.local, self.backup] if self.choice() == "groq" else [self.local, self.backup, self.cloud]
+        chain = {"groq": [self.cloud, self.local, self.backup], "ergo": [self.ergo]  # Justin: no automatic fallback from Ergo
+                 }.get(self.choice(), [self.local, self.backup, self.cloud])
         first = next((e for e in chain if e is not None), None)
         for engine in chain:
             if engine is None:
@@ -167,6 +173,20 @@ class Researcher:
             return data if isinstance(data, dict) else {}
         raise LLMError("no free model can research right now: " + ("; ".join(problems) or "none set up"),
                        kind="unavailable")
+
+    def think_ergo_first(self, system: str, ask: str, schema: dict, purpose: str) -> dict:
+        """2 a Million's thinking: Ergo 1.0 whenever its key is saved, and only Ergo (Justin: no automatic fallback);
+        a round Ergo can't answer fails and 2 a Million tries again later. Without the key the research brain thinks."""
+        if self.ergo is None or not self.ergo.available:
+            return self._think(system, ask, schema, purpose)
+        req = LLMRequest(role="summarizer", system=system, instruction=ask, json_schema=schema, temperature=0.2,
+                         purpose=purpose)
+        try:
+            data = self.ergo.generate(req).data
+        except LLMError as exc:
+            self.problem = f"Ergo 1.0 can't answer right now ({exc})"[:300]
+            raise
+        return data if isinstance(data, dict) else {}
 
     def _generate(self, engine, req: LLMRequest):
         """Groq's free plan counts tokens per minute, and its web search alone uses most of a minute's share, so the
@@ -507,6 +527,8 @@ class Researcher:
             return "Gemini"
         if self.choice() == "groq" and self.cloud is not None:
             return f"Groq {self.cloud.model} (free online plan)"
+        if self.choice() == "ergo" and self.ergo is not None:
+            return f"Amazon Ergo 1.0 ({self.ergo.model}, paid, online)"
         return f"{self.local.model} on this computer (free)" if self.local is not None else "nothing set up"
 
     def status(self) -> dict:

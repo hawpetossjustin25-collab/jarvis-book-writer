@@ -2,8 +2,8 @@
 # Million database, locked with MILLION_SYNC_KEY because the repo is public). If Jarvis on the laptop isn't holding
 # it (no heartbeat for 75 minutes) and 2 a Million isn't turned off, it runs up to 4 rounds with the same engine and
 # rules, then saves the new state only if nobody saved since. Jarvis takes this copy when it next opens. The log
-# shows counts only. Secrets: MILLION_SYNC_KEY (needed), MILLION_GEMINI_KEY (2 a Million's own Gemini key, tried
-# first), GEMINI_API_KEY (+ _2), GROQ_API_KEY, TELEGRAM_BOT_TOKEN,
+# shows counts only. Secrets: MILLION_SYNC_KEY (needed), AWS_BEARER_TOKEN_BEDROCK (Amazon Ergo 1.0, tried first),
+# MILLION_GEMINI_KEY (2 a Million's own Gemini key), GEMINI_API_KEY (+ _2), GROQ_API_KEY, TELEGRAM_BOT_TOKEN,
 # TELEGRAM_OWNER_ID. Code: jarvis_books/million/cloud.py and sync.py.
 name: 2 a Million
 
@@ -49,6 +49,7 @@ jobs:
       - name: Run rounds
         env:
           MILLION_SYNC_KEY: ${{ secrets.MILLION_SYNC_KEY }}
+          AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}
           MILLION_GEMINI_KEY: ${{ secrets.MILLION_GEMINI_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}

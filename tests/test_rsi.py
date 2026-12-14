@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from rsi import config, engine, llm, scout
-from rsi.engine import DOC, EDIT, PICK, READ, REVIEW, Engine
+from rsi.engine import DOC, EDIT, EXPLAIN, PICK, PLAN_CHECK, READ, REVIEW, Engine
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,8 +39,9 @@ def repo(tmp_path):
 
 
 class FakeLLM:
-    def __init__(self, edits=(), reviews=(), pick=None, doc=None):
+    def __init__(self, edits=(), reviews=(), pick=None, doc=None, plan_checks=(), how=None):
         self.edits, self.reviews, self.pick, self.doc = list(edits), list(reviews), pick, doc
+        self.plan_checks, self.how = list(plan_checks), how
         self.prompts, self.log = [], [{"model": "gemini-test"}]
 
     def prompt_chars(self, share=0.5, cap=0):
@@ -60,9 +61,16 @@ class FakeLLM:
         if schema is REVIEW:
             return self.reviews.pop(0) if self.reviews else {"approve": True, "problems": []}
         if schema is DOC:
+            if isinstance(self.doc, list):
+                return self.doc.pop(0)
             return self.doc or {"title": "The task", "what": "What it is.", "structure": "app/calc.py",
                                 "rules": "Follow the style.", "stages": [{"name": "All of it", "build": "Build it.",
-                                                                          "files": ["app/calc.py"], "tests": "A test."}]}
+                                                                          "files": ["app/calc.py"], "tests": "A test.",
+                                                                          "todo": ["Write it", "Test it"]}]}
+        if schema is PLAN_CHECK:
+            return self.plan_checks.pop(0) if self.plan_checks else {"approve": True, "problems": []}
+        if schema is EXPLAIN:
+            return {"how": "Add the function in app/calc.py, then a pytest test for it." if self.how is None else self.how}
         raise AssertionError(schema)
 
 
@@ -484,8 +492,10 @@ def test_the_rsi_job_gets_both_gemini_keys():
 
 TWO_STAGES = {"title": "Subtraction and multiply", "what": "Calc gets sub, then mul.", "structure": "app/calc.py: sub, mul",
               "rules": "Pure functions with tests.", "stages": [
-                  {"name": "Subtraction", "build": "Add sub(a, b).", "files": ["app/calc.py"], "tests": "test_sub"},
-                  {"name": "Multiply", "build": "Add mul(a, b).", "files": ["app/calc.py"], "tests": "test_mul"}]}
+                  {"name": "Subtraction", "build": "Add sub(a, b).", "files": ["app/calc.py"], "tests": "test_sub",
+                   "todo": ["Write sub", "Test sub"]},
+                  {"name": "Multiply", "build": "Add mul(a, b).", "files": ["app/calc.py"], "tests": "test_mul",
+                   "todo": ["Write mul", "Test mul"]}]}
 MUL_OK = {"summary": "Add multiply", "files": [
     {"path": "app/calc.py", "content": "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n\n\n"
                                        "def mul(a, b):\n    return a * b\n"},
@@ -634,3 +644,174 @@ def test_ideas_keep_taking_turns_with_scouting_after_fifty_rounds(repo, tmp_path
     assert called == []  # round 51 is odd: Gemini's own idea, not GitHub scouting
     saved = json.loads(state.read_text())
     assert saved["rounds"] == 52 and len(saved["runs"]) == 50
+
+
+def _ergo_http(*replies):
+    calls = []
+
+    def http(method, url, body, headers):
+        calls.append({"method": method, "url": url, "body": body, "headers": headers})
+        status, content = replies[len(calls) - 1]
+        if status != 200:
+            return status, json.dumps({"error": {"message": content}}).encode()
+        return 200, json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+    return http, calls
+
+
+def test_ergo_writes_json_in_us_east_2_with_the_schema_and_rereads_a_bad_answer():
+    http, calls = _ergo_http((200, "not json"), (200, '{"goal": "Add sub", "why": "asked"}'))
+    e = llm.Ergo("ABSK-k", http=http, sleep=lambda s: None)
+    assert e.json("sys", "pick", PICK) == {"goal": "Add sub", "why": "asked"}
+    first = calls[0]
+    assert first["url"] == llm.ERGO_URL and "us-east-2" in first["url"] and "ABSK-k" not in first["url"]
+    assert first["headers"]["Authorization"] == "Bearer ABSK-k" and first["body"]["model"] == "us.amazon.ergo-1.0"
+    assert '"type": "object"' in first["body"]["messages"][0]["content"]
+    assert first["body"]["response_format"] == {"type": "json_object"} and e.calls == 2
+    assert e.prompt_chars() == llm.ERGO_INPUT_TOKENS * llm.CHARS_PER_TOKEN // 2 and e.log[0]["model"] == e.model.name
+    http, _ = _ergo_http((200, '{"goal": "x"}'), (200, '{"why": "y"}'))
+    with pytest.raises(llm.LLMError) as err:
+        llm.Ergo("k", http=http).json("s", "p", PICK)  # "why" and "goal" are required
+    assert err.value.kind == "bad"
+    http, calls = _ergo_http((200, '{"approve": "false", "problems": []}'), (200, '{"approve": false, "problems": []}'))
+    assert llm.Ergo("k", http=http).json("s", "p", REVIEW) == {"approve": False, "problems": []} and len(calls) == 2
+    assert not llm.fits({"files": [{"path": "a"}], "summary": "s"}, EDIT)
+    assert not llm.fits({"approve": 1, "problems": []}, REVIEW) and llm.fits({"read": ["a"]}, READ)
+
+
+def test_ergo_refusals_throttling_long_prompts_and_its_call_budget():
+    http, _ = _ergo_http((403, "explicit deny in a service control policy"))
+    with pytest.raises(llm.LLMError) as err:
+        llm.Ergo("k", http=http).json("s", "p", PICK)
+    assert err.value.kind == "off" and "AWS_BEARER_TOKEN_BEDROCK" in str(err.value)
+    http, _ = _ergo_http((429, "slow down"))
+    with pytest.raises(llm.LLMError) as err:
+        llm.Ergo("k", http=http).json("s", "p", PICK)
+    assert err.value.kind == "quota"
+    http, calls = _ergo_http((400, "Your input exceeds the context window"), (200, '{"goal": "g", "why": "w"}'))
+    e = llm.Ergo("k", http=http)
+    assert e.json("s", "p", PICK)["goal"] == "g" and e.model.input_tokens == llm.ERGO_INPUT_TOKENS // 2
+    http, calls = _ergo_http((503, "busy"), (503, "busy"), (503, "busy"))
+    with pytest.raises(llm.LLMError) as err:
+        llm.Ergo("k", http=http, sleep=lambda s: None).json("s", "p", PICK)
+    assert err.value.kind == "down" and len(calls) == 3
+    http, _ = _ergo_http((200, '{"goal": "g", "why": "w"}'))
+    with pytest.raises(llm.LLMError) as err:
+        llm.Ergo("k", http=http, max_calls=0).json("s", "p", PICK)
+    assert err.value.kind == "budget"
+    with pytest.raises(llm.LLMError):
+        llm.Ergo(" ")
+
+
+def test_the_rsi_writes_with_ergo_when_its_secret_is_set_and_never_falls_back(tmp_path, monkeypatch):
+    from rsi import __main__ as cli
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".rsi.json").write_text(json.dumps({"product": "p", "description": "d", "test_command": ["x"]}))
+    monkeypatch.setattr(config, "runs_today", lambda cfg: (True, ""))
+    monkeypatch.setattr(llm, "Gemini", lambda *a, **kw: pytest.fail("Gemini was used with an Ergo key set"))
+    used = {}
+
+    class Ran:
+        def __init__(self, root, cfg, brain, finder, repo, state):
+            used["brain"] = brain
+
+        def run(self):
+            return engine.Outcome("nothing", reason="done")
+    monkeypatch.setattr(cli, "Engine", Ran)
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "ABSK-k")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert cli.main(["--root", str(root), "--report", str(tmp_path / "r.json"), "--state", str(tmp_path / "s")]) == 0
+    assert isinstance(used["brain"], llm.Ergo)
+    assert engine.SCRUB.search("AWS_BEARER_TOKEN_BEDROCK")  # code under test never sees it
+
+
+def test_the_whole_plan_is_reviewed_and_explained_before_any_code(repo, tmp_path):
+    doc = {**TWO_STAGES, "stages": [{**TWO_STAGES["stages"][0], "todo": ["Write sub(a, b)", "Test sub"]},
+                                    TWO_STAGES["stages"][1]]}
+    fake = FakeLLM([SUB_OK], doc=doc, plan_checks=[{"approve": False, "problems": ["Stage 1 forgets negative numbers"]}],
+                   how="sub(a, b) -> a - b in app/calc.py; test_sub checks 5 - 7 == -2.")
+    out = make(repo, fake, tmp_path).run()
+    order = [s for s, _ in fake.prompts]
+    # deep doc, whole-plan review (refused), deep doc again with the problem, review (approved), then explain, then code
+    assert order[:4] == [DOC, PLAN_CHECK, DOC, PLAN_CHECK]
+    assert order.index(PLAN_CHECK) < order.index(EXPLAIN) < order.index(EDIT)
+    rewrite = [p for s, p in fake.prompts if s is DOC][1]
+    assert "Stage 1 forgets negative numbers" in rewrite and "Write the whole deep doc again" in rewrite
+    assert "That deep doc:" in rewrite and "- [ ] **Stage 1: Subtraction**" in rewrite  # the rejected plan itself
+    assert "## Code structure" in [p for s, p in fake.prompts if s is PLAN_CHECK][0]
+    assert "Before writing any code, explain to yourself what stage 1" in [p for s, p in fake.prompts if s is EXPLAIN][0]
+    assert "test_sub checks 5 - 7 == -2" in [p for s, p in fake.prompts if s is EDIT][0]
+    assert "How it was to be built: sub(a, b) -> a - b" in [p for s, p in fake.prompts if s is REVIEW][0]
+    assert out.result == "shipped"
+    [md] = list((repo / "docs" / "rsi").glob("goal-*.md"))
+    text = md.read_text()
+    assert "## Whole-plan review" in text and "- Fixed before any code: Stage 1 forgets negative numbers" in text
+    assert "  - To do:\n    - [x] Write sub(a, b)\n    - [x] Test sub" in text
+    assert "  - How it's built in code: sub(a, b) -> a - b" in text
+    assert "- [ ] **Stage 2: Multiply**" in text
+    # an earlier stage's explanation stays in the doc but isn't fed back to the model as the next stage's plan
+    fake2 = FakeLLM([MUL_OK], how="mul(a, b) -> a * b; test_mul checks 2 * 3 == 6.")
+    assert make(repo, fake2, tmp_path).run().result == "shipped"
+    later = [p for s, p in fake2.prompts if s is EDIT][0]
+    assert "test_sub checks 5 - 7" not in later and "test_mul checks 2 * 3 == 6" in later
+    text = md.read_text()
+    assert "test_sub checks 5 - 7 == -2" in text and "test_mul checks 2 * 3 == 6" in text
+
+
+def test_a_plan_that_keeps_failing_its_review_writes_no_code(repo, tmp_path):
+    bad = {"approve": False, "problems": ["It doesn't do what was asked"]}
+    fake = FakeLLM([SUB_OK], plan_checks=[bad, bad, bad])
+    out = make(repo, fake, tmp_path).run()
+    order = [s for s, _ in fake.prompts]
+    assert order.count(DOC) == 3 and EXPLAIN not in order and EDIT not in order
+    assert out.result == "failed" and "whole-plan review" in out.reason and "doesn't do what was asked" in out.reason
+    assert not (repo / "docs" / "rsi").exists() and "def sub" not in (repo / "app" / "calc.py").read_text()
+
+
+def test_an_approval_with_problems_still_counts_as_not_ready(repo, tmp_path):
+    fake = FakeLLM([SUB_OK], plan_checks=[{"approve": True, "problems": ["No test for stage 1"]}])
+    assert make(repo, fake, tmp_path).run().result == "shipped"
+    assert [s for s, _ in fake.prompts].count(DOC) == 2
+    [md] = list((repo / "docs" / "rsi").glob("goal-*.md"))
+    assert "Fixed before any code: No test for stage 1" in md.read_text()
+
+
+def test_an_empty_explanation_stops_before_any_code(repo, tmp_path):
+    fake = FakeLLM([SUB_OK], how="   ")
+    out = make(repo, fake, tmp_path).run()
+    assert out.result == "blocked" and "explanation" in out.reason and EDIT not in [s for s, _ in fake.prompts]
+
+
+def test_an_older_deep_doc_without_todos_or_review_still_builds(repo, tmp_path):
+    eng = make(repo, FakeLLM(), tmp_path)
+    cid = [c.id for c in eng.candidates((0, ""))][0]
+    old = {**TWO_STAGES, "id": cid, "goal": "Add subtraction", "done": 0,
+           "stages": [{k: v for k, v in st.items() if k != "todo"} for st in TWO_STAGES["stages"]]}
+    (repo / "docs" / "rsi").mkdir(parents=True)
+    (repo / eng.doc_path(cid)).write_text(eng.render_doc(old))
+    sh(repo, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+    sh(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old doc")
+    fake = FakeLLM([SUB_OK])
+    out = make(repo, fake, tmp_path).run()
+    assert not any(s is DOC or s is PLAN_CHECK for s, _ in fake.prompts)  # PLAN_CHECK == REVIEW, so `is`
+    assert out.result == "shipped" and out.candidate["stage"] == "1 of 2"
+    text = (repo / eng.doc_path(cid)).read_text()
+    assert "## Whole-plan review" not in text and "How it's built in code:" in text
+
+
+def test_a_stage_without_a_to_do_list_is_sent_back_without_asking_the_reviewer(repo, tmp_path):
+    bare = {**TWO_STAGES, "stages": [{**TWO_STAGES["stages"][0], "todo": []}, TWO_STAGES["stages"][1]]}
+    fake = FakeLLM([SUB_OK], doc=[bare, TWO_STAGES])
+    assert make(repo, fake, tmp_path).run().result == "shipped"
+    order = [s for s, _ in fake.prompts]
+    assert order[:3] == [DOC, DOC, PLAN_CHECK] and sum(s is PLAN_CHECK for s in order) == 1
+    assert "Stage 1 (Subtraction) has no to-do list" in [p for s, p in fake.prompts if s is DOC][1]
+
+
+def test_a_plan_that_never_gets_its_to_do_lists_writes_no_code(repo, tmp_path):
+    bare = {**TWO_STAGES, "stages": [{**TWO_STAGES["stages"][0], "todo": []}, TWO_STAGES["stages"][1]]}
+    fake2 = FakeLLM([SUB_OK], doc=[bare, bare, bare])
+    out = make(repo, fake2, tmp_path).run()
+    assert out.result == "failed" and "no to-do list" in out.reason
+    assert not any(s is PLAN_CHECK or s is EDIT for s, _ in fake2.prompts)

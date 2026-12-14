@@ -45,7 +45,7 @@ def test_streamed_answer_is_joined_with_its_tool_calls_and_timings():
     resp = Resp([{"message": {"content": '{"a"'}}, {"message": {"content": ": 1}"}},
                  {"message": {"tool_calls": [{"function": {"name": "f", "arguments": {}}}]}}, DONE])
     session = Session(resp)
-    body = OllamaClient(session=session, launcher=lambda: False).chat({"model": "m"}, timeout=7200, idle_s=900)
+    body = OllamaClient(session=session, launcher=lambda: False, room_probe=lambda: (None, None)).chat({"model": "m"}, timeout=7200, idle_s=900)
     call = session.calls[0]
     assert call["stream"] and call["json"]["stream"] is True and call["timeout"] == (10, 900)
     assert body["message"]["content"] == '{"a": 1}'
@@ -55,26 +55,26 @@ def test_streamed_answer_is_joined_with_its_tool_calls_and_timings():
 
 def test_a_model_that_goes_quiet_is_reported_as_too_slow_not_crashed():
     resp = Resp([{"message": {"content": "x"}}, DONE], fail_after=1)
-    client = OllamaClient(session=Session(resp), launcher=lambda: False)
+    client = OllamaClient(session=Session(resp), launcher=lambda: False, room_probe=lambda: (None, None))
     with pytest.raises(LLMError, match="took too long.*nothing new for 15 min") as err:
         client.chat({"model": "m"}, timeout=7200, idle_s=900)
     assert err.value.kind == "network" and resp.closed
 
 
 def test_an_answer_cut_off_before_done_or_past_the_cap_is_an_error(monkeypatch):
-    client = OllamaClient(session=Session(Resp([{"message": {"content": "half"}}])), launcher=lambda: False)
+    client = OllamaClient(session=Session(Resp([{"message": {"content": "half"}}])), launcher=lambda: False, room_probe=lambda: (None, None))
     with pytest.raises(LLMError, match="stopped before finishing"):
         client.chat({"model": "m"}, timeout=60, idle_s=30)
     clock = iter([0.0, 100.0, 200.0])
     monkeypatch.setattr(local.time, "monotonic", lambda: next(clock))
-    client = OllamaClient(session=Session(Resp([{"message": {"content": "a"}}, DONE])), launcher=lambda: False)
+    client = OllamaClient(session=Session(Resp([{"message": {"content": "a"}}, DONE])), launcher=lambda: False, room_probe=lambda: (None, None))
     with pytest.raises(LLMError, match="took too long"):
         client.chat({"model": "m"}, timeout=50, idle_s=30)
 
 
 def test_ollama_errors_mid_stream_are_raised():
     client = OllamaClient(session=Session(Resp([{"error": "model runner has unexpectedly stopped"}])),
-                          launcher=lambda: False)
+                          launcher=lambda: False, room_probe=lambda: (None, None))
     with pytest.raises(LLMError, match="unexpectedly stopped"):
         client.chat({"model": "m"}, timeout=60, idle_s=30)
 
@@ -84,7 +84,7 @@ def test_plain_chat_still_waits_for_one_whole_answer():
         def json(self):
             return DONE
     session = Session(Plain([]))
-    assert OllamaClient(session=session, launcher=lambda: False).chat({"model": "m"}, timeout=5) == DONE
+    assert OllamaClient(session=session, launcher=lambda: False, room_probe=lambda: (None, None)).chat({"model": "m"}, timeout=5) == DONE
     assert session.calls[0]["json"]["stream"] is False and session.calls[0]["timeout"] == 5
 
 

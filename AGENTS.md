@@ -74,6 +74,13 @@ tests/          pytest suite (fake Gemini in tests/fakes.py, runs offline)
 - **Qwen3-4B** on the laptop: the researcher's default brain, and it writes upgrades after Gemini has been out for
   2 hours (`FALLBACK_AFTER_S` in `upgrade.py`).
 - **LFM3** on the laptop: last-resort backup.
+- **Amazon Ergo 1.0** (`llm/ergo.py`, paid per token, Justin's Bedrock API key sealed as `ergo.key`, or
+  `AWS_BEARER_TOKEN_BEDROCK`): Bedrock's OpenAI-style endpoint in **us-east-2 only** (his AWS organization's policy
+  refuses bearer keys in other regions), model `us.amazon.ergo-1.0`, tools and JSON work, `/models` is 404. Context is
+  at least 1M tokens; requests use a fifth and halve on "context window". It answers only when picked (brain `ergo`,
+  research_brain `ergo`) and then alone: it is never anyone's automatic stand-in and nothing stands in for it (Justin:
+  no automatic fallback). 2 a Million thinks with only Ergo whenever the key is saved (`Researcher.think_ergo_first`);
+  a round Ergo can't answer fails and is retried later. Tests: tests/test_ergo.py.
 
 ## Done and tested on the laptop
 
@@ -95,6 +102,15 @@ window's own switch. Yes/no questions also pop up by the clock while hidden. Voi
 `--replace` so the fresh copy takes over. `autostart.py` writes the per-user Run key (`JarvisVoice`): pythonw runs `jarvis_books_voice.pyw` in the app
 folder, which starts `--background` (no admin; a file keeps the entry under Windows' 260-character limit). Only the
 real app changes it, never tests. Install scripts stop Jarvis by matching `*jarvis_books*`. Tests: tests/test_voice_helper.py.
+
+Freezes on the laptop: every Ollama call goes through `OllamaClient` (`llm/local.py`). It refuses to load a model
+that doesn't fit in the RAM and commit (RAM + page file) free right now plus `LOAD_HEADROOM` (kind `unavailable`;
+a model already in memory keeps answering), and `RunnerPriority` puts Ollama's server and runners below normal
+priority (Jarvis also starts Ollama that way): on the 2-core laptop a runner at normal priority paging memory
+stalled the whole computer for 25-60 s. `watchdog.py` says when all of Jarvis was paused, not just the window,
+and logs slow Python garbage collections. The mic watchdog reads sound waiting unread, ignores checks that ran
+late and backs off on a quiet mic instead of reopening it every few seconds. Tests: tests/test_ollama_memory.py,
+tests/test_watchdog.py.
 
 ## InsanePrime (game studio tab)
 
@@ -156,6 +172,9 @@ none. Each task (`agent_s_task`, System level) waits for one yes unless Full con
 /bin/bash code runner (Git Bash, else PowerShell), its Mac/Linux-only yes/no dialog, and the Win+D app switch.
 It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1-mini`, grounding
 `bytedance/ui-tars-1.5-7b`; settings `agent_s_model`, `agent_s_ground_model`). Tests: tests/test_agent_s.py.
+`switch_assistant` also takes `openclaw`: the chat then goes to `OpenClawManager.ask` (one session per chat channel)
+and voice is told to use `openclaw_task` (`OPENCLAW_NOTE`), until "back to Jarvis". Agent S can't think with Ergo:
+Ergo 1.0 answers `Model does not support Image modality` to a picture.
 
 ## Agent S, the Game Studio apps and self-fixing
 
@@ -170,7 +189,9 @@ It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1
   per app and topic are in `studio_apps/guides/*.md`; `agent_s_context(task)` puts the API and guide in front of
   Agent S tasks that name an app. Command line: `python -m jarvis_books.studio_apps <call> '<json args>'`.
   Apps are found via `JARVIS_GODOT`/`JARVIS_BLENDER`/`JARVIS_KRITA`/`JARVIS_MATERIAL_MAKER`, PATH, then
-  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Reads are free,
+  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Every call on a game's files (`GAME_CALLS`: godot_*, blender_*, krita_export,
+  material_maker_export, studio_open) also takes `game`: an InsanePrime game's name (through `StudioHub.find_project`)
+  or folder, or any folder with project.godot; relative paths are then inside that game's Godot project. Reads are free,
   changes need a yes, running code inside Godot or Blender is System. Material Maker needs a GPU (Vulkan or
   OpenGL 3); on a headless machine its export fails and says so. Tests: tests/test_studio_apps.py (real Godot
   and Blender runs where installed).
@@ -231,7 +252,13 @@ NEXUS bot on Telegram, voice and the phone use the same tools). Its own `JarvisB
 would (voice, Brain Lab) or is mid-round; it thinks with the researcher's brain (`Researcher._think`) and reads
 pages with `Web.research` plus the researcher's saved notes. Rounds take turns: discover ways to $1 million
 (countries x angles, or what Justin asked it to learn), verify a way (a case counts only if its page says a
-million; 3 cases on different websites = proven, the catalog), write a plan into one of 8 slots, or work a plan.
+million; 3 cases on different websites = proven, the catalog), write a plan into a free slot, or work a plan.
+Each money tier has its own 8 plan slots (tier 1: 1-8, tier 2: 9-16, tier 3: 17-24; `store.tier_of`), filled tier 1
+first; each tier picks ways on its own (the same way can run in all 3) and its money goes only to its own plans
+(ledger column `tier`, a pool per tier, `_share_pool` per tier), so each tier's results stand alone. A plan is
+judged (retire after 30 days, idle 45) only from when its tier first gave it money (`funded_at`), and only plans with
+cash or goods get work turns. `leaderboard()` (Leaderboard page, `million_leaderboard`) ranks the tiers and every plan
+by money made with all details and time lengths (`span`).
 Practice money only, with real-money rules in code: tier 1 is $5,000 seed at the start and each calendar month
 for 4 months (ledger kind `grant`); tier 2 is $2,000 every 14 days forever from the end of tier 1 (`grant2`,
 `tier2_due`); tier 3 is $10,000 every 6 calendar months forever from the end of tier 1 (`grant3`, `tier3_due`);
@@ -256,11 +283,88 @@ GitHub copy (keeps going with the laptop off): `million/sync.py` + `million/clou
 so nobody overwrites work they didn't read. Jarvis (`MillionSyncClock`, autostart `MILLION_SYNC_AUTOSTART`) reads
 it at start (rounds wait for that), saves every 30 minutes as holder "laptop", and lets go ("none") at shutdown; a
 turned-off 2 a Million is saved as paused. The hourly job runs up to 4 rounds only when the laptop's heartbeat is
-older than 75 minutes, thinks with Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
+older than 75 minutes, thinks with Ergo 1.0 alone when `AWS_BEARER_TOKEN_BEDROCK` is set, else Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
 and its log shows counts only. If both sides did rounds, the copy with more rounds wins and the other is kept in
 `JarvisBooks\million_sync`. One-time setup on the laptop (needs a GitHub login in Git Credential Manager and `gh`):
 `python -m jarvis_books.million.sync setup` sets the secrets. Tests: tests/test_million.py,
 tests/test_million_sync.py (a local bare git repo), tests/test_gui.py.
+
+## VS Code: the Ergo chat opens at start
+
+`vscode/jarvis-ergo-chat/` is a small VS Code extension (plain JavaScript, no dependencies) that opens Cline's chat,
+set up to use only Amazon Ergo 1.0, with the cursor in its message box every time VS Code starts
+(`onStartupFinished`; `claude-dev.SidebarProvider.focus`, then `cline.focusChatInput`, tried again while the
+webview isn't ready). "Jarvis: Open Ergo chat" opens it again; setting `jarvisErgoChat.openOnStartup` turns it off.
+It writes to the "Jarvis Ergo chat" output channel. Build: `npx @vscode/vsce package --no-dependencies` in that
+folder; install: `code --install-extension <vsix> --force`. Tests: `node --test` there, run by
+tests/test_vscode_ergo_chat.py (skips without Node.js).
+
+## OpenClaw
+
+Justin calls it **Zubzero Studio**, the game maker of his business **Zubzero Games** (`openclaw.NAME`, `openclaw.BUSINESS`):
+every message, the tab, the chat switch and Telegram ("Zubzero ...", "OpenClaw ..." still works) use that name;
+the code, the installed program and its settings keep the name OpenClaw.
+
+`jarvis_books/openclaw/` runs OpenClaw (v2026.12.11, MIT) inside Jarvis (deep doc: `docs/openclaw/deep-doc.md`). It
+replaced Hermes Agent because it used about a third fewer Ergo tokens on the same jobs (measured: 7,020 vs 10,800
+for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses about 1.5 GB of memory (Hermes: 330 MB).
+- **Bridge** (`bridge.py`): an MCP server (Streamable HTTP, JSON-RPC) on 127.0.0.1:8771/mcp, bearer token sealed in
+  `JarvisBooks\openclaw_bridge.key`, local `Host`/`Origin` only, exclusive port on Windows. Three tools instead of all
+  ~360 schemas: `jarvis_overview`, `jarvis_find_tools`, `jarvis_use` (runs `ToolBox.call(..., source="openclaw")`, so
+  validation, the plan gate, the yes/no gate and the catastrophic refusals stay). `openclaw_*` tools are hidden from it.
+- **Full control**: setting `openclaw_full_control` (default on) makes `PermissionGate.decide` auto-approve calls whose
+  source is `openclaw`; `ALWAYS_ASK` tools still ask.
+- **Manager** (`manager.py`): everything is in `JarvisBooks\openclaw` (`OPENCLAW_HOME`, `OPENCLAW_STATE_DIR`,
+  `OPENCLAW_CONFIG_PATH` = `openclaw.json`). `configure()` rewrites at every start: the `ergo` provider (Ergo's
+  OpenAI-style endpoint, `openai-completions`, key `${ERGO_API_KEY}`) as the only provider, `fallbacks: []`, the gateway
+  on loopback port 18799 with token auth and `chatCompletions` on, the `jarvis` MCP server, `skipBootstrap`, memory
+  dreaming off, Telegram channel removed, and OpenClaw's own tools denied (`tools.exec.mode: deny`, `tools.deny`:
+  runtime, fs, automation incl. its self-settings tool, ui, nodes, github, messaging, media), so it acts only through
+  Jarvis. The workspace `AGENTS.md` is the guide (`guide.py`). Keys go only in the gateway's environment
+  (`ERGO_API_KEY`, `OPENCLAW_GATEWAY_TOKEN` sealed in `openclaw_gateway.key`, `JARVIS_BRIDGE_TOKEN`); Telegram, other
+  model keys and other `OPENCLAW_*` settings are removed. The gateway (`openclaw gateway run`) runs hidden at
+  below-normal priority, only a gateway Jarvis started (its pid) gets the token, and it stops with Jarvis. Install
+  (Windows): Node.js 24.24.0 zip checked against nodejs.org's SHASUMS256 into `openclaw\node`, then
+  `npm install --global --prefix openclaw\npm openclaw@2026.12.11`; Jarvis runs `node.exe ...\openclaw.mjs`.
+  `JARVIS_OPENCLAW` overrides. Setting `openclaw` (default on) starts it with Jarvis (`OPENCLAW_AUTOSTART`, off in tests).
+  Chat: `POST /v1/chat/completions`, model `openclaw/default`, `user` = `jarvis-<channel>` keeps each conversation.
+- **Telegram**: "OpenClaw ..." (or "open claw ..."), "switch to OpenClaw" or a reply to an [OpenClaw] message go to it
+  in the same bot chat (`telegram_relay.OPENCLAW`); the answer comes from a worker thread, split to Telegram's size.
+- **Jarvis to OpenClaw**: tools `openclaw_status` (Read), `openclaw_task` (System, a background job whose answer also
+  goes on Telegram) and `openclaw_setup` (System). Tab "OpenClaw" (`ui/openclaw_tab.py`). Tests: tests/test_openclaw.py.
+- **RSI**: `manager.py` and `bridge.py` are protected in `.rsi.json`; a goal asks the RSI to make OpenClaw use Jarvis
+  in fewer steps and tokens.
+
+## OpenClaw makes games
+
+`openclaw/games.py` (deep doc `docs/openclaw/game-making-deep-doc.md`): "make me a ... game" (`is_new_game`) to
+OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
+job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
+design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
+(headless Godot) with up to `MAX_FIXES` fix turns. A change to a game ("make the snails faster") stays one normal
+turn. Tests: tests/test_openclaw_games.py (one real Godot check).
+
+## Free pictures and 3D assets
+
+`jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into
+`JarvisBooks\assets3d` stable-diffusion.cpp (CPU build) + SDXS-512 for pictures and TripoSR (code, weights and DINO's
+config, all pinned with SHA-256 in `pins.py`) in its own venv with CPU PyTorch. `worker.py` runs in that venv
+(TripoSR -> Y-up .glb with vertex colours; heightmap + texture -> terrain .glb); it replaces torchmcubes with
+scikit-image and rembg with a plain-background flood fill. Studio calls `assets_status` (Read), `assets_install`
+(System), `image_make`/`model_from_image`/`asset_make`/`terrain_make` (Change, take `game`); every made file is
+logged in `ai_assets.jsonl` in the Godot project for Valve's AI question. GameBuild's stage "assets" uses them by
+itself. `JARVIS_SD_CLI` / `JARVIS_ASSETS_PYTHON` point at other copies. Tests: tests/test_assets3d.py (real tests run
+with `JARVIS_SD_CLI`, `JARVIS_TEST_SDXS`, `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
+
+## Steam
+
+`jarvis_books/steam/` + `assistant/steam_tools.py` (deep doc `docs/openclaw/steam-publishing-deep-doc.md`).
+`steam_setup` saves a game's App ID, Windows depot, build account name and beta branch in `notes/steam.json` (no
+password). `steam_install` puts Valve's SteamCMD in `JarvisBooks\steamcmd` (Valve signature checked on Windows);
+`steam_signin` opens its window so Justin types the password and Steam Guard code himself; `steam_upload` (Outside
+world) exports `exports/steam/windows/<Game>.exe`, writes `app_build_<AppID>.vdf` and runs
+`+run_app_build`, live on the beta branch only (Valve forbids setting the default branch live from a script).
+The Steamworks account, the $100 fee, store review and the Release button are Justin's. Tests: tests/test_steam.py.
 
 ## Unfinished
 
@@ -299,11 +403,14 @@ tests/test_million_sync.py (a local bare git repo), tests/test_gui.py.
 - **RSI** (`rsi/`, settings `.rsi.json`, workflow `.github/workflows/jarvis-rsi.yml`): the same engine as InsanePrime's
   (keep the two copies in step). Every 4 hours on Saturday and Sunday (America/Chicago; InsanePrime has the Gemini keys
   on weekdays) it picks one improvement (a failing suite first, then Justin's open issues labelled `rsi`, then
-  `.rsi.json` goals, then ideas from GitHub projects), writes a deep doc first, builds it, runs the full Windows suite
+  `.rsi.json` goals, then ideas from GitHub projects), writes a deep doc first (stages with to-do lists; the whole
+  plan is reviewed and rewritten until it's ready, and before coding a stage the model explains how it's built in
+  code, saved in the doc), builds it, runs the full Windows suite
   and repairs until it passes, gates it (protected files, no tests removed, a new test, secrets) and has a second
   review. `improve` has read access only; `verify` reruns the suite with no secrets; `ship` pushes the one commit if
   main hasn't moved and starts `insaneprime-updates.yml`, which publishes the preview update. Code is copied only
-  from permissive licences, with notices. Needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
+  from permissive licences, with notices. Writes with Amazon Ergo 1.0 (`rsi.llm.Ergo`) when the
+  `AWS_BEARER_TOKEN_BEDROCK` secret is set, never falling back to Gemini; otherwise needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
 - **Suggestions** (`suggestions.py`, tools `rsi_suggest` (Outside world, waits for a yes), `rsi_suggestions`,
   `rsi_sign_in` in `assistant/suggestion_tools.py`): "suggest to your self-improver: ..." files an `rsi` issue as
   Justin through Git Credential Manager; offline ones are kept in `JarvisBooks\suggestions.json` and sent later.

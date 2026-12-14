@@ -4,7 +4,7 @@
 # runs the full suite again before publishing the release that installed copies update to. A run that can't pass
 # pushes nothing. The code Gemini writes only runs in jobs that can't write to the repository: `improve` (read
 # token, Gemini key) builds it, `verify` (no secrets) runs the full suite on it again, and only `ship`, which runs
-# nothing from the commit (git only), may push. Needs the GEMINI_API_KEY repository secret (GEMINI_API_KEY_2 optional); works on the .rsi.json days only. Settings: .rsi.json; history: .rsi/history.jsonl.
+# nothing from the commit (git only), may push. Writes with Amazon Ergo 1.0 when the AWS_BEARER_TOKEN_BEDROCK secret is set, else needs the GEMINI_API_KEY repository secret (GEMINI_API_KEY_2 optional); works on the .rsi.json days only. Settings: .rsi.json; history: .rsi/history.jsonl.
 name: Jarvis RSI
 
 on:
@@ -68,6 +68,7 @@ jobs:
         id: rsi
         shell: bash
         env:
+          AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
           GITHUB_TOKEN: ${{ github.token }}
