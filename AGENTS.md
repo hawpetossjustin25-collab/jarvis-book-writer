@@ -351,8 +351,7 @@ scikit-image and rembg with a plain-background flood fill. Studio calls `assets_
 (System), `image_make`/`model_from_image`/`asset_make`/`terrain_make` (Change, take `game`); every made file is
 logged in `ai_assets.jsonl` in the Godot project for Valve's AI question. GameBuild's stage "assets" uses them by
 itself. `JARVIS_SD_CLI` / `JARVIS_ASSETS_PYTHON` point at other copies. Tests: tests/test_assets3d.py (real tests run
-with `JARVIS_SD_CLI`, `JARVIS_TEST_SDXS`, `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`,
-`JARVIS_TEST_KEEP_ASSET_ENV=1`).
+with `JARVIS_SD_CLI`, `JARVIS_TEST_SDXS`, `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
 
 ## Steam
 

@@ -160,6 +160,7 @@ def ready_kit(tmp_path, calls, worker_out=None, fail=None):
         Path(out).write_bytes(b"glTF")
         result = worker_out if worker_out is not None else {"ok": True, "out": out, "faces": 1200}
         return subprocess.CompletedProcess(cmd, 0 if result.get("ok") else 1, "loading\n" + json.dumps(result), "")
+    assert not ({"JARVIS_SD_CLI", "JARVIS_ASSETS_PYTHON"} & set(os.environ)), "a fake kit would overwrite real tools"
     kit = AssetKit(tmp_path / "home", runner=run, threads=2)
     for p in (kit.sd_cli, kit.sdxs, kit.venv_python, kit.triposr_src / "tsr" / "system.py",
               *(kit.weights / p.name for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG))):
@@ -170,9 +171,18 @@ def ready_kit(tmp_path, calls, worker_out=None, fail=None):
 
 @pytest.fixture(autouse=True)
 def _no_overrides(monkeypatch):
-    if not os.environ.get("JARVIS_TEST_KEEP_ASSET_ENV"):
-        for var in ("JARVIS_SD_CLI", "JARVIS_ASSETS_PYTHON"):
-            monkeypatch.delenv(var, raising=False)
+    """Fake kits write their own sd-cli and Python; only the real tests point the kit at the real ones."""
+    for var in ("JARVIS_SD_CLI", "JARVIS_ASSETS_PYTHON"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_fake_kits_never_touch_the_real_tools_named_by_the_environment(tmp_path, monkeypatch):
+    real = tmp_path / "real-sd-cli"
+    real.write_bytes(b"the real program")
+    monkeypatch.setenv("JARVIS_SD_CLI", str(real))
+    with pytest.raises(AssertionError):
+        ready_kit(tmp_path, [])
+    assert real.read_bytes() == b"the real program"
 
 
 def test_each_kind_of_picture_gets_its_size_tiling_and_prompt(tmp_path):
@@ -330,7 +340,9 @@ def test_worker_cuts_the_object_out_of_its_plain_background():
         worker.cut_out(np.full((10, 10, 3), 250, np.uint8))
 
 
-def _real_kit(tmp_path) -> AssetKit:
+def _real_kit(tmp_path, monkeypatch) -> AssetKit:
+    monkeypatch.setenv("JARVIS_SD_CLI", REAL_SD)
+    monkeypatch.setenv("JARVIS_ASSETS_PYTHON", REAL_PY)
     kit = AssetKit(tmp_path / "home")
     (kit.root / "models").mkdir(parents=True)
     os.symlink(REAL_SDXS, kit.sdxs) if REAL_SDXS else None
@@ -356,7 +368,7 @@ def _godot_reads(game: Path, files: list[str]) -> str:
 @needs_sd
 @needs_py
 def test_real_land_from_real_pictures_imports_into_godot(tmp_path, game, monkeypatch):
-    out = StudioApps(kit=_real_kit(tmp_path)).call("terrain_make", {"game": str(game), "prompt": "rolling green hills",
+    out = StudioApps(kit=_real_kit(tmp_path, monkeypatch)).call("terrain_make", {"game": str(game), "prompt": "rolling green hills",
                                                                     "size": 120, "height": 15})
     assert out["ok"], out
     assert out["faces"] == 2 * 128 * 128 and 0 < out["height_m"] <= 15
@@ -368,8 +380,8 @@ def test_real_land_from_real_pictures_imports_into_godot(tmp_path, game, monkeyp
 
 @needs_sd
 @needs_tsr
-def test_real_building_from_words_is_a_coloured_3d_model_godot_imports(tmp_path, game):
-    out = StudioApps(kit=_real_kit(tmp_path)).call("asset_make", {"game": str(game), "prompt": "a small medieval "
+def test_real_building_from_words_is_a_coloured_3d_model_godot_imports(tmp_path, game, monkeypatch):
+    out = StudioApps(kit=_real_kit(tmp_path, monkeypatch)).call("asset_make", {"game": str(game), "prompt": "a small medieval "
                                                                   "stone house with a red roof", "height": 6})
     assert out["ok"], out
     assert out["faces"] > 1000 and out["size_m"][1] == 6.0
