@@ -583,3 +583,47 @@ def test_app_jobs_take_turns_and_their_results_reach_chat(box, library, monkeypa
     assert all(wait_job(box, i).status == "done" for i in ids) and overlap == [0, 0]
     status = {j["id"]: j for j in box._t_job_status()["jobs"]}
     assert '"added": "A"' in status[ids[0]]["result"] and '"added": "B"' in status[ids[1]]["result"]
+
+
+# ---- exports
+def _game(tmp_path):
+    import shutil
+    from jarvis_books.insaneprime import workspace
+    game = tmp_path / "exportgame"
+    shutil.copytree(Path(workspace.__file__).with_name("template") / "game", game)
+    return game
+
+
+def test_export_adds_a_missing_standard_preset_once_and_refuses_unknown_ones(tmp_path):
+    from jarvis_books.studio_apps.godot import GodotControl, GodotError
+    game = _game(tmp_path)
+    g = GodotControl("godot", game)
+    assert g.add_preset("Windows Desktop") and not g.add_preset("Windows Desktop")
+    assert g.add_preset("Linux")
+    assert g.presets() == ["Windows Desktop", "Linux"]
+    cfg = (game / "export_presets.cfg").read_text()
+    assert '[preset.1]\n\nname="Linux"\nplatform="Linux"' in cfg and "[preset.1.options]" in cfg
+    with pytest.raises(GodotError, match="no export preset 'Switch'"):
+        g.add_preset("Switch")
+
+
+def _templates_for(exe):
+    import subprocess
+    version = subprocess.run([exe, "--headless", "--version"], capture_output=True, text=True).stdout.strip()
+    short = ".".join(version.split(".")[:3])  # 4.8.stable.official.x -> 4.8.stable
+    return Path.home() / ".local/share/godot/export_templates" / short / "linux_release.x86_64"
+
+
+@needs_godot
+def test_real_godot_exports_a_game_that_runs(tmp_path):
+    import subprocess
+    if not sys.platform.startswith("linux") or not _templates_for(GODOT).is_file():
+        pytest.skip("Godot's Linux export templates for this version aren't installed")
+    from jarvis_books.studio_apps.godot import GodotControl
+    game = _game(tmp_path)
+    out = tmp_path / "exports" / "linux" / "Game.x86_64"
+    r = GodotControl(GODOT, game).export("Linux", str(out))
+    assert r["ok"], r["output"]
+    assert r["preset_added"] and out.stat().st_size > 10_000_000
+    ran = subprocess.run([str(out), "--headless", "--quit-after", "30"], capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, ran.stdout + ran.stderr

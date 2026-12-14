@@ -310,7 +310,8 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
     "godot_set_setting": (lambda s, key, value: s.godot().set_setting(key, _value(value)), ("key", "value")),
     "godot_import": (lambda s: s.godot().import_assets(), ()),
     "godot_run_tests": (lambda s, filter="": s.godot().run_tests(filter), ("filter",)),
-    "godot_export": (lambda s, preset, out: s.godot().export(preset, str(s.path(out))), ("preset", "out")),
+    "godot_export": (lambda s, preset, out, debug=False: s.godot().export(preset, str(s.path(out)), bool(debug)),
+                     ("preset", "out", "debug")),
     "godot_list": (lambda s, kind="scenes": s.godot().list_files(kind), ("kind",)),
     "blender_run_code": (lambda s, code, blend="", save=False:
                          s.blender().run_python(code, str(s.path(blend)) if blend else None, bool(save)),

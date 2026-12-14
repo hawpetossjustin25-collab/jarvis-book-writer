@@ -53,8 +53,9 @@ STUDIO_DECLARATIONS = [
     _decl("godot_import", "Import new and changed files (models, textures, sounds) into the Godot project."),
     _decl("godot_run_tests", "Run the game's test suite in Godot 4.8 (filter runs only tests whose name has it).",
           {"filter": S}),
-    _decl("godot_export", "Export the game with an export preset (like 'Windows Desktop') to a file.",
-          {"preset": S, "out": S}, ["preset", "out"]),
+    _decl("godot_export", "Export the game with an export preset ('Windows Desktop' or 'Linux' are added when "
+          "missing) to a file, e.g. exports/windows/Game.exe. debug=true keeps the console.",
+          {"preset": S, "out": S, "debug": B}, ["preset", "out"]),
     _decl("godot_list", "List the game's scenes, scripts, resources or models.", {"kind": S}),
     _decl("blender_run_code", "Run Python (bpy) inside Blender in the background, optionally on a .blend; "
           "call done(value) to return a result; save=true saves the .blend after.",
