@@ -89,8 +89,11 @@ def pip_runner(calls, windows=sys.platform.startswith("win")):
         calls.append(cmd)
         if cmd[1:3] == ["-m", "venv"]:
             py = Path(cmd[3]) / ("Scripts/python.exe" if windows else "bin/python")
-            py.parent.mkdir(parents=True)
+            py.parent.mkdir(parents=True, exist_ok=True)
             py.write_text("")
+            (py.parent / "pip-ok").write_text("")
+        elif cmd[1:3] == ["-m", "pip"] and not (Path(cmd[0]).parent / "pip-ok").exists():
+            return subprocess.CompletedProcess(cmd, 1, "", "No module named pip")
         return subprocess.CompletedProcess(cmd, 0, "", "")
     return run
 
@@ -201,6 +204,15 @@ def test_a_game_build_waits_for_justins_install_and_doesnt_install_twice(tmp_pat
     manual.join(10), game.join(10)
     assert out["installed"] and second.models_ready()
     assert len(fetched) == len(pins.TRIPOSR_WEIGHTS) + 4  # one install's downloads only
+
+
+def test_a_venv_left_without_pip_by_a_stopped_install_is_repaired_by_the_next(tmp_path, downloads):
+    fetch, _ = downloads
+    kit = AssetKit(tmp_path, runner=pip_runner([]), fetch=fetch)
+    kit.venv_python.parent.mkdir(parents=True)
+    kit.venv_python.write_text("")  # venv made Python, then the install was stopped before pip
+    kit.install()
+    assert kit.models_ready()
 
 
 def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):

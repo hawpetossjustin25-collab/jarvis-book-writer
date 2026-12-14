@@ -218,8 +218,8 @@ class AssetKit:
         progress(0.75, "Setting up TripoSR's own Python (CPU PyTorch)")
         if "JARVIS_ASSETS_PYTHON" not in os.environ:
             venv = self.root / "venv"
-            if not self.venv_python.is_file():
-                self._run([self.python, "-m", "venv", str(venv)], 600, "making TripoSR's Python")
+            # every time: on a venv left by a stopped install it puts pip back, on a good one it changes nothing
+            self._run([self.python, "-m", "venv", str(venv)], 600, "making TripoSR's Python")
             self._run([str(self.venv_python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
                        "--index-url", pins.TORCH_INDEX, pins.TORCH], PIP_TIMEOUT_S, "installing CPU PyTorch")
             self._run([str(self.venv_python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
