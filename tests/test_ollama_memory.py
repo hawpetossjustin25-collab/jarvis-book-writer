@@ -212,3 +212,11 @@ def test_jarvis_starts_ollama_below_normal_on_windows(monkeypatch):
     c = OllamaClient(session=Ollama(), room_probe=lambda: (None, None))
     assert c._launch() is True
     assert started and started[0] & local.BELOW_NORMAL_PRIORITY_CLASS
+
+
+def test_a_per_layer_kv_list_left_out_counts_as_unknown_not_free():
+    info = {"lfm2.block_count": 16, "lfm2.embedding_length": 2048, "lfm2.attention.head_count": 32,
+            "lfm2.attention.head_count_kv": []}
+    assert local._kv_bytes(info) == 128 * 1024
+    info["lfm2.attention.head_count_kv"] = [0, 8, 0, 8]
+    assert local._kv_bytes(info) == 16 * 64 * 2 * 2

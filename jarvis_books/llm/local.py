@@ -746,6 +746,8 @@ def _kv_bytes(model_info: dict) -> int:
         get(".attention.head_count")
     try:
         if isinstance(kv, list):  # hybrid models: layers without attention have 0 kv heads
+            if not kv:  # /api/show left the per-layer list out: unknown, not zero
+                raise ValueError("no kv heads listed")
             kv_total = sum(int(x) for x in kv)
         else:
             kv_total = int(kv) * int(layers)
