@@ -8,9 +8,11 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from jarvis_books.assets3d.kit import AssetError, AssetKit
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.insaneprime.workspace import InsanePrimeError, StudioHub, check_name, log_activity
 from jarvis_books.openclaw.manager import OpenClawError
+from jarvis_books.studio_apps.proc import cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
 MAX_FIXES = 5
@@ -70,7 +72,8 @@ STAGES = (
           "with the design in at most 6 lines."),
     Stage("assets", "the land, city and assets",
           "Stage 2, the land, city and assets, made on this computer with the free picture and 3D makers "
-          "(game='{name}'; assets_status first, and assets_install if they aren't installed). Make the land with "
+          "(game='{name}'; Jarvis installed them before this stage: if assets_status says they still aren't ready, "
+          "make these in Blender in stage 3 instead and say so). Make the land with "
           "terrain_make (a prompt like 'green hills with a river valley') unless the game is set indoors or in "
           "space; a sky picture with image_make kind=sky; with asset_make, every building, prop, vehicle, tree and "
           "character from the design (at most 8, height in metres; for a city, 3 to 5 different buildings to repeat "
@@ -112,8 +115,22 @@ def _short(text: str) -> str:
 
 class GameBuild:
     def __init__(self, openclaw, hub: StudioHub, notify: Optional[Callable[[str], object]] = None,
-                 max_fixes: int = MAX_FIXES):
+                 max_fixes: int = MAX_FIXES, assets: Optional[AssetKit] = None):
         self.openclaw, self.hub, self.notify, self.max_fixes = openclaw, hub, notify, max_fixes
+        self.assets = assets  # the free picture and 3D makers, installed here before the asset stage needs them
+
+    def _install_assets(self, name: str, progress: Callable[[float, str], None], at: float,
+                        cancel: threading.Event) -> None:
+        """A first install (about 3 GB) can take longer than one OpenClaw turn, so Jarvis does it outside the turns."""
+        if self.assets is None or (self.assets.images_ready() and self.assets.models_ready()):
+            return
+        self._say(f"'{name}': installing the free picture and 3D model makers first (about 3 GB, once).")
+        try:
+            with cancelling(cancel):
+                self.assets.install(lambda f, t: progress(at, t))
+        except AssetError as exc:
+            self._say(f"'{name}': the picture and 3D model makers didn't install ({exc}); {STUDIO} makes the "
+                      "assets in Blender instead.")
 
     def _say(self, text: str) -> None:
         if self.notify is not None:
@@ -137,6 +154,10 @@ class GameBuild:
             if cancel.is_set():
                 raise Cancelled(f"stopped before stage {i}")
             progress(i / (total + 1), f"Stage {i}/{total}: {stage.title}")
+            if stage.key == "assets":
+                self._install_assets(name, progress, i / (total + 1), cancel)
+                if cancel.is_set():
+                    raise Cancelled(f"stopped before stage {i}")
             try:
                 answer = self.openclaw.ask(stage.prompt.format(**fill), session)
             except OpenClawError as exc:

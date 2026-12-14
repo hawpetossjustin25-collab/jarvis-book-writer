@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis_books.assets3d.kit import AssetError
 from jarvis_books.assistant.chat import Assistant
 from jarvis_books.assistant.permissions import SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
@@ -262,3 +263,52 @@ def test_zubzero_studio_is_openclaws_name_in_the_laptop_chat():
     from jarvis_books.openclaw import BUSINESS, NAME
     assert (NAME, BUSINESS) == ("Zubzero Studio", "Zubzero Games") and NAMES["openclaw"] == NAME
     assert all(map(wants_openclaw, ("switch to Zubzero Studio", "talk to zubzero", "talk to OpenClaw")))
+
+
+class FakeKit:
+    """The picture/3D kit as GameBuild sees it: installed or not, and an install that may fail."""
+
+    def __init__(self, ready=False, fails=None):
+        self.ready, self.fails, self.installs = ready, fails, []
+
+    def images_ready(self):
+        return self.ready
+
+    def models_ready(self):
+        return self.ready
+
+    def install(self, progress):
+        self.installs.append(time.monotonic())
+        if self.fails:
+            raise AssetError(self.fails)
+        progress(1.0, "Pictures and 3D models are ready")
+        self.ready = True
+
+
+def test_the_picture_and_3d_makers_are_installed_before_the_asset_stage_outside_openclaws_turns(hub):
+    kit, order = FakeKit(), []
+    openclaw = ScriptedOpenClaw(lambda text, n: order.append(("ask", f"turn {n}", "Stage 2," in text)) and None)
+    real_install = kit.install
+    kit.install = lambda progress: (order.append(("install",)), real_install(progress))
+    said, progress = [], []
+    openclaw.hub = hub
+    hub.check_game = lambda project: {"ok": True}
+    GameBuild(openclaw, hub, said.append, assets=kit).run("cats", "Cats", lambda f, t: progress.append(t),
+                                                          threading.Event())
+    assert order[:3] == [("ask", "turn 1", False), ("install",), ("ask", "turn 2", True)] and len(kit.installs) == 1
+    assert any("installing the free picture and 3D model makers" in s for s in said)
+    assert "Pictures and 3D models are ready" in progress
+    GameBuild(ScriptedOpenClaw(), hub, said.append, assets=kit).run("dogs", "Dogs", lambda f, t: None,
+                                                                    threading.Event())
+    assert len(kit.installs) == 1  # already installed: not again
+
+
+def test_a_failed_install_is_said_and_the_build_goes_on_with_blender(hub):
+    kit = FakeKit(fails="the sdxs.safetensors download didn't match its pinned SHA-256")
+    said = []
+    openclaw = ScriptedOpenClaw()
+    openclaw.hub = hub
+    hub.check_game = lambda project: {"ok": True}
+    out = GameBuild(openclaw, hub, said.append, assets=kit).run("cats", "Cats", lambda f, t: None, threading.Event())
+    assert out["ok"] and len(openclaw.asked) == len(STAGES)
+    assert any("didn't install" in s and "pinned SHA-256" in s and "in Blender instead" in s for s in said)
