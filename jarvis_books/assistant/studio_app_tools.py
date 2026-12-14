@@ -10,7 +10,7 @@ import threading
 from jarvis_books.studio_apps.proc import cancelling
 from jarvis_books.writer.pipeline import Cancelled
 from jarvis_books.assistant.permissions import READ, SAFE, level_of
-from jarvis_books.studio_apps.api import CALLS, StudioApps, StudioError, refuse_catastrophic
+from jarvis_books.studio_apps.api import CALLS, GAME_CALLS, StudioApps, StudioError, refuse_catastrophic
 
 S = {"type": "STRING"}
 I = {"type": "INTEGER"}
@@ -82,6 +82,11 @@ STUDIO_DECLARATIONS = [
           ["title", "status"]),
 ]
 assert {d["name"] for d in STUDIO_DECLARATIONS} == set(CALLS)
+GAME = {"type": "STRING", "description": "Which game: an InsanePrime game's name or folder. Leave it out for the "
+                                        "GameStudioFoundation project."}
+for _d in STUDIO_DECLARATIONS:
+    if _d["name"] in GAME_CALLS:
+        _d["parameters"]["properties"]["game"] = GAME
 # quick reads answer at once; everything else (anything that starts Godot or Blender for long, or waits for a yes,
 # whose yes may come from the window's button) runs as a background job so the window never waits for an app
 QUICK = {n for n in CALLS if level_of(n) in (READ, SAFE)} - {"godot_run_tests"}
@@ -163,4 +168,4 @@ class StudioAppTools:
             "send_art_to_game": "send all changed art into the game and check it",
             "book_to_game": f"turn the book '{f('title')}' into a game ({f('step') or 'all'})",
             "book_rights": f"mark the rights of '{f('title')}' as {f('status')}",
-        }.get(name, f"{name.replace('_', ' ')}")
+        }.get(name, f"{name.replace('_', ' ')}") + (f" (game: {f('game')})" if args.get("game") else "")

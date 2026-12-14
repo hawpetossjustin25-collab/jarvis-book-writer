@@ -290,7 +290,8 @@ class Studio:
         self.agent_s = AgentSSession(self.home / "agent_s",
                                      lambda: AgentSConfig.from_pool(self.keypool, self.settings()))
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
-        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps()
+        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps(
+            games=lambda game: self.insaneprime.find_project(game).game_dir)
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
         self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate

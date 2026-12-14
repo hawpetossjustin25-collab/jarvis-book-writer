@@ -2,6 +2,7 @@
 pipeline. Jarvis's tools and Agent S (from a Python step) both go through `StudioApps.call`."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -68,7 +69,8 @@ def agent_s_context(task: str, limit: int = 3500) -> str:
     lines = ["Jarvis Studio API: for these apps, prefer it over clicking. In a Python code step run:",
              "from jarvis_books.studio_apps.api import StudioApps; print(StudioApps().call(NAME, {ARGS}))",
              "Calls: " + "; ".join(f"{n}({', '.join(CALLS[n][1])})" for n in dict.fromkeys(calls)),
-             "Paths are relative to the game project; Godot paths start with res://."]
+             "Paths are relative to the game project; Godot paths start with res://. Add game=<an InsanePrime "
+             "game's name or folder> to work on that game instead of GameStudioFoundation."]
     for a in apps:
         lines.append(f"{LABELS[a]}: " + guide(a)["text"].replace("\n", " "))
     return "\n".join(lines)[:limit]
@@ -77,14 +79,42 @@ def agent_s_context(task: str, limit: int = 3500) -> str:
 class StudioApps:
     def __init__(self, home: Optional[Path] = None, python: str = sys.executable,
                  runner: Callable[..., subprocess.CompletedProcess] = run_app,
-                 books_root: Optional[Path] = None):
+                 books_root: Optional[Path] = None, games: Optional[Callable[[str], Path]] = None):
         self.home = Path(home) if home else None
         self.python = python
         self.runner = runner
         self.books_root = books_root
+        self.games = games  # an InsanePrime game's name -> its Godot project folder (set by the Studio)
+        self._game: Optional[Path] = None
 
     # ---- where things are
+    def game_dir(self, game: str) -> Path:
+        """The Godot project of a game: a folder with project.godot, an InsanePrime workspace, or a game's name."""
+        from jarvis_books.insaneprime.workspace import PROJECT_FILE, InsanePrimeError, open_workspace  # it imports us
+        want = (game or "").strip()
+        p = Path(want).expanduser()
+        try:
+            if (p / "project.godot").is_file():
+                return p
+            if (p / PROJECT_FILE).is_file():
+                return open_workspace(p).game_dir
+            if self.games is None:
+                raise StudioError(f"no game folder {want!r} (it needs a project.godot)")
+            found = Path(self.games(want))
+        except InsanePrimeError as exc:
+            raise StudioError(str(exc)) from None
+        if not (found / "project.godot").is_file():
+            raise StudioError(f"the game {want!r} has no Godot project (project.godot)")
+        return found
+
+    def for_game(self, game: str) -> "StudioApps":
+        view = copy.copy(self)
+        view._game = self.game_dir(game)
+        return view
+
     def project(self) -> Path:
+        if self._game is not None:
+            return self._game
         p = find_project(self.home)
         if p is None:
             raise StudioError("the game project (GameStudioFoundation) wasn't found")
@@ -98,7 +128,7 @@ class StudioApps:
         return q if q.is_absolute() else self.project() / q
 
     def godot(self) -> GodotControl:
-        return GodotControl(find_app("godot", self.home), find_project(self.home))
+        return GodotControl(find_app("godot", self.home), self._game or find_project(self.home))
 
     def blender(self) -> BlenderControl:
         return BlenderControl(find_app("blender", self.home))
@@ -213,12 +243,13 @@ class StudioApps:
             return {"ok": False, "error": f"unknown call {name!r}; one of {', '.join(CALLS)}"}
         fn, params = CALLS[name]
         args = dict(args or {})
-        unknown = sorted(set(args) - set(params))
+        unknown = sorted(set(args) - set(params) - ({"game"} if name in GAME_CALLS else set()))
         if unknown:
             return {"ok": False, "error": f"unknown argument(s) {', '.join(unknown)} for {name}"}
+        game = str(args.pop("game", "") or "").strip()
         try:
             refuse_catastrophic(name, args)
-            return fn(self, **args)
+            return fn(self.for_game(game) if game else self, **args)
         except (StudioError, *ERRORS) as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -303,3 +334,6 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
                      ("book", "step", "max_chapters", "seed")),
     "book_rights": (lambda s, book, status, note="": s.book_rights(book, status, note), ("book", "status", "note")),
 }
+# calls that work on one game's files: they take an optional game (an InsanePrime game's name or folder)
+GAME_CALLS = frozenset(n for n in CALLS if n.startswith(("godot_", "blender_"))) | {"studio_open", "krita_export",
+                                                                                   "material_maker_export"}

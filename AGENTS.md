@@ -186,7 +186,9 @@ It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1
   per app and topic are in `studio_apps/guides/*.md`; `agent_s_context(task)` puts the API and guide in front of
   Agent S tasks that name an app. Command line: `python -m jarvis_books.studio_apps <call> '<json args>'`.
   Apps are found via `JARVIS_GODOT`/`JARVIS_BLENDER`/`JARVIS_KRITA`/`JARVIS_MATERIAL_MAKER`, PATH, then
-  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Reads are free,
+  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Every call on a game's files (`GAME_CALLS`: godot_*, blender_*, krita_export,
+  material_maker_export, studio_open) also takes `game`: an InsanePrime game's name (through `StudioHub.find_project`)
+  or folder, or any folder with project.godot; relative paths are then inside that game's Godot project. Reads are free,
   changes need a yes, running code inside Godot or Blender is System. Material Maker needs a GPU (Vulkan or
   OpenGL 3); on a headless machine its export fails and says so. Tests: tests/test_studio_apps.py (real Godot
   and Blender runs where installed).

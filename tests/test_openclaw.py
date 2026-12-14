@@ -848,6 +848,28 @@ def test_openclaw_reaches_real_jarvis_tools_through_the_bridge(studio):
     assert not s.openclaw_bridge.running
 
 
+def test_openclaw_works_on_an_insaneprime_game_by_its_name(studio, tmp_path, monkeypatch):
+    s = studio
+    godot = tmp_path / "godot"
+    godot.write_text("")
+    monkeypatch.setenv("JARVIS_GODOT", str(godot))
+    monkeypatch.delenv("JARVIS_GAME_PROJECT", raising=False)
+    s.insaneprime.create("Cube Run", parent=str(tmp_path / "games"))
+    s.openclaw_bridge.requested_port = 0
+    assert s.openclaw_bridge.start()
+    token = bridge_token(s.home)
+    found, _ = tool_json(rpc(s.openclaw_bridge, "tools/call", {"name": "jarvis_find_tools",
+                                                             "arguments": {"query": "godot scenes list"}}, token=token))
+    listing = next(t for t in found["tools"] if t["name"] == "godot_list")
+    assert "game" in json.dumps(listing)
+    scenes, err = tool_json(rpc(s.openclaw_bridge, "tools/call", {"name": "jarvis_use", "arguments": {
+        "tool": "godot_list", "arguments": {"kind": "scenes", "game": "cube run"}}}, token=token))
+    assert not err and scenes["files"] == ["res://scenes/main.tscn"], scenes
+    missing, _ = tool_json(rpc(s.openclaw_bridge, "tools/call", {"name": "jarvis_use", "arguments": {
+        "tool": "godot_list", "arguments": {"game": "Space Opera"}}}, token=token))
+    assert "no game called 'Space Opera'" in json.dumps(missing) and "Cube Run" in json.dumps(missing)
+
+
 def test_jarvis_hands_a_job_to_openclaw_and_sets_it_up(studio):
     s = studio
     openclaw = FakeOpenClaw(answer="All three chapters are outlined.")

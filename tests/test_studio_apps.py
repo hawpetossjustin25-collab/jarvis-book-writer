@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
+from jarvis_books.insaneprime.workspace import InsanePrimeError, create_workspace
 from jarvis_books.assistant.permissions import CHANGE, READ, SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS
 from jarvis_books.assistant.tools import ToolBox
@@ -351,6 +352,37 @@ def test_calls_reject_unknown_names_and_arguments():
     assert "unknown argument" in s.call("studio_guide", {"app": "godot", "rm": "-rf"})["error"]
 
 
+def test_game_calls_work_on_the_named_game(project, tmp_path, monkeypatch):
+    godot = tmp_path / "godot"
+    godot.write_text("")
+    monkeypatch.setenv("JARVIS_GODOT", str(godot))
+    monkeypatch.setenv("JARVIS_GAME_PROJECT", str(project))
+    (project / "scenes").mkdir()
+    (project / "scenes" / "foundation.tscn").write_text("")
+    ws = create_workspace("Cube Run", tmp_path / "games")
+    plain = tmp_path / "plain"
+    (plain / "levels").mkdir(parents=True)
+    (plain / "project.godot").write_text("config_version=5\n")
+    (plain / "levels" / "one.tscn").write_text("")
+    s = StudioApps(games=lambda name: {"cube run": ws.game_dir}[name.lower()])
+    scenes = lambda **game: s.call("godot_list", {"kind": "scenes", **game})["files"]
+    assert scenes() == ["res://scenes/foundation.tscn"]
+    assert scenes(game=str(ws.root)) == scenes(game="Cube Run") == ["res://scenes/main.tscn"]
+    assert scenes(game=str(plain)) == ["res://levels/one.tscn"]
+    assert s.for_game("Cube Run").path("art/a.png") == ws.game_dir / "art" / "a.png"
+    assert s.path("art/a.png") == project / "art" / "a.png"  # the default view is unchanged
+
+
+def test_a_game_that_cant_be_found_says_so(tmp_path):
+    no_names = StudioApps()
+    assert "needs a project.godot" in no_names.call("godot_list", {"game": str(tmp_path)})["error"]
+    s = StudioApps(games=lambda name: (_ for _ in ()).throw(InsanePrimeError(f"no game called {name!r}")))
+    assert "no game called 'Moon'" in s.call("blender_scene_info", {"blend": "a.blend", "game": "Moon"})["error"]
+    empty = StudioApps(games=lambda name: tmp_path)
+    assert "has no Godot project" in empty.call("godot_list", {"game": "Moon"})["error"]
+    assert "unknown argument(s) game" in s.call("finished_books", {"game": "Moon"})["error"]
+
+
 def test_command_line_api(capsys):
     assert cli(["studio_guide", '{"app": "krita", "topic": "export"}']) == 0
     assert json.loads(capsys.readouterr().out)["topic"] == "export"
@@ -409,6 +441,15 @@ def test_changing_the_game_waits_for_a_yes_then_runs(box, monkeypatch):
     job = wait_job(box, started["job_id"])
     assert job.status == "done", job.error
     assert ran == [("godot_new_scene", {"path": "res://a.tscn", "root_type": "Node3D", "root_name": "A"})]
+
+
+def test_only_calls_on_a_games_files_take_a_game_and_the_question_names_it(box, monkeypatch):
+    props = {d["name"]: d["parameters"]["properties"] for d in STUDIO_DECLARATIONS}
+    assert all("game" in props[n] for n in ("godot_new_scene", "blender_export", "krita_export", "studio_open"))
+    assert not any("game" in props[n] for n in ("finished_books", "book_to_game", "send_art_to_game", "studio_guide"))
+    monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": True})
+    r = box.call("godot_new_scene", {"root_type": "Node3D", "root_name": "Level", "game": "Cube Run"})
+    assert r["needs_approval"] and "(game: Cube Run)" in r["asking"]
 
 
 def wait_job(box, job_id):
