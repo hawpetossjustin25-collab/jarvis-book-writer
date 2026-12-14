@@ -390,6 +390,7 @@ def test_the_program_chosen_in_insaneprime_wins(tmp_path, monkeypatch):
     choice = {"godot": str(picked)}
     s = StudioApps(home=tmp_path, chosen=choice.get)
     assert s.app("godot") == str(picked) and s.for_game(str(_plain_project(tmp_path))).godot().exe == str(picked)
+    assert s.status()["apps"]["godot"]["path"] == str(picked)
     choice["godot"] = str(tmp_path / "deleted")
     assert s.app("godot") == str(found)
     assert StudioApps(home=tmp_path).app("godot") == str(found)

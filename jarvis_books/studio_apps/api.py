@@ -150,6 +150,7 @@ class StudioApps:
     def status(self) -> dict:
         inv = inventory(self.home)
         for a, v in inv["apps"].items():
+            v["path"] = self.app(a)
             v["ready"] = bool(v["path"])
             v["guide_topics"] = guide_topics(a)
         return inv
