@@ -351,12 +351,13 @@ class TelegramBridge:
             self.voice_turn(api, chat_id, note, (msg.get("reply_to_message") or {}).get("message_id"))
 
     def _hermes_answer(self, api: TelegramAPI, owner: int, text: str, reply_to: Optional[int]) -> bool:
-        """A typed yes/no settles Hermes's open question: a reply to it, or a short yes/no on its own."""
+        """A short typed yes/no settles Hermes's open question. Longer messages and questions ("can you confirm
+        which file?") go on to Hermes, so only the buttons or a plain answer ever approve."""
         pending, asked = self.gate.pending, self._hermes_ask
         if pending is None or pending.source != HERMES or asked is None or asked[0] != pending.id:
             return False
         decision = heard_answer(text)
-        if decision is None or (reply_to != asked[1] and len(text.split()) > 4):
+        if decision is None or "?" in text or len(text.split()) > 4:
             return False
         outcome = self.gate.answer(decision, pending.id, via="telegram")
         if outcome is None:
