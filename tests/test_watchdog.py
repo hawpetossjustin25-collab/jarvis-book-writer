@@ -101,3 +101,69 @@ def test_thread_stacks_names_every_thread():
         assert "--- thread busy-upgrade" in text and "--- thread MainThread" in text
     finally:
         stop.set()
+
+
+def test_a_freeze_where_every_thread_was_paused_says_the_stacks_are_from_after(tmp_path, caplog):
+    clock = Clock()
+    dog, _ = make(tmp_path, clock)
+    run(dog, clock, 4, beat=True)
+    clock.t += 24  # neither the window nor the watchdog thread ran for 24 s
+    with caplog.at_level("ERROR", logger="jarvis_books.watchdog"):
+        assert dog.check() == "dump"
+    assert "all of Jarvis was paused for 22 s" in caplog.text and "from after the pause" in caplog.text
+
+
+def test_a_freeze_of_the_window_alone_does_not_blame_a_pause(tmp_path, caplog):
+    clock = Clock()
+    dog, _ = make(tmp_path, clock)
+    with caplog.at_level("ERROR", logger="jarvis_books.watchdog"):
+        assert "dump" in run(dog, clock, 22)  # the watchdog kept checking every 2 s
+    assert "has not responded" in caplog.text and "paused" not in caplog.text
+
+
+def test_a_long_pause_of_the_watchdog_itself_is_logged_not_ignored(tmp_path, caplog):
+    clock = Clock()
+    dog, fired = make(tmp_path, clock)
+    clock.t += 45
+    with caplog.at_level("INFO", logger="jarvis_books.watchdog"):
+        assert dog.check() is None
+    assert "didn't run for 45 s" in caplog.text and not fired
+
+
+def test_slow_garbage_collections_are_logged_and_named_in_the_freeze_report(tmp_path, caplog):
+    import gc
+
+    from jarvis_books.watchdog import GcTimer
+    ticks = iter([10.0, 10.1, 20.0, 23.5])
+    timer = GcTimer(slow_s=0.5, clock=lambda: next(ticks))
+    with caplog.at_level("WARNING", logger="jarvis_books.watchdog"):
+        timer.callback("start", {"generation": 0})
+        timer.callback("stop", {"generation": 0, "collected": 3})  # 0.1 s: not worth a line
+        assert timer.last_slow == "" and not caplog.text
+        timer.callback("start", {"generation": 2})
+        timer.callback("stop", {"generation": 2, "collected": 900})
+    assert "generation 2 took 3.5 s (freed 900)" in caplog.text
+    clock = Clock()
+    dog, _ = make(tmp_path, clock)
+    dog.gc_timer = timer
+    caplog.clear()
+    with caplog.at_level("ERROR", logger="jarvis_books.watchdog"):
+        run(dog, clock, 22)
+    assert "last slow memory clean-up" in caplog.text and "generation 2 took 3.5 s" in caplog.text
+    timer.install()
+    timer.install()
+    assert gc.callbacks.count(timer.callback) == 1
+    timer.remove()
+    assert timer.callback not in gc.callbacks
+
+
+def test_starting_the_watchdog_times_real_collections_and_stopping_it_lets_go():
+    import gc
+    dog = FreezeWatchdog(lambda: None, check_s=60)
+    dog.start()
+    try:
+        assert dog.gc_timer.callback in gc.callbacks
+        gc.collect()
+    finally:
+        dog.stop()
+    assert dog.gc_timer.callback not in gc.callbacks
