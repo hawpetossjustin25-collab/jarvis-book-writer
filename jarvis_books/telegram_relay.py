@@ -139,6 +139,12 @@ class TelegramRelay:
         self.record(message_id, target)
         return True
 
+    def send_all(self, text: str, target: str) -> bool:
+        """`send` in pieces short enough for Telegram; True when every piece went."""
+        from jarvis_books.telegram import split_text
+
+        return all([self.send(piece, target) for piece in split_text(text, MAX_TEXT - 100)])
+
     def record(self, message_id: int, target: str) -> None:
         """A bot message that came from `target`, so a reply to it goes back to him."""
         with self._lock:

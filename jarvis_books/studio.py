@@ -228,7 +228,7 @@ class Studio:
                                     lambda: self.settings()["hermes"] != "0")
         self.telegram.hermes = self.hermes
         self.tools.hermes = self.war_tools.hermes = self.hermes
-        self.tools.hermes_notify = self.war_tools.hermes_notify = lambda text: self.telegram_relay.send(text, HERMES)
+        self.tools.hermes_notify = self.war_tools.hermes_notify = lambda text: self.telegram_relay.send_all(text, HERMES)
         self.tools.planner = self.war_tools.planner = self.planner
         self.phone = PhoneServer(self.library, self.phone_assistant, self.gate, voice=self.voice_notes)
         self.tunnel = Tunnel(self.home / "bin", lambda: self.phone.port, on_url=self._on_phone_url)

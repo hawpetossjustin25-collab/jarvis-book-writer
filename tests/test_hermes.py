@@ -789,3 +789,27 @@ def test_tab_chat_keeps_showing_new_answers_when_the_history_is_full():
         tab.timer.stop()
         tab.deleteLater()
         app.processEvents()
+
+
+def test_relay_sends_long_hermes_answers_whole(tmp_path):
+    from jarvis_books.telegram_relay import MAX_TEXT
+    relay = TelegramRelay(tmp_path)
+
+    class Bridge:
+        running, n, texts = True, 0, []
+
+        def owner(self):
+            return 1
+
+        def send_owner(self, text, buttons=None):
+            self.n += 1
+            self.texts.append(text)
+            return self.n
+
+    relay.bridge = Bridge()
+    words = [f"w{i}" for i in range(2500)]
+    assert relay.send_all(" ".join(words), RELAY_HERMES)
+    sent = relay.bridge.texts
+    assert len(sent) > 1 and all(len(t) <= MAX_TEXT and t.startswith("[Hermes]") for t in sent)
+    assert " ".join(t.removeprefix("[Hermes] ") for t in sent).split() == words
+    assert all(relay.route("ok", reply_to=n)[0] == RELAY_HERMES for n in range(1, len(sent) + 1))
