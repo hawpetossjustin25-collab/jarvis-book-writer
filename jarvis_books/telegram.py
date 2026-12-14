@@ -78,6 +78,9 @@ def buttons_for(request_id: int) -> dict:
                                  {"text": "No", "callback_data": f"gate:{request_id}:no"}]]}
 
 
+ASK_ROOM = 3000  # Telegram allows 4096 characters a message
+
+
 def hermes_settled(outcome: dict) -> str:
     """What happened to the action Hermes asked about, for Telegram."""
     what, label = outcome["request"].summary[:300], f"[{RELAY_NAMES[HERMES]}]"
@@ -568,8 +571,10 @@ class TelegramBridge:
         if self._turn_thread == threading.get_ident():
             self._asked = request
         elif request is not None and request.source == HERMES:  # Hermes asks from the bridge's own thread
-            sent = self.send_owner(f"[{RELAY_NAMES[HERMES]}] wants to: {request.summary}. Allow it?",
-                                   buttons_for(request.id))
+            what = request.summary
+            if len(what) > ASK_ROOM:  # one message, so the Yes/No buttons stay on it
+                what = what[:ASK_ROOM] + "... (the rest is in the Jarvis window)"
+            sent = self.send_owner(f"[{RELAY_NAMES[HERMES]}] wants to: {what}. Allow it?", buttons_for(request.id))
             if sent:
                 self.relay is not None and self.relay.record(sent, HERMES)
 

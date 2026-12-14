@@ -842,3 +842,13 @@ def test_hermes_questions_reach_telegram_with_buttons_and_the_answer_runs_it(lib
     sent = len(api.sent)
     b.gate.request("write_file", {"path": "c.txt"}, "write c.txt", lambda: {}, source="ai")
     assert len(api.sent) == sent  # Jarvis's own questions come with his Telegram turn, as before
+
+
+def test_a_long_hermes_question_fits_one_telegram_message_with_its_buttons(library, tmp_path, monkeypatch):
+    from jarvis_books.telegram import TelegramBridge
+    b, api, relay = hermes_bridge(library, tmp_path, FakeHermes())
+    monkeypatch.setattr(TelegramBridge, "running", property(lambda self: True))
+    b.gate.request("write_file", {"path": "a.txt"}, "write a.txt\n" + "+ line\n" * 2000, lambda: {}, source=HERMES)
+    asked = api.sent[-1]
+    assert len(asked["text"]) <= 4096 and asked["buttons"]["inline_keyboard"]
+    assert "the rest is in the Jarvis window" in asked["text"]
