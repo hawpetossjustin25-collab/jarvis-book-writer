@@ -328,7 +328,9 @@ tests/test_vscode_ergo_chat.py (skips without Node.js).
 - **RSI** (`rsi/`, settings `.rsi.json`, workflow `.github/workflows/jarvis-rsi.yml`): the same engine as InsanePrime's
   (keep the two copies in step). Every 4 hours on Saturday and Sunday (America/Chicago; InsanePrime has the Gemini keys
   on weekdays) it picks one improvement (a failing suite first, then Justin's open issues labelled `rsi`, then
-  `.rsi.json` goals, then ideas from GitHub projects), writes a deep doc first, builds it, runs the full Windows suite
+  `.rsi.json` goals, then ideas from GitHub projects), writes a deep doc first (stages with to-do lists; the whole
+  plan is reviewed and rewritten until it's ready, and before coding a stage the model explains how it's built in
+  code, saved in the doc), builds it, runs the full Windows suite
   and repairs until it passes, gates it (protected files, no tests removed, a new test, secrets) and has a second
   review. `improve` has read access only; `verify` reruns the suite with no secrets; `ship` pushes the one commit if
   main hasn't moved and starts `insaneprime-updates.yml`, which publishes the preview update. Code is copied only
