@@ -661,6 +661,13 @@ def test_telegram_voice_note_for_hermes(library, tmp_path):
     b.hermes_thread.join(5)
     assert hermes.asked == [("check my email", "telegram")]
     assert api.texts()[0] == "You said: Hermes check my email" and api.texts()[-1] == "[Hermes] Done, Justin."
+    Voice.hear = lambda self, audio, mime: "and tomorrow?"
+    reply = {"update_id": 30, "message": {"message_id": 30, "date": 1_000_000, "chat": {"id": 5551234, "type": "private"},
+                                          "from": {"id": 5551234}, "voice": note,
+                                          "reply_to_message": {"message_id": api.sent[-1]["message_id"]}}}
+    b.handle(api, reply)
+    b.hermes_thread.join(5)
+    assert hermes.asked[-1] == ("and tomorrow?", "telegram")
 
 
 # ---- the Studio, Jarvis's tools and the tab -----------------------------------------------------------------------

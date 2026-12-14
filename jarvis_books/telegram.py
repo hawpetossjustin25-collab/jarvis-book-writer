@@ -327,7 +327,7 @@ class TelegramBridge:
         if text:
             self.turn(api, chat_id, text)
         else:
-            self.voice_turn(api, chat_id, note)
+            self.voice_turn(api, chat_id, note, (msg.get("reply_to_message") or {}).get("message_id"))
 
     def _relay(self, api: TelegramAPI, chat_id: int, owner: int, text: str, reply_to: Optional[int] = None,
                date: Optional[float] = None) -> Optional[str]:
@@ -403,7 +403,7 @@ class TelegramBridge:
             self.relay.record(message_id, HERMES)
         return message_id
 
-    def voice_turn(self, api: TelegramAPI, chat_id: int, note: dict) -> Optional[str]:
+    def voice_turn(self, api: TelegramAPI, chat_id: int, note: dict, reply_to: Optional[int] = None) -> Optional[str]:
         """Hear a voice note, answer it like a typed message, then say the answer back as a voice note."""
         if self.voice is None:
             api.send_message(chat_id, "I can't listen to voice notes right now. Please type it.")
@@ -427,7 +427,7 @@ class TelegramBridge:
             return None
         api.send_message(chat_id, f"You said: {heard}")
         if self.relay is not None:
-            heard = self._relay(api, chat_id, chat_id, heard)
+            heard = self._relay(api, chat_id, chat_id, heard, reply_to)
             if heard is None:
                 return None
         reply = self.turn(api, chat_id, heard)
