@@ -138,6 +138,24 @@ def test_an_archive_with_a_file_outside_its_folder_is_refused(tmp_path, download
     assert not (tmp_path / "evil.txt").exists()
 
 
+def test_an_install_stopped_while_installing_packages_isnt_ready(tmp_path, downloads):
+    fetch, _ = downloads
+    calls = []
+    good = pip_runner(calls)
+
+    def pip_fails(cmd, **kw):
+        if "transformers==4.46.3" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "network went away")
+        return good(cmd, **kw)
+    kit = AssetKit(tmp_path, runner=pip_fails, fetch=fetch)
+    with pytest.raises(AssetError, match="installing TripoSR's packages failed"):
+        kit.install()
+    assert kit.venv_python.is_file() and kit.images_ready() and not kit.models_ready()
+    assert kit.status()["3d_models"].startswith("not installed")
+    AssetKit(tmp_path, runner=good, fetch=fetch).install()
+    assert kit.models_ready()
+
+
 def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):
     def offline(url, dest, tick):
         Path(dest).write_bytes(b"half")
@@ -166,6 +184,7 @@ def ready_kit(tmp_path, calls, worker_out=None, fail=None):
               *(kit.weights / p.name for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG))):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("")
+    (kit.root / "installed.json").write_text(json.dumps({"triposr": pins.TRIPOSR_COMMIT, "torch": pins.TORCH}))
     return kit
 
 

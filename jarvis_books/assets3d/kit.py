@@ -106,8 +106,17 @@ class AssetKit:
     def images_ready(self) -> bool:
         return self.sd_cli.is_file() and self.sdxs.is_file()
 
+    def _installed(self) -> bool:
+        """The marker install() writes last: a stopped install (say, during pip) doesn't count as ready."""
+        try:
+            done = json.loads((self.root / "installed.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return done.get("triposr") == pins.TRIPOSR_COMMIT and done.get("torch") == pins.TORCH
+
     def models_ready(self) -> bool:
-        return (self.venv_python.is_file() and (self.triposr_src / "tsr" / "system.py").is_file()
+        python_ok = "JARVIS_ASSETS_PYTHON" in os.environ or self._installed()
+        return (python_ok and self.venv_python.is_file() and (self.triposr_src / "tsr" / "system.py").is_file()
                 and all((self.weights / p.name).is_file() for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG)))
 
     def status(self) -> dict:
@@ -147,6 +156,7 @@ class AssetKit:
     def install(self, progress: Callable[[float, str], None] = lambda f, t: None) -> dict:
         """Downloads and checks everything (about 2.6 GB plus CPU PyTorch), then builds TripoSR's own Python."""
         self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / "installed.json").unlink(missing_ok=True)
         cache = self.root / "downloads"
         build = pins.SD_BUILDS[self.windows]
         self._download(build, cache / build.name, progress, 0.05)
