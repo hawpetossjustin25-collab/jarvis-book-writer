@@ -37,7 +37,7 @@ THINKING = "Jarvis is thinking..."
 OWNER, OFFSET, PAIR, PAIR_MISSES = "telegram.owner", "telegram.offset", "telegram.pair", "telegram.pair_misses"
 _PAIR_RE = re.compile(r"(?:/start\s+)?(\d{8})")
 _BUTTON_RE = re.compile(r"gate:(\d+):(yes|no)")
-from jarvis_books.telegram_relay import CHANNELS as RELAY_CHANNELS, NAMES as RELAY_NAMES  # noqa: E402
+from jarvis_books.telegram_relay import CHANNELS as RELAY_CHANNELS, HERMES, NAMES as RELAY_NAMES  # noqa: E402
 
 
 class TelegramError(Exception):
@@ -184,6 +184,8 @@ class TelegramBridge:
                  edit_every_s: float = EDIT_EVERY_S, poll_s: int = POLL_S, voice=None, relay=None):
         self.library, self.assistant, self.gate, self.voice = library, assistant, gate, voice
         self.relay = relay  # TelegramRelay: "game ..." and "wc ..." messages go to the games and Worldcraft
+        self.hermes = None  # HermesManager, set by the Studio: "Hermes ..." messages go to Hermes Agent
+        self.hermes_thread: Optional[threading.Thread] = None
         self.load_key, self.api_factory, self.clock = load_key, api_factory, clock
         self.edit_every_s, self.poll_s = edit_every_s, poll_s
         self.bot_name: Optional[str] = None
@@ -318,23 +320,88 @@ class TelegramBridge:
             api.send_message(chat_id, f"I was closed when you sent {what}. Send it again if you still want it.")
             return
         if text and self.relay is not None:
-            who, text = self.relay.route(text, (msg.get("reply_to_message") or {}).get("message_id"))
-            if who == "switch":
-                api.send_message(chat_id, f"Now talking to {RELAY_NAMES[text]}. Say \"switch to book Jarvis\" to come back.")
-                return
-            if who == "ask":
-                api.send_message(chat_id, f"You're talking to {RELAY_NAMES[text]}. The others: "
-                                 + ", ".join(n for k, n in RELAY_NAMES.items() if k != text) + ".")
-                return
-            if who != "book":
-                self.relay.put(RELAY_CHANNELS[who], owner, chat_id, text=text, date=msg.get("date"))
-                later = "" if self.relay.listening(who) else " He isn't running right now, so he gets it when he starts."
-                api.send_message(chat_id, f"Sent to {RELAY_NAMES[who]}.{later}")
+            text = self._relay(api, chat_id, owner, text, (msg.get("reply_to_message") or {}).get("message_id"),
+                               msg.get("date"))
+            if text is None:
                 return
         if text:
             self.turn(api, chat_id, text)
         else:
             self.voice_turn(api, chat_id, note)
+
+    def _relay(self, api: TelegramAPI, chat_id: int, owner: int, text: str, reply_to: Optional[int] = None,
+               date: Optional[float] = None) -> Optional[str]:
+        """Send the message to whoever it's for. The text for Book Writer Jarvis, or None when it went elsewhere."""
+        who, text = self.relay.route(text, reply_to)
+        if who == "switch":
+            api.send_message(chat_id, f"Now talking to {RELAY_NAMES[text]}. Say \"switch to book Jarvis\" to come back.")
+            return None
+        if who == "ask":
+            api.send_message(chat_id, f"You're talking to {RELAY_NAMES[text]}. The others: "
+                             + ", ".join(n for k, n in RELAY_NAMES.items() if k != text) + ".")
+            return None
+        if who == HERMES:
+            self._to_hermes(api, chat_id, text)
+            return None
+        if who != "book":
+            self.relay.put(RELAY_CHANNELS[who], owner, chat_id, text=text, date=date)
+            later = "" if self.relay.listening(who) else " He isn't running right now, so he gets it when he starts."
+            api.send_message(chat_id, f"Sent to {RELAY_NAMES[who]}.{later}")
+            return None
+        return text
+
+    # ---- Hermes Agent -----------------------------------------------------------------------------------
+    def _to_hermes(self, api: TelegramAPI, chat_id: int, text: str) -> None:
+        """Hermes can take minutes, so he answers on his own thread and the poll loop carries on."""
+        hermes = self.hermes
+        why = "Hermes isn't part of this Jarvis." if hermes is None else hermes.unavailable()
+        if why:
+            self._hermes_record(api.send_message(chat_id, f"[{RELAY_NAMES[HERMES]}] {why}"))
+            return
+        self.hermes_thread = threading.Thread(target=self._hermes_turn, args=(chat_id, text),
+                                              name="jarvis-telegram-hermes", daemon=True)
+        self.hermes_thread.start()
+
+    def _hermes_turn(self, chat_id: int, text: str) -> None:
+        from jarvis_books.hermes.manager import HermesError
+
+        key = self.load_key()
+        if not key:
+            return
+        api = self.api_factory(key)
+        label = f"[{RELAY_NAMES[HERMES]}]"
+        try:
+            api.typing(chat_id)
+            first = self._hermes_record(api.send_message(chat_id, f"{label} Working on it..."))
+        except TelegramError as exc:
+            log.warning("telegram: Hermes's first message not sent (%s)", exc.status)
+            first = None
+        try:
+            answer = self.hermes.ask(text, "telegram")
+        except HermesError as exc:
+            answer = f"I couldn't do that: {exc}"
+        except Exception:
+            log.exception("telegram: Hermes failed")
+            answer = "Something went wrong inside Jarvis while I worked on that. It's in Jarvis's log."
+        parts = split_text(f"{label} {answer}")
+        try:
+            if first is not None:
+                try:
+                    api.edit_message(chat_id, first, parts[0])
+                except TelegramError:
+                    self._hermes_record(api.send_message(chat_id, parts[0]))
+            else:
+                self._hermes_record(api.send_message(chat_id, parts[0]))
+            for part in parts[1:]:
+                self._hermes_record(api.send_message(chat_id, part))
+        except TelegramError as exc:
+            log.warning("telegram: Hermes's answer not sent (%s)", exc.status)
+
+    def _hermes_record(self, sent) -> Optional[int]:
+        message_id = int((sent or {}).get("message_id") or 0) or None
+        if message_id is not None and self.relay is not None:
+            self.relay.record(message_id, HERMES)
+        return message_id
 
     def voice_turn(self, api: TelegramAPI, chat_id: int, note: dict) -> Optional[str]:
         """Hear a voice note, answer it like a typed message, then say the answer back as a voice note."""
@@ -359,6 +426,10 @@ class TelegramBridge:
             api.send_message(chat_id, "I didn't hear any words in that voice note.")
             return None
         api.send_message(chat_id, f"You said: {heard}")
+        if self.relay is not None:
+            heard = self._relay(api, chat_id, chat_id, heard)
+            if heard is None:
+                return None
         reply = self.turn(api, chat_id, heard)
         self.say(api, chat_id, reply)
         return reply

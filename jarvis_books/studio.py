@@ -36,7 +36,9 @@ from jarvis_books.phone import PhoneServer, Tunnel, URL_META, phone_line, phone_
 from jarvis_books.telegram import TelegramBridge, forget_bot_key, load_bot_key, save_bot_key
 from jarvis_books.voice.notes import VoiceNotes
 from jarvis_books.llm.brain import GEMINI, Brain
-from jarvis_books.telegram_relay import TelegramRelay
+from jarvis_books.telegram_relay import HERMES, TelegramRelay
+from jarvis_books.hermes.bridge import JarvisBridge, bridge_token
+from jarvis_books.hermes.manager import HermesManager
 from jarvis_books.llm.keypool import KeyPool, PoolEngine
 from jarvis_books.llm.ergo import ErgoEngine, load_ergo_key, save_ergo_key
 from jarvis_books.llm.groq import CHAT_MODEL as GROQ_CHAT, RESEARCH_MODEL as GROQ_RESEARCH, GroqEngine, \
@@ -88,6 +90,7 @@ SCOUT_AUTOSTART = True  # the GitHub scout's daily scan (it waits 10 minutes aft
 LAB_AUTOSTART = True  # likewise for the Brain Lab's background rounds
 MATTER_AUTOSTART = True  # The Matter Compiler's world keeps the real clock's pace (40 s a game day)
 PHONE_AUTOSTART = True  # the phone app's server and secure link start with Jarvis
+HERMES_AUTOSTART = True  # Hermes Agent's gateway starts with Jarvis when it's installed and turned on
 NEXUS_API_AUTOSTART = True  # the NEXUS API listens on 127.0.0.1 only, behind bearer tokens
 COLLECTIVE_AUTOSTART = True  # this computer joins its own NEXUS Collective as a worker, within the owner's limits
 IDLE_S = 180  # the Brain Lab waits this long after the author's last message
@@ -217,6 +220,15 @@ class Studio:
                                        lambda: load_bot_key(self.home), planner=self.planner, voice=self.voice_notes,
                                        relay=self.telegram_relay)
         self.telegram_relay.bridge = self.telegram
+        # Hermes Agent: runs on Ergo only and reaches Jarvis's tools through the bridge, with its own full-control
+        # switch; "Hermes ..." on Telegram goes to it.
+        self.gate.hermes_control = lambda: self.settings()["hermes_full_control"] == "1"
+        self.hermes_bridge = JarvisBridge(self.tools, lambda: bridge_token(self.home), self.gate.hermes_control)
+        self.hermes = HermesManager(self.home, self._ergo_key, self.hermes_bridge,
+                                    lambda: self.settings()["hermes"] != "0")
+        self.telegram.hermes = self.hermes
+        self.tools.hermes = self.war_tools.hermes = self.hermes
+        self.tools.hermes_notify = self.war_tools.hermes_notify = lambda text: self.telegram_relay.send(text, HERMES)
         self.tools.planner = self.war_tools.planner = self.planner
         self.phone = PhoneServer(self.library, self.phone_assistant, self.gate, voice=self.voice_notes)
         self.tunnel = Tunnel(self.home / "bin", lambda: self.phone.port, on_url=self._on_phone_url)
@@ -320,7 +332,8 @@ class Studio:
                 "wake_word": "1", "voice_helper": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
                 "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "million": "1", "million_pace": "15", "tool_brain": "1",
-                "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
+                "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1",
+                "hermes": "1", "hermes_full_control": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
         """Gemini looks at an image (LFM3 can't see, so this never falls back to it)."""
@@ -349,6 +362,9 @@ class Studio:
             self.nexus_api.start() if str(value) != "0" else self.nexus_api.stop()
         elif key == "collective":
             self._start_worker() if str(value) != "0" else self.nexus_collective.stop_local_worker()
+        elif key == "hermes":
+            work = self.hermes.autostart if str(value) != "0" else self._stop_hermes
+            threading.Thread(target=work, name="jarvis-hermes", daemon=True).start()
 
     # ---- lifecycle -------------------------------------------------------------------
     @staticmethod
@@ -410,6 +426,8 @@ class Studio:
             threading.Thread(target=self._start_worker, name="jarvis-collective", daemon=True).start()
         if PHONE_AUTOSTART and self.settings()["phone"] != "0":
             self._start_phone()
+        if HERMES_AUTOSTART:
+            threading.Thread(target=self.hermes.autostart, name="jarvis-hermes", daemon=True).start()
         try:
             self._start_local()
         except Exception:
@@ -670,8 +688,16 @@ class Studio:
         except Exception:
             log.exception("Collective worker start failed")
 
+    def _stop_hermes(self) -> None:
+        try:
+            self.hermes.stop()
+        except Exception:
+            log.exception("stopping Hermes failed")
+        self.hermes_bridge.stop()
+
     def close(self) -> None:
         self._closing.set()
+        self._stop_hermes()
         self.nexus_api.stop()
         self.nexus_hub.close()
         self.nexus_collective.close()

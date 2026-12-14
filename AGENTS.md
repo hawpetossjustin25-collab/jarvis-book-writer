@@ -291,6 +291,28 @@ It writes to the "Jarvis Ergo chat" output channel. Build: `npx @vscode/vsce pac
 folder; install: `code --install-extension <vsix> --force`. Tests: `node --test` there, run by
 tests/test_vscode_ergo_chat.py (skips without Node.js).
 
+## Hermes Agent
+
+`jarvis_books/hermes/` runs Nous Research's Hermes Agent (v1.0.3, MIT) inside Jarvis (deep doc: `docs/hermes/deep-doc.md`).
+- **Bridge** (`bridge.py`): an MCP server (Streamable HTTP, JSON-RPC) on 127.0.0.1:8771/mcp, bearer token sealed in
+  `JarvisBooks\hermes_bridge.key`, local `Host`/`Origin` only. Three tools instead of all ~360 schemas:
+  `jarvis_overview`, `jarvis_find_tools`, `jarvis_use` (runs `ToolBox.call(..., source="hermes")`, so validation, the
+  plan gate, the yes/no gate and the catastrophic refusals stay). `hermes_*` tools are hidden from Hermes.
+- **Full control**: setting `hermes_full_control` (default on) makes `PermissionGate.decide` auto-approve calls whose
+  source is `hermes`; `ALWAYS_ASK` tools still ask.
+- **Manager** (`manager.py`): Hermes' data is `JarvisBooks\hermes` (`HERMES_HOME`); `configure()` merges Ergo 1.0
+  only (custom provider, `api_mode: chat_completions`, no `fallback_providers`/`fallback_model`, side tasks on
+  `auto`), the `jarvis` MCP server and the `jarvis` skill. Keys go only in the gateway's environment (`ERGO_API_KEY`,
+  `API_SERVER_KEY` sealed in `hermes_api.key`, `JARVIS_BRIDGE_TOKEN`); Telegram and other model keys are removed so
+  Hermes never polls the Jarvis bot. The gateway (`hermes gateway run`) runs hidden at below-normal priority, is
+  adopted after a crash when it accepts Jarvis's key, and stops with Jarvis. Installing uses Hermes' official
+  `install.ps1 -NonInteractive -SkipBrowser -SkipComputerUse`. Setting `hermes` (default on) starts it with Jarvis
+  when installed (`HERMES_AUTOSTART`, off in tests).
+- **Telegram**: "Hermes ...", "switch to Hermes" or a reply to a [Hermes] message go to Hermes in the same bot
+  chat (`telegram_relay.HERMES`); the answer comes from a worker thread, split to Telegram's size.
+- **Jarvis to Hermes**: tools `hermes_status` (Read), `hermes_task` (System, a background job whose answer also goes
+  on Telegram) and `hermes_setup` (System). Tab "Hermes" (`ui/hermes_tab.py`). Tests: tests/test_hermes.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,
