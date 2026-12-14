@@ -531,6 +531,10 @@ godot_import | import the new [art|files|models|textures] into godot
 godot_run_tests | run the game tests
 godot_run_tests | test the [game|imagination] in godot
 godot_export | export the game for windows | {"preset": "Windows Desktop", "out": "build/windows/Imagination.exe"}
+horde3d_check | check [the|my] model {model:path} [in|with] horde3d
+horde3d_check | [does|will] {model:path} [load|draw] in horde3d
+horde3d_check | run the horde3d [self check|test box] | {}
+horde3d_install | install [the|] horde3d [kit|checker] from {zip:path} | {"sha256": "e57e6c718b0c0a1289d9a4c762f01dce6b8428a4bd9f2b200723a459904778cd"}
 godot_list | [list|show] the [game's|godot] scenes | {"kind": "scenes"}
 godot_list | [list|show] the [game's|godot] scripts | {"kind": "scripts"}
 blender_run_code | run this in blender: {code:instructions}
