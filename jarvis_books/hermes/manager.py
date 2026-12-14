@@ -160,13 +160,15 @@ class HermesManager:
     def __init__(self, home: Path, ergo_key: Callable[[], Optional[str]], bridge, enabled: Callable[[], bool],
                  finder: Callable[[], Optional[str]] = find_hermes, popen=subprocess.Popen, run=subprocess.run,
                  client: Optional[HermesClient] = None, port: int = API_PORT, clock: Callable[[], float] = time.time,
-                 sleep: Callable[[float], None] = time.sleep, start_wait_s: float = START_WAIT_S):
+                 sleep: Callable[[float], None] = time.sleep, start_wait_s: float = START_WAIT_S,
+                 pid_alive: Callable[[int], bool] = None):
         self.root = Path(home)
         self.home = self.root / "hermes"
         self.ergo_key, self.bridge, self.enabled = ergo_key, bridge, enabled
         self.finder, self.popen, self.run = finder, popen, run
         self.port, self.clock, self.sleep, self.start_wait_s = port, clock, sleep, start_wait_s
         self.client = client or HermesClient(self.api_key, port)
+        self.pid_alive = pid_alive or _pid_alive
         self.history: deque = deque(maxlen=200)
         self.error = ""
         self.installing = False
@@ -275,7 +277,15 @@ class HermesManager:
     # ---- running --------------------------------------------------------------------------------------------
     @property
     def running(self) -> bool:
-        return self.client.healthy() and self.client.ours()
+        """Jarvis's gateway answers. Jarvis's key and prompts only ever go to a process Jarvis started (this run, or
+        the one its state file names), never to whatever else might be listening on the port."""
+        return self._owned_pid() is not None and self.client.healthy() and self.client.ours()
+
+    def _owned_pid(self) -> Optional[int]:
+        if self._proc is not None:
+            return self._proc.pid if self._proc.poll() is None else None
+        pid = self._saved_pid()
+        return pid if pid and self.pid_alive(pid) else None
 
     def unavailable(self) -> Optional[str]:
         """Why Hermes can't take a message right now, or None."""
@@ -331,7 +341,7 @@ class HermesManager:
     def stop(self) -> None:
         with self._lock:
             proc, self._proc = self._proc, None
-            pid = proc.pid if proc is not None else self._saved_pid()
+            pid = proc.pid if proc is not None else (self._saved_pid() if self.running else None)
             if pid:
                 _end(pid, self.run)
             if proc is not None:
@@ -343,8 +353,7 @@ class HermesManager:
 
     def _saved_pid(self) -> Optional[int]:
         try:
-            data = json.loads(self._state_path.read_text(encoding="utf-8"))
-            return int(data["pid"]) if self.running else None  # only a gateway that takes Jarvis's key is ours
+            return int(json.loads(self._state_path.read_text(encoding="utf-8"))["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
@@ -389,6 +398,29 @@ class HermesManager:
 
 def _hidden() -> dict:
     return {"creationflags": CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
+def _pid_alive(pid: int) -> bool:
+    """Whether a process of this user with that id is running."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except OSError:  # gone, or another user's process (never Jarvis's gateway)
+        return False
+    return True
 
 
 def _end(pid: int, run) -> None:

@@ -251,6 +251,7 @@ class FakeClient:
         return self._healthy
 
     def ours(self):
+        self.checked = getattr(self, "checked", 0) + 1
         return self._ours
 
     def chat(self, text, session_id, timeout=0):
@@ -289,7 +290,8 @@ class Clock:
         self.t += s
 
 
-def manager(tmp_path, monkeypatch, installed=True, key=ERGO_SECRET, enabled=True, client=None, proc=None, bridge=None):
+def manager(tmp_path, monkeypatch, installed=True, key=ERGO_SECRET, enabled=True, client=None, proc=None, bridge=None,
+            alive=True):
     client = client or FakeClient()
     started = []
 
@@ -303,7 +305,7 @@ def manager(tmp_path, monkeypatch, installed=True, key=ERGO_SECRET, enabled=True
     m = HermesManager(tmp_path, lambda: key, bridge or FakeBridge(), lambda: enabled,
                       finder=lambda: "/opt/hermes/bin/hermes" if installed else None, popen=popen,
                       run=lambda *a, **k: subprocess.CompletedProcess(a, 0, "Hermes Agent v1.0.3 (2026.9.24)\nmore\n"),
-                      client=client, clock=clock, sleep=clock.sleep, start_wait_s=20)
+                      client=client, clock=clock, sleep=clock.sleep, start_wait_s=20, pid_alive=lambda pid: alive)
     return m, client, started, ended
 
 
@@ -357,6 +359,27 @@ def test_start_adopts_a_gateway_that_takes_jarvis_key_and_stops_it_later(tmp_pat
     assert m.start() == {"running": True, "adopted": True} and started == []
     m.stop()
     assert ended == [99]
+
+
+def test_jarvis_key_never_goes_to_a_process_jarvis_did_not_start(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=True)  # something else answers on Hermes' port
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client)
+    assert not m.running and getattr(client, "checked", 0) == 0
+    with pytest.raises(HermesError, match="another program"):
+        m.start()
+    with pytest.raises(HermesError, match="another program"):
+        m.ask("my private plans")
+    assert client.asked == [] and getattr(client, "checked", 0) == 0 and started == []
+    m.home.mkdir(parents=True, exist_ok=True)
+    (m.home / "jarvis-gateway.json").write_text(json.dumps({"pid": 99}))
+    m, _, _, ended = manager(tmp_path, monkeypatch, client=client, alive=False)  # that gateway is gone
+    assert not m.running and getattr(client, "checked", 0) == 0
+    m.stop()
+    assert ended == []
+
+
+def test_pid_alive():
+    assert mgr._pid_alive(os.getpid()) and not mgr._pid_alive(0) and not mgr._pid_alive(2 ** 22 + 12345)
 
 
 def test_start_problems_are_plain_and_nothing_is_left_running(tmp_path, monkeypatch):
