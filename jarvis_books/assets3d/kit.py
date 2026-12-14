@@ -239,7 +239,7 @@ class AssetKit:
         out = Path(out)
         out.parent.mkdir(parents=True, exist_ok=True)
         text = wrap.format(p=prompt.strip())
-        made = self._worker(["image", "--model", self.sdxs, "--prompt", text, "--out", out, "--width", w,
+        made = self._worker(["image", "--model", self.sdxs, f"--prompt={text}", "--out", out, "--width", w,
                              "--height", h, "--tile", tile, "--seed", int(seed), "--threads", self.threads],
                             IMAGE_TIMEOUT_S, "making the picture")
         if not out.is_file():

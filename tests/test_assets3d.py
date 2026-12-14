@@ -288,10 +288,11 @@ def test_each_kind_of_picture_gets_its_size_tiling_and_prompt(tmp_path):
     kit.image("a red barn", tmp_path / "o.png", "object")
     t, s, o = calls
     arg = lambda cmd, flag: cmd[cmd.index(flag) + 1]
+    prompt = lambda cmd: next(a.split("=", 1)[1] for a in cmd if a.startswith("--prompt="))
     assert t[:3] == [str(kit.venv_python), str(WORKER), "image"] and arg(t, "--model") == str(kit.sdxs)
     assert (arg(t, "--width"), arg(t, "--height"), arg(t, "--tile")) == ("512", "512", "xy")
     assert (arg(s, "--width"), arg(s, "--height"), arg(s, "--tile")) == ("1024", "512", "x")
-    assert "plain white background" in arg(o, "--prompt") and arg(o, "--tile") == "none"
+    assert "plain white background" in prompt(o) and arg(o, "--tile") == "none"
     assert arg(t, "--seed") == "7" and arg(t, "--threads") == "2" and arg(s, "--seed") == "-1"
     assert tex["prompt"].startswith("seamless tileable cobblestone road") and sky["size"] == "1024x512"
     assert tex["seed"] == 7 and all(isinstance(c, list) and all(isinstance(a, str) for a in c) for c in calls)
@@ -369,7 +370,7 @@ def test_terrain_make_makes_its_own_heightmap_and_ground_texture(tmp_path, game)
     assert out["ok"] and out["out"] == "res://models/terrain.glb"
     assert out["heightmap"] == "res://art/ai/terrain_height.png" and out["texture"] == "res://art/ai/terrain_ground.png"
     sd = [c for c in calls if c[2] == "image"]
-    assert "grayscale heightmap" in sd[0][sd[0].index("--prompt") + 1] and sd[1][sd[1].index("--tile") + 1] == "xy"
+    assert "grayscale heightmap" in next(a for a in sd[0] if a.startswith("--prompt=")) and sd[1][sd[1].index("--tile") + 1] == "xy"
     assert [e["made"] for e in ai_made(game)] == ["heightmap", "texture", "terrain"]
     assert studio.call("terrain_make", {"game": str(game)}) == {
         "ok": False, "error": "say what the land looks like (prompt), or give a heightmap and a texture"}
@@ -534,3 +535,16 @@ def test_real_pictures_are_drawn_and_textures_tile_without_seams(tmp_path, monke
         assert edge < 2 * inside, (axis, edge, inside)
     edge, inside = _edge_jump(tmp_path / "sky.png", 1)
     assert edge < 2 * inside, (edge, inside)
+
+
+def test_a_prompt_that_looks_like_an_option_is_still_the_prompt(tmp_path):
+    """argparse would read "-style" as an option; "--prompt=-style" keeps it the prompt."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("asset_worker", WORKER)
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    calls = []
+    kit = ready_kit(tmp_path, calls)
+    kit.image("-style", tmp_path / "p.png")
+    args = worker.parser().parse_args([str(a) for a in calls[0][2:]])
+    assert args.prompt == "-style" and args.job == "image"
