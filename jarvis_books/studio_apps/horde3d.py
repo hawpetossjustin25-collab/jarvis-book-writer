@@ -511,7 +511,7 @@ def _tail(text: str, n: int = 400) -> str:
 # ---- installing the kit ---------------------------------------------------------------------------------------------
 def install_kit(zip_path: str | Path, sha256: str, dest: Optional[Path] = None) -> dict:
     """Puts a kit zip (from horde3d/build_kit.py) in place after checking its SHA-256. The new kit is unpacked
-    next to the old one and swapped in only when it has both programs; a failed swap puts the old kit back."""
+    next to the old one and swapped in only when it has both programs and its Content folder; a failed swap puts the old kit back."""
     z, dest = Path(zip_path), Path(dest) if dest else default_root()
     digest = hashlib.sha256(z.read_bytes()).hexdigest() if z.is_file() else ""
     if not re.fullmatch(r"[0-9a-f]{64}", (sha256 or "").strip().lower()):
@@ -529,6 +529,9 @@ def install_kit(zip_path: str | Path, sha256: str, dest: Optional[Path] = None) 
     if not all((new / f"{n}{EXE}").is_file() for n in ("h3dcheck", "ColladaConv")):
         shutil.rmtree(new, ignore_errors=True)
         raise Horde3DError("the kit has no h3dcheck or ColladaConv for this computer")
+    if not (new / "Content").is_dir():
+        shutil.rmtree(new, ignore_errors=True)
+        raise Horde3DError("the kit has no Content folder (Horde3D's shaders and pipelines)")
     try:
         kit = json.loads((new / "kit.json").read_text()) if (new / "kit.json").is_file() else {}
         if not isinstance(kit, dict):

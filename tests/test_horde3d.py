@@ -271,6 +271,8 @@ def test_install_checks_the_sha_and_replaces_the_old_kit(tmp_path):
 
 
 @pytest.mark.parametrize("files, why", [({"Content/x": "1"}, "no h3dcheck or ColladaConv"),
+                                        ({k: v for k, v in GOOD_KIT.items() if not k.startswith("Content/")},
+                                         "no Content folder"),
                                         ({**GOOD_KIT, "../escape.txt": "x"}, "outside its folder")])
 def test_install_refuses_kits_without_programs_or_with_escaping_paths(tmp_path, files, why):
     dest = tmp_path / "kit"
