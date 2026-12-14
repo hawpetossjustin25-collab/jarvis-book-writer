@@ -363,6 +363,17 @@ world) exports `exports/steam/windows/<Game>.exe`, writes `app_build_<AppID>.vdf
 `+run_app_build`, live on the beta branch only (Valve forbids setting the default branch live from a script).
 The Steamworks account, the $100 fee, store review and the Release button are Justin's. Tests: tests/test_steam.py.
 
+## Game data (DuckDB)
+
+`jarvis_books/gamedata/` (deep doc `docs/openclaw/duckdb-deep-doc.md`): one DuckDB file per game
+(`notes/game.duckdb`, or `<project>/.jarvis/` for a bare project) with play-test events and assets. Games record
+events through the `EventLog` autoload in the template (`addons/zubzero/event_log.gd`; `game_events_install` for old
+games); Jarvis's headless runs go to `notes/playtests/`, real play to Godot's `user://playtests/`. Calls:
+`game_data_refresh` (Safe), `game_report` (Read: summary, difficulty, heatmap + PNG, performance, assets),
+`game_data_query` (Read: one SELECT, read-only connection, file access off, row and time caps), `game_playtest`
+(Safe: headless at a fixed 60 fps). DuckDB: 2 threads, 1 GB, no extension downloads, one writer per file. Tests:
+tests/test_gamedata.py (the real Godot test needs Godot 4.8).
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

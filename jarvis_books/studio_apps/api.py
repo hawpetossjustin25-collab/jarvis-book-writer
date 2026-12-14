@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from jarvis_books.assets3d.kit import AssetError, AssetKit, record
+from jarvis_books.gamedata import QUERY_ROWS, GameData, GameDataError, install_event_log, playtest
 from jarvis_books.studio_apps.proc import run as run_app
 from jarvis_books.studio_apps.blender import BlenderControl, BlenderError
 from jarvis_books.studio_apps.godot import GodotControl, GodotError
@@ -25,7 +26,7 @@ APP_WORDS = {"godot": ("godot", "game engine", "scene", "gdscript", "game studio
              "material_maker": ("material maker", "texture", "material", "ptex")}
 BOOK_STEPS = ("read", "design", "build")
 RIGHTS = ("original", "licensed", "restricted", "needs_review")
-ERRORS = (GodotError, BlenderError, PaintError, AssetError, ValueError)
+ERRORS = (GodotError, BlenderError, PaintError, AssetError, GameDataError, ValueError)
 
 
 class StudioError(Exception):
@@ -252,6 +253,16 @@ class StudioApps:
         return {**result, "out": self._made(dest), "heightmap": self._made(self.path(heightmap)),
                 "texture": self._made(self.path(texture))}
 
+    # ---- the game's data: play-tests and assets in DuckDB (Jarvis's notes; the game's files aren't changed)
+    def gamedata(self) -> GameData:
+        return GameData(self.project())
+
+    def game_report(self, kind: str = "summary", event: str = "death", level: str = "", cell: float = 10.0) -> dict:
+        return self.gamedata().report(kind, event or "death", level, float(cell))
+
+    def game_playtest(self, seconds: int = 30) -> dict:
+        return playtest(self.godot(), self.gamedata(), int(seconds))
+
     def _books_root(self) -> Path:
         if self.books_root:
             return Path(self.books_root)
@@ -411,6 +422,13 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
     "terrain_make": (lambda s, prompt="", out="", size=200.0, height=20.0, heightmap="", texture="":
                      s.terrain_make(prompt, out, size, height, heightmap, texture),
                      ("prompt", "out", "size", "height", "heightmap", "texture")),
+    "game_data_refresh": (lambda s: s.gamedata().refresh(), ()),
+    "game_report": (lambda s, kind="summary", event="death", level="", cell=10.0: s.game_report(kind, event, level,
+                                                                                               cell),
+                    ("kind", "event", "level", "cell")),
+    "game_data_query": (lambda s, sql, limit=QUERY_ROWS: s.gamedata().query(sql, int(limit)), ("sql", "limit")),
+    "game_events_install": (lambda s: install_event_log(s.project()), ()),
+    "game_playtest": (lambda s, seconds=30: s.game_playtest(seconds), ("seconds",)),
     "finished_books": (lambda s: s.finished_books(), ()),
     "book_to_game": (lambda s, book, step="all", max_chapters=0, seed=1: s.book_to_game(book, step, max_chapters, seed),
                      ("book", "step", "max_chapters", "seed")),
@@ -419,4 +437,4 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
 # calls that work on one game's files: they take an optional game (an InsanePrime game's name or folder)
 GAME_CALLS = frozenset(n for n in CALLS if n.startswith(("godot_", "blender_"))) | {
     "studio_open", "krita_export", "material_maker_export", "image_make", "model_from_image", "asset_make",
-    "terrain_make"}
+    "terrain_make", "game_data_refresh", "game_report", "game_data_query", "game_events_install", "game_playtest"}

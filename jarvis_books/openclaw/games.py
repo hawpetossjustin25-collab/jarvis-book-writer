@@ -95,7 +95,10 @@ STAGES = (
           "picture as a PanoramaSkyMaterial), the land, the player and the models (the city's buildings repeated "
           "along its streets), give the land and buildings collision, write the scripts "
           "with godot_write_script (movement on the arrow keys, WASD and a gamepad; the goal; winning and losing) "
-          "and check each with godot_check_script. Set application/run/main_scene to res://scenes/main.tscn with "
+          "and check each with godot_check_script. The game has Jarvis's play-test recorder: keep the player in "
+          "the 'player' group and call EventLog.event(\"death\"), EventLog.event(\"win\"), EventLog.event(\"lose\") "
+          "and EventLog.event(\"pickup\", {{\"item\": \"coin\"}}) where those happen. Set application/run/main_scene "
+          "to res://scenes/main.tscn with "
           "godot_set_setting. Answer with the scenes and scripts."),
 )
 FIX = ("Jarvis opened '{name}' in headless Godot and it failed:\n{errors}\n\nFix it with the same tools "
