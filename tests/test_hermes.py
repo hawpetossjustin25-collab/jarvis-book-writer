@@ -832,6 +832,10 @@ def test_hermes_questions_reach_telegram_with_buttons_and_the_answer_runs_it(lib
     assert relay.route("why?", reply_to=asked["message_id"])[0] == RELAY_HERMES
     b.handle(api, press(f"gate:{req.id}:yes", message_id=asked["message_id"], uid=40))
     assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said yes, so Jarvis did it: write a.txt"
+    req = b.gate.request("write_file", {"path": "x.txt"}, "write x.txt", lambda: {"error": "disk is full"},
+                         source=HERMES)
+    b.handle(api, press(f"gate:{req.id}:yes", message_id=api.sent[-1]["message_id"], uid=42))
+    assert api.sent[-1]["text"] == "[Hermes] You said yes, but it failed: disk is full"
     req = b.gate.request("write_file", {"path": "b.txt"}, "write b.txt", lambda: done.append(2) or {}, source=HERMES)
     b.handle(api, press(f"gate:{req.id}:no", message_id=api.sent[-1]["message_id"], uid=41))
     assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said no, so it wasn't done: write b.txt"

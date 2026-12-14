@@ -78,6 +78,20 @@ def buttons_for(request_id: int) -> dict:
                                  {"text": "No", "callback_data": f"gate:{request_id}:no"}]]}
 
 
+def hermes_settled(outcome: dict) -> str:
+    """What happened to the action Hermes asked about, for Telegram."""
+    what, label = outcome["request"].summary[:300], f"[{RELAY_NAMES[HERMES]}]"
+    if outcome["status"] == "expired":
+        return f"{label} That question timed out, so nothing was done: {what}"
+    if not outcome["approved"]:
+        return f"{label} You said no, so it wasn't done: {what}"
+    result = outcome.get("result")
+    error = result.get("error") if isinstance(result, dict) else None
+    if error:
+        return f"{label} You said yes, but it failed: {str(error)[:500]}"
+    return f"{label} You said yes, so Jarvis did it: {what}"
+
+
 class TelegramAPI:
     """The few Bot API calls Jarvis uses. Every failure becomes a TelegramError that never contains the key."""
 
@@ -542,9 +556,7 @@ class TelegramBridge:
             return
         api.answer_button(query.get("id", ""), "Yes" if yes else "No")
         if for_hermes:
-            done = "so Jarvis did it" if outcome.get("approved") else "so it wasn't done"
-            self._hermes_record(api.send_message(owner, f"[{RELAY_NAMES[HERMES]}] You said {'yes' if yes else 'no'}, "
-                                                        f"{done}: {outcome['request'].summary}"))
+            self._hermes_record(api.send_message(owner, hermes_settled(outcome)))
             return
         self.turn(api, owner, "yes" if yes else "no", decided=outcome)
 
