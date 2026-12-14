@@ -128,7 +128,7 @@ class GameBuild:
         try:
             with cancelling(cancel):
                 self.assets.install(lambda f, t: progress(at, t), missing_only=True)
-        except AssetError as exc:
+        except (AssetError, OSError) as exc:  # OSError: a full disk while unpacking, say
             self._say(f"'{name}': the picture and 3D model makers didn't install ({exc}); {STUDIO} makes the "
                       "assets in Blender instead.")
 

@@ -282,7 +282,7 @@ class FakeKit:
     def install(self, progress, missing_only=False):
         self.installs.append(time.monotonic())
         if self.fails:
-            raise AssetError(self.fails)
+            raise self.fails
         progress(1.0, "Pictures and 3D models are ready")
         self.ready = True
 
@@ -305,15 +305,17 @@ def test_the_picture_and_3d_makers_are_installed_before_the_asset_stage_outside_
     assert len(kit.installs) == 1  # already installed: not again
 
 
-def test_a_failed_install_is_said_and_the_build_goes_on_with_blender(hub):
-    kit = FakeKit(fails="the sdxs.safetensors download didn't match its pinned SHA-256")
+@pytest.mark.parametrize("error", [AssetError("the sdxs.safetensors download didn't match its pinned SHA-256"),
+                                   OSError(28, "No space left on device")])
+def test_a_failed_install_is_said_and_the_build_goes_on_with_blender(hub, error):
+    kit = FakeKit(fails=error)
     said = []
     openclaw = ScriptedOpenClaw()
     openclaw.hub = hub
     hub.check_game = lambda project: {"ok": True}
     out = GameBuild(openclaw, hub, said.append, assets=kit).run("cats", "Cats", lambda f, t: None, threading.Event())
     assert out["ok"] and len(openclaw.asked) == len(STAGES)
-    assert any("didn't install" in s and "pinned SHA-256" in s and "in Blender instead" in s for s in said)
+    assert any("didn't install" in s and str(error) in s and "in Blender instead" in s for s in said)
 
 
 @pytest.mark.parametrize("ready", [True, False])
