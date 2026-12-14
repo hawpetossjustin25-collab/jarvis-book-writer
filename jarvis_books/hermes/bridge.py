@@ -15,6 +15,8 @@ import json
 import logging
 import re
 import secrets
+import socket
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -143,7 +145,7 @@ class JarvisBridge:
                 owner = bridge
 
             try:
-                server = ThreadingHTTPServer((self.host, self.requested_port), Handler)
+                server = _Server((self.host, self.requested_port), Handler)
             except OSError as exc:
                 self.error = f"port {self.requested_port} is busy ({exc.strerror or exc})"
                 log.warning("hermes bridge: %s", self.error)
@@ -294,6 +296,18 @@ class JarvisBridge:
             text = text[:MAX_RESULT_CHARS] + f" ... [cut: the full result was {len(text)} characters]"
         failed = isinstance(out, dict) and "error" in out and len(out) <= 2
         return {"content": [{"type": "text", "text": text}], "isError": failed}
+
+
+class _Server(ThreadingHTTPServer):
+    """On Windows SO_REUSEADDR lets a second program bind a port that is already listening, so the bridge asks for
+    the port to itself instead."""
+
+    if sys.platform == "win32":
+        allow_reuse_address = False
+
+        def server_bind(self) -> None:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
 
 
 class _Handler(BaseHTTPRequestHandler):
