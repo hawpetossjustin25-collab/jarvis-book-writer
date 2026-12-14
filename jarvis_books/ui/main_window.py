@@ -43,6 +43,7 @@ from jarvis_books.ui.tell_panel import TellPanel
 from jarvis_books.ui.category_bar import CategoryBar
 from jarvis_books.ui.tutor import TutorTab
 from jarvis_books.ui.million_tab import MillionTab
+from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.ui.openclaw_tab import OpenClawTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
@@ -173,7 +174,7 @@ class MainWindow(QMainWindow):
         self.million_tab = MillionTab(self.studio)
         self.tabs.addTab(self.million_tab, "2 a Million")
         self.openclaw_tab = OpenClawTab(self.studio)
-        self.tabs.addTab(self.openclaw_tab, "OpenClaw")
+        self.tabs.addTab(self.openclaw_tab, STUDIO)
         self.work_panel.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.work_panel, "Tell Jarvis")
         self.categories = CategoryBar(self.tabs)  # the categories wrap onto more rows instead of running off the side

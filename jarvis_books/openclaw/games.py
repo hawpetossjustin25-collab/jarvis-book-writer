@@ -8,6 +8,7 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.insaneprime.workspace import InsanePrimeError, StudioHub, check_name, log_activity
 from jarvis_books.openclaw.manager import OpenClawError
 from jarvis_books.writer.pipeline import Cancelled
@@ -38,11 +39,11 @@ def game_name(idea: str, taken: Callable[[str], bool]) -> str:
         words = [w for w in re.findall(r"[A-Za-z0-9']+", about.group(1) if about else idea or "")
                  if w.lower() not in _FILLER][:3]
         base = " ".join(w.capitalize() for w in words)
-    base = re.sub(r"[^A-Za-z0-9 _\-'&!,]", "", base).strip(" .,'") or "OpenClaw Game"
+    base = re.sub(r"[^A-Za-z0-9 _\-'&!,]", "", base).strip(" .,'") or "Zubzero Game"
     try:
         base = check_name(base[:56].strip())
     except InsanePrimeError:
-        base = "OpenClaw Game"
+        base = "Zubzero Game"
     name, n = base, 2
     while taken(name):
         name, n = f"{base} {n}", n + 1
@@ -135,9 +136,9 @@ class GameBuild:
             self._say(f"'{name}' stage {i}/{total}, {stage.title}, is done.\n{_short(answer)}")
         if _saved(project.root) == before:
             log_activity(project.root, "openclaw_build", False, "no files saved")
-            self._say(f"'{name}' wasn't made: OpenClaw finished the stages without saving any game files, so it's "
+            self._say(f"'{name}' wasn't made: {STUDIO} finished the stages without saving any game files, so it's "
                       "still the empty starter game.")
-            return {"ok": False, "game": name, "folder": str(project.root), "error": "OpenClaw saved no game files",
+            return {"ok": False, "game": name, "folder": str(project.root), "error": f"{STUDIO} saved no game files",
                     "fix_rounds": 0, "answers": {k: _short(v) for k, v in answers.items()}}
         progress(total / (total + 1), f"Stage {total}/{total}: opening the game in Godot")
         check, fixes = self._check(project), 0
@@ -146,7 +147,7 @@ class GameBuild:
                 raise Cancelled("stopped while fixing")
             fixes += 1
             errors = "\n".join(str(e) for e in (check.get("errors") or [check.get("error") or "it didn't open"]))[:3000]
-            self._say(f"'{name}' didn't open in Godot yet; OpenClaw is fixing it (round {fixes}/{self.max_fixes}).")
+            self._say(f"'{name}' didn't open in Godot yet; {STUDIO} is fixing it (round {fixes}/{self.max_fixes}).")
             try:
                 answers[f"fix{fixes}"] = self.openclaw.ask(FIX.format(name=name, errors=errors), session)
             except OpenClawError as exc:

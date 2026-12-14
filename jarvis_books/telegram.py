@@ -391,7 +391,7 @@ class TelegramBridge:
     def _to_openclaw(self, api: TelegramAPI, chat_id: int, text: str) -> None:
         """OpenClaw can take minutes, so it answers on its own thread and the poll loop carries on."""
         openclaw = self.openclaw
-        why = "OpenClaw isn't part of this Jarvis." if openclaw is None else openclaw.unavailable()
+        why = f"{RELAY_NAMES[OPENCLAW]} isn't part of this Jarvis." if openclaw is None else openclaw.unavailable()
         if why:
             self._openclaw_record(api.send_message(chat_id, f"[{RELAY_NAMES[OPENCLAW]}] {why}"))
             return

@@ -6,6 +6,7 @@ import functools
 from typing import Optional
 
 from jarvis_books.insaneprime.workspace import InsanePrimeError
+from jarvis_books.openclaw import BUSINESS
 
 from jarvis_books.steam.build import SteamApp, SteamError, check_content, load_app, save_app, write_build_script
 
@@ -128,7 +129,7 @@ class SteamTools:
                     raise SteamError(made.get("error") or "Godot's Windows export failed: " + made["output"][-500:])
                 files = check_content(export)
                 progress(0.4, f"Uploading {len(files)} files to Steam")
-                script = write_build_script(app, export, project.root / BUILD_DIR, note or f"{project.name} by Jarvis")
+                script = write_build_script(app, export, project.root / BUILD_DIR, note or f"{project.name} by {BUSINESS}")
                 result = steam.run_build(app.account, script, app.app_id)
             log_activity(project.root, "steam_upload", result["ok"], result.get("build_id") or result.get("error"))
             if not result["ok"]:

@@ -5,26 +5,28 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.studio_apps.api import agent_s_context
 
 S = {"type": "STRING"}
 ACTIVE_META = "assistant.active"
-NAMES = {"agent_s": "Agent S", "openclaw": "OpenClaw", "jarvis": "Jarvis"}
+NAMES = {"agent_s": "Agent S", "openclaw": STUDIO, "jarvis": "Jarvis"}
 RELAY_NOTE = ("From now on the author is talking to Agent S. Pass everything they say to agent_s_task word for "
               "word (agent_s_status for 'how is it going', agent_s_stop for 'stop'), and read Agent S's answers "
               "aloud starting with 'Agent S:'. When they ask for Jarvis again, call switch_assistant with "
               "to='jarvis'.")
-OPENCLAW_NOTE = ("From now on the author is talking to OpenClaw. Pass everything they say to openclaw_task word for "
+OPENCLAW_NOTE = (f"From now on the author is talking to {STUDIO} (the OpenClaw agent). Pass everything they say to openclaw_task word for "
                  "word, except a whole new game ('make me a racing game'), which goes to openclaw_make_game with "
-                 "their words as the idea; when they ask how it's going, read that job with job_status and read OpenClaw's answer aloud "
-                 "starting with 'OpenClaw:'. When they ask for Jarvis again, call switch_assistant with to='jarvis'.")
+                 "their words as the idea; when they ask how it's going, read that job with job_status and read its answer aloud "
+                 f"starting with '{STUDIO}:'. When they ask for Jarvis again, call switch_assistant with to='jarvis'.")
 BACK_NOTE = "The author is talking to Jarvis again. Answer as Jarvis, as usual."
 NOTES = {"agent_s": RELAY_NOTE, "openclaw": OPENCLAW_NOTE}
 
 _TO_AGENT_S = re.compile(r"\b(switch|change|swap|hand|put|go)\b.*\b(to|over to|me to)\b.*\bagent[\s\-]?s\b|"
                          r"\b(talk|speak)\s+to\s+agent[\s\-]?s\b|\bagent[\s\-]?s\s+(mode|please)\b", re.I)
-_TO_OPENCLAW = re.compile(r"\b(switch|change|swap|hand|put|go)\b.*\b(to|over to|me to)\b.*\bopen[\s\-]?claw\b|"
-                          r"\b(talk|speak)\s+to\s+open[\s\-]?claw\b|\bopen[\s\-]?claw\s+(mode|please)\b", re.I)
+_TO_OPENCLAW = re.compile(r"\b(switch|change|swap|hand|put|go)\b.*\b(to|over to|me to)\b.*\b(open[\s\-]?claw|[zs]ub[\s\-]?zero)\b|"
+                          r"\b(talk|speak)\s+to\s+(open[\s\-]?claw|[zs]ub[\s\-]?zero)\b|"
+                          r"\b(open[\s\-]?claw|[zs]ub[\s\-]?zero(\s+studio)?)\s+(mode|please)\b", re.I)
 _TO_JARVIS = re.compile(r"\b(switch|change|swap|go|come)\b.*\b(back\s+)?(to\s+)?jarvis\b|"
                         r"\b(talk|speak)\s+to\s+jarvis\b|\bjarvis\s+(mode|come back)\b", re.I)
 _STATUS = re.compile(r"\b(how('?s| is) it going|status|what are you doing|progress|are you done)\b", re.I)
@@ -40,9 +42,9 @@ def _decl(name: str, description: str, props: Optional[dict] = None, required: O
 
 AGENT_S_DECLARATIONS = [
     _decl("switch_assistant", "Switch who the author talks to: 'agent_s' (Agent S, the computer-use agent that "
-          "looks at the screen and clicks, types and runs terminal commands), 'openclaw' (the OpenClaw agent on Ergo "
+          "looks at the screen and clicks, types and runs terminal commands), 'openclaw' (Zubzero Studio, the OpenClaw agent on Ergo "
           "1.0 with Jarvis's tools, good for making games and other long jobs) or 'jarvis'. Use it when they say "
-          "'switch to Agent S', 'talk to OpenClaw' or 'back to Jarvis'.", {"to": S}, ["to"]),
+          "'switch to Agent S', 'talk to Zubzero Studio' or 'back to Jarvis'.", {"to": S}, ["to"]),
     _decl("agent_s_task", "Give Agent S a job to do on this computer (open apps, click, type, fill in forms, run "
           "terminal commands). It runs in the background after the author's yes.", {"task": S}, ["task"]),
     _decl("agent_s_status", "What Agent S is doing: its task, steps taken, and how it ended."),
@@ -82,11 +84,11 @@ class AgentSTools:
             return {"error": "say 'agent_s', 'openclaw' or 'jarvis'"}
         if who == "openclaw":
             openclaw = getattr(self, "openclaw", None)
-            why = "OpenClaw isn't part of this Jarvis" if openclaw is None else openclaw.unavailable()
+            why = f"{STUDIO} isn't part of this Jarvis" if openclaw is None else openclaw.unavailable()
             if why:
-                return {"error": f"OpenClaw can't take over: {why}"}
+                return {"error": f"{STUDIO} can't take over: {why}"}
             self.library.set_meta(ACTIVE_META, who)
-            return {"active": "openclaw", "say": "OpenClaw here. What should I build or do?", "note": OPENCLAW_NOTE}
+            return {"active": "openclaw", "say": f"{STUDIO} here. What should I build or do?", "note": OPENCLAW_NOTE}
         self.library.set_meta(ACTIVE_META, who)
         if who == "jarvis":
             return {"active": "jarvis", "say": "Jarvis here again.", "note": BACK_NOTE}
@@ -182,19 +184,19 @@ class AgentSTools:
             return r["say"] + (f" (Note: {r['warning']}.)" if r.get("warning") else "")
         if answered is not None:  # a yes/no for one of OpenClaw's own requests; OpenClaw carries on by itself
             if answered.get("status") == "expired":
-                return "OpenClaw: that question timed out, so it wasn't done."
-            return "OpenClaw: " + ("got your yes, carrying on." if answered.get("approved") else "okay, I won't do that.")
+                return f"{STUDIO}: that question timed out, so it wasn't done."
+            return f"{STUDIO}: " + ("got your yes, carrying on." if answered.get("approved") else "okay, I won't do that.")
         openclaw = getattr(self, "openclaw", None)
         if openclaw is None:
-            return "OpenClaw isn't part of this Jarvis."
+            return f"{STUDIO} isn't part of this Jarvis."
         from jarvis_books.openclaw.games import is_new_game
         from jarvis_books.openclaw.manager import OpenClawError
         if is_new_game(text):  # a whole game is built in stages, as a job, not in one turn
             r = self.call("openclaw_make_game", {"idea": text}, source=source)
             if r.get("needs_approval"):
-                return f"OpenClaw wants to: {r['asking']}. Yes or no?"
-            return "OpenClaw: " + (r.get("say") or r.get("error") or "Started.")
+                return f"{STUDIO} wants to: {r['asking']}. Yes or no?"
+            return f"{STUDIO}: " + (r.get("say") or r.get("error") or "Started.")
         try:
-            return "OpenClaw: " + openclaw.ask(text, source)
+            return f"{STUDIO}: " + openclaw.ask(text, source)
         except OpenClawError as exc:
-            return f"OpenClaw couldn't answer: {exc}"
+            return f"{STUDIO} couldn't answer: {exc}"

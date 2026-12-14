@@ -79,7 +79,7 @@ def test_the_game_is_named_from_the_idea_and_never_over_an_old_one():
     assert game_name('make a game called "Star Hopper" with lasers', none) == "Star Hopper"
     assert game_name("build me a small game about sneaky cats and dogs", none) == "Sneaky Cats Dogs"
     assert game_name("make a racing game", none) == "Racing"
-    assert game_name("make me a game", none) == "OpenClaw Game"
+    assert game_name("make me a game", none) == "Zubzero Game"
     assert game_name("make a game about cats", lambda n: n in ("Cats", "Cats 2")) == "Cats 3"
 
 
@@ -149,7 +149,7 @@ def test_stages_that_save_nothing_dont_count_as_a_made_game(hub):
     checked = []
     hub.check_game = lambda project: checked.append(project) or {"ok": True}
     out, said, _ = run_build(hub, ScriptedOpenClaw(saves=False))
-    assert out == {"ok": False, "game": "Coin Cube", "folder": out["folder"], "error": "OpenClaw saved no game files",
+    assert out == {"ok": False, "game": "Coin Cube", "folder": out["folder"], "error": "Zubzero Studio saved no game files",
                    "fix_rounds": 0, "answers": out["answers"]}
     assert checked == [] and "without saving any game files" in said[-1]
 
@@ -196,9 +196,9 @@ def test_asking_openclaw_for_a_new_game_in_the_laptop_chat_starts_the_staged_bui
     a = Assistant(engine, library, box)
     a.send("switch to OpenClaw")
     reply = a.send("make me a small game about racing snails")
-    assert reply.startswith("OpenClaw wants to: ") and reply.endswith("Yes or no?")
+    assert reply.startswith("Zubzero Studio wants to: ") and reply.endswith("Yes or no?")
     assert box.openclaw.asked == []
-    assert a.send("make the snails faster") == "OpenClaw: answer 1"  # a change, not a new game: one turn
+    assert a.send("make the snails faster") == "Zubzero Studio: answer 1"  # a change, not a new game: one turn
 
 
 def test_asking_openclaw_for_a_new_game_on_telegram_starts_the_staged_build(library, tmp_path):
@@ -208,7 +208,7 @@ def test_asking_openclaw_for_a_new_game_on_telegram_starts_the_staged_build(libr
     b.make_game = lambda idea: started.append(idea) or {"started": True, "say": "OpenClaw is making the game 'Snails'."}
     b.handle(api, msg("OpenClaw make me a racing game with snails"))
     assert started == ["make me a racing game with snails"]
-    assert api.sent[-1]["text"] == "[OpenClaw] OpenClaw is making the game 'Snails'."
+    assert api.sent[-1]["text"] == "[Zubzero Studio] OpenClaw is making the game 'Snails'."
     assert b.openclaw.asked == []
     b.make_game = lambda idea: {"needs_approval": True, "request_id": 99, "asking": "have OpenClaw make the game 'Frogs'"}
     b.handle(api, msg("OpenClaw build a game about frogs"))
@@ -224,7 +224,7 @@ def test_only_one_game_is_made_at_a_time(box, hub):
     first = box._t_openclaw_make_game("make a game about owls")
     assert first["started"]
     second = box._t_openclaw_make_game("make a game about frogs")
-    assert second == {"error": "OpenClaw is still making another game (Owls); one game at a time"}
+    assert second == {"error": "Zubzero Studio is still making another game (Owls); one game at a time"}
     release.set()
     assert wait_job(box, first["job_id"]).status == "done"
     assert box._t_openclaw_make_game("make a game about frogs")["started"]
@@ -248,3 +248,17 @@ def test_a_telegram_game_request_gets_yes_no_buttons_and_a_typed_yes_starts_it(l
     assert sum("Frogs" in m["text"] for m in api.sent) == 1
     b.handle(api, msg("yes"))
     assert started == ["build a game about frogs"] and b.openclaw.asked == []
+
+
+@pytest.mark.parametrize("text, rest", [("Zubzero Studio make me a snail game", "make me a snail game"),
+                                        ("zubzero, how is it going", "how is it going"),
+                                        ("OpenClaw hi", "hi")])
+def test_zubzero_studio_is_openclaws_name_on_telegram(tmp_path, text, rest):
+    assert TelegramRelay(tmp_path).route(text) == (RELAY_OPENCLAW, rest)
+
+
+def test_zubzero_studio_is_openclaws_name_in_the_laptop_chat():
+    from jarvis_books.assistant.agent_s_tools import NAMES, wants_openclaw
+    from jarvis_books.openclaw import BUSINESS, NAME
+    assert (NAME, BUSINESS) == ("Zubzero Studio", "Zubzero Games") and NAMES["openclaw"] == NAME
+    assert all(map(wants_openclaw, ("switch to Zubzero Studio", "talk to zubzero", "talk to OpenClaw")))

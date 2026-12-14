@@ -298,6 +298,10 @@ tests/test_vscode_ergo_chat.py (skips without Node.js).
 
 ## OpenClaw
 
+Justin calls it **Zubzero Studio**, the game maker of his business **Zubzero Games** (`openclaw.NAME`, `openclaw.BUSINESS`):
+every message, the tab, the chat switch and Telegram ("Zubzero ...", "OpenClaw ..." still works) use that name;
+the code, the installed program and its settings keep the name OpenClaw.
+
 `jarvis_books/openclaw/` runs OpenClaw (v2026.12.11, MIT) inside Jarvis (deep doc: `docs/openclaw/deep-doc.md`). It
 replaced Hermes Agent because it used about a third fewer Ergo tokens on the same jobs (measured: 7,020 vs 10,800
 for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses about 1.5 GB of memory (Hermes: 330 MB).
