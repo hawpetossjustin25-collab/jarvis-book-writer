@@ -281,6 +281,16 @@ and its log shows counts only. If both sides did rounds, the copy with more roun
 `python -m jarvis_books.million.sync setup` sets the secrets. Tests: tests/test_million.py,
 tests/test_million_sync.py (a local bare git repo), tests/test_gui.py.
 
+## VS Code: the Ergo chat opens at start
+
+`vscode/jarvis-ergo-chat/` is a small VS Code extension (plain JavaScript, no dependencies) that opens Cline's chat,
+set up to use only Amazon Ergo 1.0, with the cursor in its message box every time VS Code starts
+(`onStartupFinished`; `claude-dev.SidebarProvider.focus`, then `cline.focusChatInput`, tried again while the
+webview isn't ready). "Jarvis: Open Ergo chat" opens it again; setting `jarvisErgoChat.openOnStartup` turns it off.
+It writes to the "Jarvis Ergo chat" output channel. Build: `npx @vscode/vsce package --no-dependencies` in that
+folder; install: `code --install-extension <vsix> --force`. Tests: `node --test` there, run by
+tests/test_vscode_ergo_chat.py (skips without Node.js).
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,
