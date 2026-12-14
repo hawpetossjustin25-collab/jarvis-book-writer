@@ -291,6 +291,38 @@ It writes to the "Jarvis Ergo chat" output channel. Build: `npx @vscode/vsce pac
 folder; install: `code --install-extension <vsix> --force`. Tests: `node --test` there, run by
 tests/test_vscode_ergo_chat.py (skips without Node.js).
 
+## OpenClaw
+
+`jarvis_books/openclaw/` runs OpenClaw (v2026.12.11, MIT) inside Jarvis (deep doc: `docs/openclaw/deep-doc.md`). It
+replaced Hermes Agent because it used about a third fewer Ergo tokens on the same jobs (measured: 7,020 vs 10,800
+for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses about 1.5 GB of memory (Hermes: 330 MB).
+- **Bridge** (`bridge.py`): an MCP server (Streamable HTTP, JSON-RPC) on 127.0.0.1:8771/mcp, bearer token sealed in
+  `JarvisBooks\openclaw_bridge.key`, local `Host`/`Origin` only, exclusive port on Windows. Three tools instead of all
+  ~360 schemas: `jarvis_overview`, `jarvis_find_tools`, `jarvis_use` (runs `ToolBox.call(..., source="openclaw")`, so
+  validation, the plan gate, the yes/no gate and the catastrophic refusals stay). `openclaw_*` tools are hidden from it.
+- **Full control**: setting `openclaw_full_control` (default on) makes `PermissionGate.decide` auto-approve calls whose
+  source is `openclaw`; `ALWAYS_ASK` tools still ask.
+- **Manager** (`manager.py`): everything is in `JarvisBooks\openclaw` (`OPENCLAW_HOME`, `OPENCLAW_STATE_DIR`,
+  `OPENCLAW_CONFIG_PATH` = `openclaw.json`). `configure()` rewrites at every start: the `ergo` provider (Ergo's
+  OpenAI-style endpoint, `openai-completions`, key `${ERGO_API_KEY}`) as the only provider, `fallbacks: []`, the gateway
+  on loopback port 18799 with token auth and `chatCompletions` on, the `jarvis` MCP server, `skipBootstrap`, memory
+  dreaming off, Telegram channel removed, and OpenClaw's own tools denied (`tools.exec.mode: deny`, `tools.deny`:
+  runtime, fs, automation incl. its self-settings tool, ui, nodes, github, messaging, media), so it acts only through
+  Jarvis. The workspace `AGENTS.md` is the guide (`guide.py`). Keys go only in the gateway's environment
+  (`ERGO_API_KEY`, `OPENCLAW_GATEWAY_TOKEN` sealed in `openclaw_gateway.key`, `JARVIS_BRIDGE_TOKEN`); Telegram, other
+  model keys and other `OPENCLAW_*` settings are removed. The gateway (`openclaw gateway run`) runs hidden at
+  below-normal priority, only a gateway Jarvis started (its pid) gets the token, and it stops with Jarvis. Install
+  (Windows): Node.js 24.24.0 zip checked against nodejs.org's SHASUMS256 into `openclaw\node`, then
+  `npm install --global --prefix openclaw\npm openclaw@2026.12.11`; Jarvis runs `node.exe ...\openclaw.mjs`.
+  `JARVIS_OPENCLAW` overrides. Setting `openclaw` (default on) starts it with Jarvis (`OPENCLAW_AUTOSTART`, off in tests).
+  Chat: `POST /v1/chat/completions`, model `openclaw/default`, `user` = `jarvis-<channel>` keeps each conversation.
+- **Telegram**: "OpenClaw ..." (or "open claw ..."), "switch to OpenClaw" or a reply to an [OpenClaw] message go to it
+  in the same bot chat (`telegram_relay.OPENCLAW`); the answer comes from a worker thread, split to Telegram's size.
+- **Jarvis to OpenClaw**: tools `openclaw_status` (Read), `openclaw_task` (System, a background job whose answer also
+  goes on Telegram) and `openclaw_setup` (System). Tab "OpenClaw" (`ui/openclaw_tab.py`). Tests: tests/test_openclaw.py.
+- **RSI**: `manager.py` and `bridge.py` are protected in `.rsi.json`; a goal asks the RSI to make OpenClaw use Jarvis
+  in fewer steps and tokens.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

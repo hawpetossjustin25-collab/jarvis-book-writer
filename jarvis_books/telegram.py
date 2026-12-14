@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 import requests
 
+from jarvis_books.assistant.permissions import heard_answer
 from jarvis_books.keystore import unseal, write_sealed
 from jarvis_books.voice.notes import MAX_NOTE_BYTES, HearingError
 
@@ -37,7 +38,7 @@ THINKING = "Jarvis is thinking..."
 OWNER, OFFSET, PAIR, PAIR_MISSES = "telegram.owner", "telegram.offset", "telegram.pair", "telegram.pair_misses"
 _PAIR_RE = re.compile(r"(?:/start\s+)?(\d{8})")
 _BUTTON_RE = re.compile(r"gate:(\d+):(yes|no)")
-from jarvis_books.telegram_relay import CHANNELS as RELAY_CHANNELS, NAMES as RELAY_NAMES  # noqa: E402
+from jarvis_books.telegram_relay import CHANNELS as RELAY_CHANNELS, OPENCLAW, NAMES as RELAY_NAMES  # noqa: E402
 
 
 class TelegramError(Exception):
@@ -76,6 +77,23 @@ def forget_bot_key(root: Path) -> None:
 def buttons_for(request_id: int) -> dict:
     return {"inline_keyboard": [[{"text": "Yes", "callback_data": f"gate:{request_id}:yes"},
                                  {"text": "No", "callback_data": f"gate:{request_id}:no"}]]}
+
+
+ASK_ROOM = 3000  # Telegram allows 4096 characters a message
+
+
+def openclaw_settled(outcome: dict) -> str:
+    """What happened to the action OpenClaw asked about, for Telegram."""
+    what, label = outcome["request"].summary[:300], f"[{RELAY_NAMES[OPENCLAW]}]"
+    if outcome["status"] == "expired":
+        return f"{label} That question timed out, so nothing was done: {what}"
+    if not outcome["approved"]:
+        return f"{label} You said no, so it wasn't done: {what}"
+    result = outcome.get("result")
+    error = result.get("error") if isinstance(result, dict) else None
+    if error:
+        return f"{label} You said yes, but it failed: {str(error)[:500]}"
+    return f"{label} You said yes, so Jarvis did it: {what}"
 
 
 class TelegramAPI:
@@ -184,6 +202,8 @@ class TelegramBridge:
                  edit_every_s: float = EDIT_EVERY_S, poll_s: int = POLL_S, voice=None, relay=None):
         self.library, self.assistant, self.gate, self.voice = library, assistant, gate, voice
         self.relay = relay  # TelegramRelay: "game ..." and "wc ..." messages go to the games and Worldcraft
+        self.openclaw = None  # OpenClawManager, set by the Studio: "OpenClaw ..." messages go to OpenClaw
+        self.openclaw_thread: Optional[threading.Thread] = None
         self.load_key, self.api_factory, self.clock = load_key, api_factory, clock
         self.edit_every_s, self.poll_s = edit_every_s, poll_s
         self.bot_name: Optional[str] = None
@@ -193,6 +213,7 @@ class TelegramBridge:
         self._lock = threading.Lock()
         self._turn_thread: Optional[int] = None
         self._asked = None
+        self._openclaw_ask: Optional[tuple[int, int]] = None  # (request id, Telegram message id) of OpenClaw's question
         gate.subscribe(self._on_gate)
         if planner is not None:
             planner.subscribe(self._on_planner)
@@ -317,26 +338,108 @@ class TelegramBridge:
             what = f"\"{short}\"" if text else "a voice note"
             api.send_message(chat_id, f"I was closed when you sent {what}. Send it again if you still want it.")
             return
+        if text and self._openclaw_answer(api, owner, text, (msg.get("reply_to_message") or {}).get("message_id")):
+            return
         if text and self.relay is not None:
-            who, text = self.relay.route(text, (msg.get("reply_to_message") or {}).get("message_id"))
-            if who == "switch":
-                api.send_message(chat_id, f"Now talking to {RELAY_NAMES[text]}. Say \"switch to book Jarvis\" to come back.")
-                return
-            if who == "ask":
-                api.send_message(chat_id, f"You're talking to {RELAY_NAMES[text]}. The others: "
-                                 + ", ".join(n for k, n in RELAY_NAMES.items() if k != text) + ".")
-                return
-            if who != "book":
-                self.relay.put(RELAY_CHANNELS[who], owner, chat_id, text=text, date=msg.get("date"))
-                later = "" if self.relay.listening(who) else " He isn't running right now, so he gets it when he starts."
-                api.send_message(chat_id, f"Sent to {RELAY_NAMES[who]}.{later}")
+            text = self._relay(api, chat_id, owner, text, (msg.get("reply_to_message") or {}).get("message_id"),
+                               msg.get("date"))
+            if text is None:
                 return
         if text:
             self.turn(api, chat_id, text)
         else:
-            self.voice_turn(api, chat_id, note)
+            self.voice_turn(api, chat_id, note, (msg.get("reply_to_message") or {}).get("message_id"))
 
-    def voice_turn(self, api: TelegramAPI, chat_id: int, note: dict) -> Optional[str]:
+    def _openclaw_answer(self, api: TelegramAPI, owner: int, text: str, reply_to: Optional[int]) -> bool:
+        """A short typed yes/no settles OpenClaw's open question. Longer messages and questions ("can you confirm
+        which file?") go on to OpenClaw, so only the buttons or a plain answer ever approve."""
+        pending, asked = self.gate.pending, self._openclaw_ask
+        if pending is None or pending.source != OPENCLAW or asked is None or asked[0] != pending.id:
+            return False
+        decision = heard_answer(text)
+        if decision is None or "?" in text or len(text.split()) > 4:
+            return False
+        outcome = self.gate.answer(decision, pending.id, via="telegram")
+        if outcome is None:
+            return False
+        self._openclaw_record(api.send_message(owner, openclaw_settled(outcome)))
+        return True
+
+    def _relay(self, api: TelegramAPI, chat_id: int, owner: int, text: str, reply_to: Optional[int] = None,
+               date: Optional[float] = None) -> Optional[str]:
+        """Send the message to whoever it's for. The text for Book Writer Jarvis, or None when it went elsewhere."""
+        who, text = self.relay.route(text, reply_to)
+        if who == "switch":
+            api.send_message(chat_id, f"Now talking to {RELAY_NAMES[text]}. Say \"switch to book Jarvis\" to come back.")
+            return None
+        if who == "ask":
+            api.send_message(chat_id, f"You're talking to {RELAY_NAMES[text]}. The others: "
+                             + ", ".join(n for k, n in RELAY_NAMES.items() if k != text) + ".")
+            return None
+        if who == OPENCLAW:
+            self._to_openclaw(api, chat_id, text)
+            return None
+        if who != "book":
+            self.relay.put(RELAY_CHANNELS[who], owner, chat_id, text=text, date=date)
+            later = "" if self.relay.listening(who) else " He isn't running right now, so he gets it when he starts."
+            api.send_message(chat_id, f"Sent to {RELAY_NAMES[who]}.{later}")
+            return None
+        return text
+
+    # ---- OpenClaw -----------------------------------------------------------------------------------
+    def _to_openclaw(self, api: TelegramAPI, chat_id: int, text: str) -> None:
+        """OpenClaw can take minutes, so it answers on its own thread and the poll loop carries on."""
+        openclaw = self.openclaw
+        why = "OpenClaw isn't part of this Jarvis." if openclaw is None else openclaw.unavailable()
+        if why:
+            self._openclaw_record(api.send_message(chat_id, f"[{RELAY_NAMES[OPENCLAW]}] {why}"))
+            return
+        self.openclaw_thread = threading.Thread(target=self._openclaw_turn, args=(chat_id, text),
+                                              name="jarvis-telegram-openclaw", daemon=True)
+        self.openclaw_thread.start()
+
+    def _openclaw_turn(self, chat_id: int, text: str) -> None:
+        from jarvis_books.openclaw.manager import OpenClawError
+
+        key = self.load_key()
+        if not key:
+            return
+        api = self.api_factory(key)
+        label = f"[{RELAY_NAMES[OPENCLAW]}]"
+        try:
+            api.typing(chat_id)
+            first = self._openclaw_record(api.send_message(chat_id, f"{label} Working on it..."))
+        except TelegramError as exc:
+            log.warning("telegram: OpenClaw's first message not sent (%s)", exc.status)
+            first = None
+        try:
+            answer = self.openclaw.ask(text, "telegram")
+        except OpenClawError as exc:
+            answer = f"I couldn't do that: {exc}"
+        except Exception:
+            log.exception("telegram: OpenClaw failed")
+            answer = "Something went wrong inside Jarvis while I worked on that. It's in Jarvis's log."
+        parts = split_text(f"{label} {answer}")
+        try:
+            if first is not None:
+                try:
+                    api.edit_message(chat_id, first, parts[0])
+                except TelegramError:
+                    self._openclaw_record(api.send_message(chat_id, parts[0]))
+            else:
+                self._openclaw_record(api.send_message(chat_id, parts[0]))
+            for part in parts[1:]:
+                self._openclaw_record(api.send_message(chat_id, part))
+        except TelegramError as exc:
+            log.warning("telegram: OpenClaw's answer not sent (%s)", exc.status)
+
+    def _openclaw_record(self, sent) -> Optional[int]:
+        message_id = int((sent or {}).get("message_id") or 0) or None
+        if message_id is not None and self.relay is not None:
+            self.relay.record(message_id, OPENCLAW)
+        return message_id
+
+    def voice_turn(self, api: TelegramAPI, chat_id: int, note: dict, reply_to: Optional[int] = None) -> Optional[str]:
         """Hear a voice note, answer it like a typed message, then say the answer back as a voice note."""
         if self.voice is None:
             api.send_message(chat_id, "I can't listen to voice notes right now. Please type it.")
@@ -359,6 +462,10 @@ class TelegramBridge:
             api.send_message(chat_id, "I didn't hear any words in that voice note.")
             return None
         api.send_message(chat_id, f"You said: {heard}")
+        if self.relay is not None:
+            heard = self._relay(api, chat_id, chat_id, heard, reply_to)
+            if heard is None:
+                return None
         reply = self.turn(api, chat_id, heard)
         self.say(api, chat_id, reply)
         return reply
@@ -463,17 +570,32 @@ class TelegramBridge:
             api.answer_button(query.get("id", ""))
             return
         yes = match.group(2) == "yes"
+        pending = self.gate.pending
+        for_openclaw = pending is not None and pending.id == int(match.group(1)) and pending.source == OPENCLAW
         outcome = self.gate.answer(yes, int(match.group(1)), via="telegram")
         if outcome is None:
             api.answer_button(query.get("id", ""), "That question is already closed.")
             return
         api.answer_button(query.get("id", ""), "Yes" if yes else "No")
+        if for_openclaw:
+            self._openclaw_record(api.send_message(owner, openclaw_settled(outcome)))
+            return
         self.turn(api, owner, "yes" if yes else "no", decided=outcome)
 
     # ---- events from the rest of Jarvis -----------------------------------------------------------------
     def _on_gate(self, event: str, info: dict) -> None:
-        if event == "asking" and self._turn_thread == threading.get_ident():
-            self._asked = info.get("request")
+        if event != "asking":
+            return
+        request = info.get("request")
+        if self._turn_thread == threading.get_ident():
+            self._asked = request
+        elif request is not None and request.source == OPENCLAW:  # OpenClaw asks from the bridge's own thread
+            what = request.summary
+            if len(what) > ASK_ROOM:  # one message, so the Yes/No buttons stay on it
+                what = what[:ASK_ROOM] + "... (the rest is in the Jarvis window)"
+            sent = self.send_owner(f"[{RELAY_NAMES[OPENCLAW]}] wants to: {what}. Allow it?", buttons_for(request.id))
+            if sent:
+                self._openclaw_ask = (request.id, sent)
 
     def _on_planner(self, event: str, payload) -> None:
         if event == "ringing" and payload is not None:

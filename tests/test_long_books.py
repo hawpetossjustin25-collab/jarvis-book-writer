@@ -105,7 +105,7 @@ def test_jarvis_writes_thousands_in_one_run_and_it_resumes_after_a_restart(studi
     _, engine, writer, jobs, _ = studio
     book = writer.create_book("serial", chapters=4000)
     tools = ToolBox(library, writer, StoryIndex(library, engine), jobs)
-    tools.gate.decide = lambda name: "free"
+    tools.gate.decide = lambda name, source="ai": "free"
     gate = __import__("threading").Event()
     real = writer.write_chapter
     writer.write_chapter = lambda *a, **kw: (gate.wait(5), real(*a, **kw))[1]
@@ -137,7 +137,7 @@ def test_stopping_a_run_keeps_finished_chapters_and_forgets_the_run(studio, libr
     _, engine, writer, jobs, _ = studio
     book = writer.create_book("serial", chapters=60)
     tools = ToolBox(library, writer, StoryIndex(library, engine), jobs)
-    tools.gate.decide = lambda name: "free"
+    tools.gate.decide = lambda name, source="ai": "free"
     first = [True]
     real = writer.write_chapter
 

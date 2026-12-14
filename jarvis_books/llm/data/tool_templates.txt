@@ -815,3 +815,12 @@ million_catalog | what are the best states to make a million [in|]
 million_imports | what are the best states to sell {query:mgood} in
 million_catalog | [what are the|show me] ways to make a million in {query:mregion}
 million_status | which countries is 2 a million researching
+# ---- openclaw agent
+openclaw_status | [is|] openclaw [agent|] [running|working|installed|ready]
+openclaw_status | [how is|check on|what's up with] openclaw [agent|]
+openclaw_task | [have|ask|let|tell] openclaw [to|] {task:instructions}
+openclaw_task | hand [this|it|that] [off|] to openclaw [and|] {task:instructions}
+openclaw_setup | install openclaw [agent|] | {"action": "install"}
+openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
+openclaw_setup | [stop|shut down] openclaw [agent|] | {"action": "stop"}
+openclaw_setup | restart openclaw [agent|] | {"action": "restart"}

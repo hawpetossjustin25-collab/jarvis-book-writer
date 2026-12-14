@@ -75,6 +75,7 @@ TOOL_LEVELS = MappingProxyType({
     "million_status": READ, "million_plans": READ, "million_catalog": READ, "million_ways": READ,
     "million_ledger": READ, "million_leaderboard": READ, "million_how": READ, "million_imports": READ, "million_learn": SAFE, "million_idea": SAFE, "million_round": SAFE,
     "million_limits": SAFE,
+    "openclaw_status": READ, "openclaw_task": SYSTEM, "openclaw_setup": SYSTEM,
     "brain_lab_status": READ, "brain_lab_switch": SAFE, "brain_lab_round": SAFE, "drop_research": CHANGE,
     # the Atlanta game only changes the game, so moves need no yes; starting over does
     "game_status": READ, "game_market": READ, "game_inspect": READ, "game_renovation_quotes": READ,
@@ -141,6 +142,7 @@ TOOL_LEVELS = MappingProxyType({
 # Replacing the app's own code always waits for a yes, even in Full control.
 ALWAYS_ASK = ("install_upgrade", "undo_upgrade", "release_decide")
 FULL_CONTROL_SETTING = "full_control"
+OPENCLAW = "openclaw"  # the source of a call that came from OpenClaw through the Jarvis bridge
 
 ASKING_NOTE = ("Not done yet: the app is asking the author yes or no. In one short sentence tell them what you "
                "want to do and ask yes or no. Do not call this tool again; the app hears their answer itself "
@@ -191,6 +193,7 @@ class PermissionGate:
         self.pending: Optional[Request] = None
         self.allowed: set[str] = set()  # Change-level tools allowed for the rest of this app session
         self.full_control: Callable[[], bool] = lambda: False  # set by the Studio from Settings
+        self.openclaw_control: Callable[[], bool] = lambda: False  # OpenClaw's own full-control switch
         self._lock = threading.RLock()
         self._listeners: list[Callable[[str, dict], None]] = []
         self._next_id = 1
@@ -207,20 +210,28 @@ class PermissionGate:
                 log.exception("permission listener failed")
 
     # ---- asking -----------------------------------------------------------------------
-    def decide(self, tool: str) -> str:
-        """'free' (no question), 'auto' (allowed for this session) or 'ask'."""
+    def decide(self, tool: str, source: str = "ai") -> str:
+        """'free' (no question), 'auto' (allowed for this session) or 'ask'. A call from OpenClaw is also
+        allowed while OpenClaw has full control; installing or undoing an upgrade always asks."""
         level = level_of(tool)
         if level not in NEEDS_YES:
             return "free"
-        if tool not in ALWAYS_ASK and self._full_control():
+        if tool not in ALWAYS_ASK and (self._full_control() or (source == OPENCLAW and self._openclaw_control())):
             return "auto"
         return "auto" if level == CHANGE and tool in self.allowed else "ask"
 
     def _full_control(self) -> bool:
+        return self._switch(self.full_control, "full control")
+
+    def _openclaw_control(self) -> bool:
+        return self._switch(self.openclaw_control, "OpenClaw full control")
+
+    @staticmethod
+    def _switch(read: Callable[[], bool], what: str) -> bool:
         try:
-            return bool(self.full_control())
+            return bool(read())
         except Exception:
-            log.exception("full control check failed")
+            log.exception("%s check failed", what)
             return False
 
     def record_auto(self, tool: str, args: dict, summary: str, source: str) -> None:
