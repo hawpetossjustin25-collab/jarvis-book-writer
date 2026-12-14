@@ -534,17 +534,32 @@ class TelegramBridge:
             api.answer_button(query.get("id", ""))
             return
         yes = match.group(2) == "yes"
+        pending = self.gate.pending
+        for_hermes = pending is not None and pending.id == int(match.group(1)) and pending.source == HERMES
         outcome = self.gate.answer(yes, int(match.group(1)), via="telegram")
         if outcome is None:
             api.answer_button(query.get("id", ""), "That question is already closed.")
             return
         api.answer_button(query.get("id", ""), "Yes" if yes else "No")
+        if for_hermes:
+            done = "so Jarvis did it" if outcome.get("approved") else "so it wasn't done"
+            self._hermes_record(api.send_message(owner, f"[{RELAY_NAMES[HERMES]}] You said {'yes' if yes else 'no'}, "
+                                                        f"{done}: {outcome['request'].summary}"))
+            return
         self.turn(api, owner, "yes" if yes else "no", decided=outcome)
 
     # ---- events from the rest of Jarvis -----------------------------------------------------------------
     def _on_gate(self, event: str, info: dict) -> None:
-        if event == "asking" and self._turn_thread == threading.get_ident():
-            self._asked = info.get("request")
+        if event != "asking":
+            return
+        request = info.get("request")
+        if self._turn_thread == threading.get_ident():
+            self._asked = request
+        elif request is not None and request.source == HERMES:  # Hermes asks from the bridge's own thread
+            sent = self.send_owner(f"[{RELAY_NAMES[HERMES]}] wants to: {request.summary}. Allow it?",
+                                   buttons_for(request.id))
+            if sent:
+                self.relay is not None and self.relay.record(sent, HERMES)
 
     def _on_planner(self, event: str, payload) -> None:
         if event == "ringing" and payload is not None:

@@ -813,3 +813,25 @@ def test_relay_sends_long_hermes_answers_whole(tmp_path):
     assert len(sent) > 1 and all(len(t) <= MAX_TEXT and t.startswith("[Hermes]") for t in sent)
     assert " ".join(t.removeprefix("[Hermes] ") for t in sent).split() == words
     assert all(relay.route("ok", reply_to=n)[0] == RELAY_HERMES for n in range(1, len(sent) + 1))
+
+
+def test_hermes_questions_reach_telegram_with_buttons_and_the_answer_runs_it(library, tmp_path, monkeypatch):
+    from jarvis_books.telegram import TelegramBridge
+    from test_telegram import press
+    hermes = FakeHermes()
+    b, api, relay = hermes_bridge(library, tmp_path, hermes)
+    monkeypatch.setattr(TelegramBridge, "running", property(lambda self: True))
+    done = []
+    req = b.gate.request("write_file", {"path": "a.txt"}, "write a.txt", lambda: done.append(1) or {"ok": True},
+                         source=HERMES)
+    asked = api.sent[-1]
+    assert asked["text"] == "[Hermes] wants to: write a.txt. Allow it?" and asked["buttons"]["inline_keyboard"]
+    assert relay.route("why?", reply_to=asked["message_id"])[0] == RELAY_HERMES
+    b.handle(api, press(f"gate:{req.id}:yes", message_id=asked["message_id"], uid=40))
+    assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said yes, so Jarvis did it: write a.txt"
+    req = b.gate.request("write_file", {"path": "b.txt"}, "write b.txt", lambda: done.append(2) or {}, source=HERMES)
+    b.handle(api, press(f"gate:{req.id}:no", message_id=api.sent[-1]["message_id"], uid=41))
+    assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said no, so it wasn't done: write b.txt"
+    sent = len(api.sent)
+    b.gate.request("write_file", {"path": "c.txt"}, "write c.txt", lambda: {}, source="ai")
+    assert len(api.sent) == sent  # Jarvis's own questions come with his Telegram turn, as before
