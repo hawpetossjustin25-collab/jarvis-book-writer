@@ -127,7 +127,7 @@ class GameBuild:
         self._say(f"'{name}': installing the free picture and 3D model makers first (about 3 GB, once).")
         try:
             with cancelling(cancel):
-                self.assets.install(lambda f, t: progress(at, t))
+                self.assets.install(lambda f, t: progress(at, t), missing_only=True)
         except AssetError as exc:
             self._say(f"'{name}': the picture and 3D model makers didn't install ({exc}); {STUDIO} makes the "
                       "assets in Blender instead.")

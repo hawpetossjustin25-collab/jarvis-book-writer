@@ -179,6 +179,30 @@ def test_stopping_the_install_stops_the_download_at_once(tmp_path, downloads):
     assert not list(kit.root.rglob("*.part")) and not kit.sdxs.exists()
 
 
+def test_a_game_build_waits_for_justins_install_and_doesnt_install_twice(tmp_path, downloads):
+    fetch, fetched = downloads
+    started, go = threading.Event(), threading.Event()
+
+    def slow(url, dest, tick):
+        started.set()
+        go.wait(10)
+        return fetch(url, dest, tick)
+    first = AssetKit(tmp_path, runner=pip_runner([]), fetch=slow)
+    manual = threading.Thread(target=first.install)
+    manual.start()
+    started.wait(10)
+    second = AssetKit(tmp_path, runner=pip_runner([]), fetch=fetch)
+    out = {}
+    game = threading.Thread(target=lambda: out.update(second.install(missing_only=True)))
+    game.start()
+    game.join(0.5)
+    assert game.is_alive() and fetched == []  # waiting, not downloading the same files alongside
+    go.set()
+    manual.join(10), game.join(10)
+    assert out["installed"] and second.models_ready()
+    assert len(fetched) == len(pins.TRIPOSR_WEIGHTS) + 4  # one install's downloads only
+
+
 def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):
     def offline(url, dest, tick):
         Path(dest).write_bytes(b"half")

@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import zipfile
@@ -24,6 +25,7 @@ IMAGE_TIMEOUT_S = 15 * 60
 MODEL_TIMEOUT_S = 30 * 60
 PIP_TIMEOUT_S = 2 * 3600
 AI_LOG = "ai_assets.jsonl"
+INSTALL_LOCK = threading.Lock()
 CHUNK = 1 << 20
 
 # kind -> (width, height, sd-cli flags, how the prompt is wrapped)
@@ -166,8 +168,22 @@ class AssetKit:
             raise AssetError(f"the {pin.name} download didn't match its pinned SHA-256, so it wasn't used")
         part.replace(dest)
 
-    def install(self, progress: Callable[[float, str], None] = lambda f, t: None) -> dict:
-        """Downloads and checks everything (about 2.6 GB plus CPU PyTorch), then builds TripoSR's own Python."""
+    def install(self, progress: Callable[[float, str], None] = lambda f, t: None, missing_only: bool = False) -> dict:
+        """Downloads and checks everything (about 2.6 GB plus CPU PyTorch), then builds TripoSR's own Python.
+        One install at a time (a game build's and Justin's would write the same files); `missing_only` skips it
+        when another install already finished it."""
+        progress(0.01, "waiting for the other install of the picture and 3D makers")
+        while not INSTALL_LOCK.acquire(timeout=0.25):
+            if cancel_requested():
+                raise Cancelled("stopped while waiting for the other install")
+        try:
+            if missing_only and self.images_ready() and self.models_ready():
+                return {"installed": True, **self.status()}
+            return self._install(progress)
+        finally:
+            INSTALL_LOCK.release()
+
+    def _install(self, progress: Callable[[float, str], None]) -> dict:
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "installed.json").unlink(missing_ok=True)
         cache = self.root / "downloads"
