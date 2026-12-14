@@ -1,17 +1,17 @@
-"""One Telegram bot, three Jarvises and Hermes: Book Writer Jarvis (this app), Game Creator Jarvis (Worldcraft),
-In-Game Jarvis (the games Worldcraft makes) and Hermes Agent (run by this app, see jarvis_books/hermes).
+"""One Telegram bot, three Jarvises and OpenClaw: Book Writer Jarvis (this app), Game Creator Jarvis (Worldcraft),
+In-Game Jarvis (the games Worldcraft makes) and OpenClaw (run by this app, see jarvis_books/openclaw).
 
 The switcher picks who gets each message from the paired owner, in this order:
-1. a name at the start: "book ...", "creator ..." (or "wc", "worldcraft"), "game ..." (or "in-game"), "hermes ...";
+1. a name at the start: "book ...", "creator ..." (or "wc", "worldcraft"), "game ..." (or "in-game"), "openclaw ..." (or "open claw");
 2. a reply to one of a Jarvis's messages goes back to that Jarvis;
-3. "switch to game Jarvis" (or "switch to Hermes") makes later messages stay with him until the next switch;
+3. "switch to game Jarvis" (or "switch to OpenClaw") makes later messages stay with him until the next switch;
 4. otherwise Book Writer Jarvis, as before.
 Game Creator Jarvis's approval buttons ("wc:approve:...") always go to him.
 
 Worldcraft and the games read their inbox and send their messages over the local NEXUS API, so no game holds the
 bot key. The inbox is on disk, so messages wait while a game or Worldcraft is closed; old ones go after a week.
-Hermes has no inbox: the bridge hands his messages straight to Hermes and records his replies here (`record`), so a
-reply to one of them goes back to him.
+OpenClaw has no inbox: the bridge hands its messages straight to OpenClaw and records its replies here (`record`), so a
+reply to one of them goes back to it.
 """
 from __future__ import annotations
 
@@ -22,14 +22,14 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-BOOK, CREATOR, GAME, HERMES = "book", "creator", "game", "hermes"
-NAMES = {BOOK: "Book Writer Jarvis", CREATOR: "Game Creator Jarvis", GAME: "In-Game Jarvis", HERMES: "Hermes"}
+BOOK, CREATOR, GAME, OPENCLAW = "book", "creator", "game", "openclaw"
+NAMES = {BOOK: "Book Writer Jarvis", CREATOR: "Game Creator Jarvis", GAME: "In-Game Jarvis", OPENCLAW: "OpenClaw"}
 CHANNELS = {CREATOR: "worldcraft", GAME: "game"}  # inbox name for each Jarvis that reads one
 KEEP_S = 7 * 24 * 3600
 LISTENING_S = 90.0
 MAX_TEXT = 3500
 
-_WHO = r"(book(?:\s*writer)?|(?:game\s*)?creator|worldcraft|wc|in[\s-]*game|game|hermes(?:\s*agent)?)"
+_WHO = r"(book(?:\s*writer)?|(?:game\s*)?creator|worldcraft|wc|in[\s-]*game|game|open[\s-]*claw)"
 _NAME = re.compile(rf"{_WHO}(?:\s+jarvis)?\b[:,]?\s*(.*)", re.I | re.S)
 _SWITCH = re.compile(rf"(?:switch|talk|go|change)(?:\s+back)?\s+to\s+(?:the\s+)?{_WHO}(?:\s+jarvis)?[.!]?", re.I)
 _ASK = re.compile(r"(?:which|what|who)(?:\s+\w+){0,3}\s+jarvis(?:\s+\w+){0,4}\??", re.I)
@@ -39,8 +39,8 @@ def target_of(word: str) -> str:
     w = re.sub(r"[\s-]+", "", word.lower())
     if w.startswith("book"):
         return BOOK
-    if w.startswith("hermes"):
-        return HERMES
+    if w.startswith("openclaw"):
+        return OPENCLAW
     if w in ("creator", "gamecreator", "worldcraft", "wc"):
         return CREATOR
     return GAME
@@ -113,7 +113,7 @@ class TelegramRelay:
                  "date": r[5]} for r in rows]
 
     def listening(self, target: str) -> bool:
-        """Whether that Jarvis read his inbox in the last minute and a half (Book Writer Jarvis and Hermes, who
+        """Whether that Jarvis read his inbox in the last minute and a half (Book Writer Jarvis and OpenClaw, who
         have no inbox, always are)."""
         return target not in CHANNELS or self.clock() - self._polled.get(CHANNELS[target], -1e18) < LISTENING_S
 

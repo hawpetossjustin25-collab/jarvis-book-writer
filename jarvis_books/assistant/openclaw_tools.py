@@ -1,0 +1,86 @@
+"""Jarvis's tools for OpenClaw (mixed into the ToolBox): how it's doing, handing it a job, and setting it up.
+The bridge never offers these to OpenClaw itself (jarvis_books/openclaw/bridge.py hides openclaw_*)."""
+from __future__ import annotations
+
+from typing import Optional
+
+from jarvis_books.errors import NotFound
+
+S = {"type": "STRING"}
+SETUP_ACTIONS = ("install", "start", "stop", "restart", "configure")
+
+
+def _decl(name: str, description: str, props: Optional[dict] = None, required: Optional[list[str]] = None) -> dict:
+    params: dict = {"type": "OBJECT", "properties": props or {}}
+    if required:
+        params["required"] = required
+    return {"name": name, "description": description, "parameters": params}
+
+
+OPENCLAW_DECLARATIONS = [
+    _decl("openclaw_status", "OpenClaw at a glance: installed or not, its version, whether it's running, that it "
+          "thinks only with Ergo 1.0, the Jarvis bridge that gives it Jarvis's tools, whether it has full control, "
+          "and its last problem."),
+    _decl("openclaw_task", "Hand a job to OpenClaw (the OpenClaw agent, running on Ergo 1.0 with full control "
+          "of Jarvis's tools through the bridge). Good for long multi-step jobs. It runs in the background; OpenClaw's "
+          "answer comes back in the job's result and on Telegram.", {"task": S}, ["task"]),
+    _decl("openclaw_setup", "Set up OpenClaw: install (OpenClaw's official Windows installer), start, stop, restart, "
+          "or configure (rewrite its Ergo-only, no-fallback setup and the Jarvis bridge).",
+          {"action": {"type": "STRING", "enum": list(SETUP_ACTIONS)}}, ["action"]),
+]
+OPENCLAW_TOOLS = tuple(d["name"] for d in OPENCLAW_DECLARATIONS)
+OPENCLAW_WORDS = ("openclaw", "open claw", "hand it to", "hand off", "big job")
+
+
+class OpenClawTools:
+    """Mixed into ToolBox; `self.openclaw` (a OpenClawManager) and `self.openclaw_notify` are set by the Studio."""
+
+    openclaw = None
+    openclaw_notify = None  # sends a [OpenClaw] message on Telegram; False when Telegram is off
+
+    def _openclaw(self):
+        if self.openclaw is None:
+            raise NotFound("OpenClaw isn't part of this Jarvis")
+        return self.openclaw
+
+    def _t_openclaw_status(self) -> dict:
+        return self._openclaw().status()
+
+    def _t_openclaw_task(self, task: str) -> dict:
+        openclaw = self._openclaw()
+        task = task.strip()
+        if not task:
+            return {"error": "say what OpenClaw should do"}
+        why = openclaw.unavailable()
+        if why:
+            return {"error": why}
+        job = self.jobs.submit("openclaw", f"OpenClaw: {task[:60]}", lambda progress, cancel: self._run_openclaw(task, progress))
+        return {"started": True, "job_id": job.id, "say": "OpenClaw is on it. Its answer will be in the job and on Telegram."}
+
+    def _run_openclaw(self, task: str, progress) -> dict:
+        progress(0.1, "OpenClaw is working")
+        answer = self._openclaw().ask(task, "tasks")
+        notify = self.openclaw_notify
+        sent = bool(notify and notify(f"Done: {task[:80]}\n\n{answer}"))
+        return {"answer": answer, "sent_on_telegram": sent}
+
+    def _t_openclaw_setup(self, action: str) -> dict:
+        openclaw = self._openclaw()
+        if action not in SETUP_ACTIONS:
+            return {"error": f"action must be one of: {', '.join(SETUP_ACTIONS)}"}
+        if action == "stop":
+            openclaw.stop()
+            return {"stopped": True}
+        if action == "configure":
+            return {"configured": str(openclaw.configure()), "model": "Ergo 1.0 only, no fallback"}
+        if action == "install":
+            job = self.jobs.submit("openclaw", "Installing OpenClaw", lambda progress, cancel: openclaw.install(progress))
+            return {"started": True, "job_id": job.id, "say": "Installing OpenClaw. It takes a few minutes."}
+
+        def start(progress, cancel):
+            if action == "restart":
+                openclaw.stop()
+            progress(0.2, "Starting OpenClaw")
+            return openclaw.start()
+        job = self.jobs.submit("openclaw", f"{action.title()} OpenClaw", start)
+        return {"started": True, "job_id": job.id, "say": f"OpenClaw is {'restarting' if action == 'restart' else 'starting'}."}

@@ -1,12 +1,12 @@
-"""The Jarvis bridge: a small MCP server (Streamable HTTP, JSON-RPC 2.0) that gives Hermes Agent Jarvis's tools.
+"""The Jarvis bridge: a small MCP server (Streamable HTTP, JSON-RPC 2.0) that gives OpenClaw Jarvis's tools.
 
 Jarvis has hundreds of tools; sending all their schemas with every Ergo request would cost tens of thousands of
-tokens each time. So Hermes gets three tools: an overview of Jarvis's areas, a search that returns the exact tools it
+tokens each time. So OpenClaw gets three tools: an overview of Jarvis's areas, a search that returns the exact tools it
 needs with their JSON schemas, and one call that runs any Jarvis tool through `ToolBox.call`, so validation, the Tell
-Jarvis plan gate, the yes/no gate (auto-approved while Hermes has full control, except the always-ask tools) and the
-refusal of catastrophic commands all still apply. Calls are logged with the source "hermes".
+Jarvis plan gate, the yes/no gate (auto-approved while OpenClaw has full control, except the always-ask tools) and the
+refusal of catastrophic commands all still apply. Calls are logged with the source "openclaw".
 
-It listens on this computer only and needs a bearer token sealed for this Windows user (`hermes_bridge.key`).
+It listens on this computer only and needs a bearer token sealed for this Windows user (`openclaw_bridge.key`).
 """
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from jarvis_books.assistant import tools as toolbox
-from jarvis_books.assistant.permissions import ALWAYS_ASK, HERMES, LEVEL_LABELS, level_of
-from jarvis_books.hermes.guide import INSTRUCTIONS
+from jarvis_books.assistant.permissions import ALWAYS_ASK, OPENCLAW, LEVEL_LABELS, level_of
+from jarvis_books.openclaw.guide import INSTRUCTIONS
 from jarvis_books.keystore import unseal, write_sealed
 from jarvis_books.llm.local import to_json_schema
 
@@ -36,7 +36,7 @@ MAX_BODY = 2_000_000
 MAX_RESULT_CHARS = 60_000
 DEFAULT_PROTOCOL = "2025-06-18"
 FIND_LIMIT, FIND_MAX = 8, 20
-HIDDEN_PREFIX = "hermes_"  # Hermes never calls itself through Jarvis
+HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 # The feature areas Jarvis's overview shows; the tools in none of them are the core book, voice, memory, settings
@@ -67,7 +67,7 @@ CORE_AREA = "Books, writing, audiobooks, voices, memory, settings, upgrades"
 BRIDGE_TOOLS = [
     {"name": "jarvis_overview",
      "description": "What Jarvis can do: his feature areas with how many tools each has and a few of their names, "
-                    "and whether Hermes has full control (changes run without asking Justin).",
+                    "and whether OpenClaw has full control (changes run without asking Justin).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "jarvis_find_tools",
      "description": "Find Jarvis's tools for a job by plain words (e.g. 'write chapters', 'set a reminder', "
@@ -90,14 +90,14 @@ BRIDGE_TOOLS = [
 
 def bridge_token(home: Path) -> str:
     """The bridge's bearer token, made once and sealed for this Windows user."""
-    path = Path(home) / "hermes_bridge.key"
+    path = Path(home) / "openclaw_bridge.key"
     if path.exists():
         try:
             token = unseal(path.read_bytes()).decode().strip()
             if len(token) >= 32:
                 return token
         except Exception:
-            log.warning("hermes bridge: the saved token couldn't be read; making a new one")
+            log.warning("openclaw bridge: the saved token couldn't be read; making a new one")
     token = secrets.token_urlsafe(32)
     write_sealed(path, token.encode())
     return token
@@ -114,11 +114,11 @@ class RpcError(Exception):
 
 
 class JarvisBridge:
-    """Serves `tools` (a ToolBox) to Hermes on 127.0.0.1:`port`/mcp."""
+    """Serves `tools` (a ToolBox) to OpenClaw on 127.0.0.1:`port`/mcp."""
 
-    def __init__(self, tools, token: Callable[[], str], hermes_control: Callable[[], bool] = lambda: False,
+    def __init__(self, tools, token: Callable[[], str], openclaw_control: Callable[[], bool] = lambda: False,
                  port: int = PORT, host: str = "127.0.0.1", version: str = ""):
-        self.tools, self.token, self.hermes_control = tools, token, hermes_control
+        self.tools, self.token, self.openclaw_control = tools, token, openclaw_control
         self.host, self.requested_port, self.port, self.version = host, port, port, version
         self.calls = 0
         self.error = ""
@@ -148,14 +148,14 @@ class JarvisBridge:
                 server = _Server((self.host, self.requested_port), Handler)
             except OSError as exc:
                 self.error = f"port {self.requested_port} is busy ({exc.strerror or exc})"
-                log.warning("hermes bridge: %s", self.error)
+                log.warning("openclaw bridge: %s", self.error)
                 return False
             server.daemon_threads = True
             self._server, self.error = server, ""
             self.port = server.server_address[1]
-            self._thread = threading.Thread(target=server.serve_forever, name="jarvis-hermes-bridge", daemon=True)
+            self._thread = threading.Thread(target=server.serve_forever, name="jarvis-openclaw-bridge", daemon=True)
             self._thread.start()
-            log.info("hermes bridge on %s", self.url)
+            log.info("openclaw bridge on %s", self.url)
             return True
 
     def stop(self) -> None:
@@ -174,7 +174,7 @@ class JarvisBridge:
         try:
             expected = self.token() or ""
         except Exception:
-            log.exception("hermes bridge: token unavailable")
+            log.exception("openclaw bridge: token unavailable")
             return False
         return bool(given and expected) and hmac.compare_digest(given.encode(), expected.encode())
 
@@ -200,7 +200,7 @@ class JarvisBridge:
         core = [n for n in sorted(offered) if n not in seen]
         areas.insert(0, {"area": CORE_AREA, "tools": len(core), "examples": core[:8]})
         return {"app": "Jarvis Book Writer", "tools": len(offered), "areas": areas,
-                "hermes_full_control": bool(self.hermes_control()),
+                "openclaw_full_control": bool(self.openclaw_control()),
                 "always_asks": list(ALWAYS_ASK),
                 "how": "Find the tools for a job with jarvis_find_tools, then run one with jarvis_use."}
 
@@ -234,15 +234,15 @@ class JarvisBridge:
         if not tool:
             return {"error": "give the tool's name"}
         if tool.startswith(HIDDEN_PREFIX):
-            return {"error": f"{tool} is Jarvis's way to reach Hermes; Hermes can't call it"}
+            return {"error": f"{tool} is Jarvis's way to reach OpenClaw; OpenClaw can't call it"}
         if arguments is not None and not isinstance(arguments, dict):
             return {"error": "arguments must be a JSON object"}
         if tool not in {d["name"] for d in self.tools.declarations()}:
             return {"error": f"Jarvis has no tool called {tool} here; look it up with jarvis_find_tools"}
         self.calls += 1
-        result = self.tools.call(tool, arguments or {}, source=HERMES)
+        result = self.tools.call(tool, arguments or {}, source=OPENCLAW)
         if isinstance(result, dict) and result.get("needs_approval"):
-            result = {**result, "for_hermes": "Justin was asked to say yes or no. Tell him; don't call it again."}
+            result = {**result, "for_openclaw": "Justin was asked to say yes or no. Tell him; don't call it again."}
         return result if isinstance(result, dict) else {"result": result}
 
     # ---- JSON-RPC --------------------------------------------------------------------------------------------
@@ -258,7 +258,7 @@ class JarvisBridge:
             return {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": exc.code, "message": exc.message}} \
                 if has_id else None
         except Exception:
-            log.exception("hermes bridge: %s failed", message["method"])
+            log.exception("openclaw bridge: %s failed", message["method"])
             return {"jsonrpc": "2.0", "id": message.get("id"),
                     "error": {"code": -32603, "message": "Jarvis hit an internal error"}} if has_id else None
         return {"jsonrpc": "2.0", "id": message["id"], "result": result} if has_id else None
