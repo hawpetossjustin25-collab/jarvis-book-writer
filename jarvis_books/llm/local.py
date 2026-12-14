@@ -113,6 +113,7 @@ def launch_command(exe: str) -> list[str]:
 
 
 LOAD_HEADROOM = 1_500_000_000  # memory left free for Windows and the apps when a model is loaded
+DEFAULT_OLLAMA_CTX = 4096  # what Ollama gives a request that doesn't set num_ctx
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 RUNNER_IMAGES = ("ollama.exe", "ollama app.exe", "llama-server.exe")
 
@@ -203,24 +204,43 @@ class OllamaClient:
         self._launched = False
         self.room_probe = room_probe
         self._sizes: dict[str, int] = {}
+        self._kv: dict[str, int] = {}
         self.priority = priority if priority is not None else RunnerPriority()
 
-    def check_room(self, model: str) -> None:
+    def check_room(self, model: str, num_ctx: Optional[int] = None) -> None:
         """Every caller (chat, research, Brain Lab, Model Hub, the Collective) loads models through here. A model
         that doesn't fit in the memory free right now makes Windows page everything out, and the whole laptop,
-        Jarvis's window included, stalls for half a minute: such a load is refused until memory is free."""
+        Jarvis's window included, stalls for half a minute: such a load is refused until memory is free. A load
+        needs the model file plus its context's KV cache; a model already in memory with a big enough context
+        needs nothing more, and one reloaded for a bigger context gives back what it holds now."""
         if not model:
             return
         free = [x for x in self.room_probe() if x is not None]
         if not free:
             return
+        need = 0
         try:
-            need = self._size_of(model) + LOAD_HEADROOM
-            if need == LOAD_HEADROOM or min(free) >= need:
-                return
-            loaded = {m.get("name") or m.get("model") for m in self.running()}
-            if model in loaded or f"{model}:latest" in loaded:
-                return
+            for fresh in (False, True):  # a refusal re-reads the sizes first: the model may have been re-pulled
+                if fresh:
+                    self._sizes.clear()
+                    self._kv.pop(model, None)
+                size = self._size_of(model)
+                if not size:
+                    return
+                ctx = num_ctx or DEFAULT_OLLAMA_CTX
+                need = size + self._kv_of(model) * ctx + LOAD_HEADROOM
+                if min(free) >= need:
+                    return
+            for m in self.running():
+                if (m.get("name") or m.get("model")) not in (model, f"{model}:latest"):
+                    continue
+                has = int(m.get("context_length") or 0)
+                if not num_ctx or not has or num_ctx <= has:
+                    return
+                need -= int(m.get("size") or 0)  # Ollama unloads it before loading the bigger context
+                if min(free) >= need:
+                    return
+                break
         except (LLMError, ValueError, TypeError, AttributeError):
             return  # Ollama itself reports what's wrong on the real call
         log.warning("not loading %s: needs about %.1f GB free, %.1f GB free now", model, need / 2 ** 30,
@@ -238,6 +258,11 @@ class OllamaClient:
                 if name.endswith(":latest"):
                     self._sizes[name[:-len(":latest")]] = int(m.get("size") or 0)
         return self._sizes.get(model, 0)
+
+    def _kv_of(self, model: str) -> int:
+        if model not in self._kv:
+            self._kv[model] = _kv_bytes(self.show(model).get("model_info") or {})
+        return self._kv[model]
 
     def _launch(self) -> bool:
         """Start Ollama in the background if it is installed but not running (once per app run)."""
@@ -309,7 +334,7 @@ class OllamaClient:
              on_text: Optional[Callable[[str], None]] = None) -> dict:
         """One answer. With idle_s the answer streams: it may take up to `timeout` in all, as long as the model
         never goes quiet for idle_s (reading the prompt counts as quiet, so idle_s must cover that too)."""
-        self.check_room(payload.get("model") or "")
+        self.check_room(payload.get("model") or "", (payload.get("options") or {}).get("num_ctx"))
         self.priority.lower()
         if idle_s is None:
             return self._call("POST", "/api/chat", dict(payload, stream=False), timeout=timeout).json()
