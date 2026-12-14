@@ -34,6 +34,7 @@ from jarvis_books.assistant.phone_device_tools import (PHONE_DEVICE_DECLARATIONS
 from jarvis_books.assistant.research_tools import RESEARCH_DECLARATIONS, RESEARCH_WORDS, ResearchTools
 from jarvis_books.assistant.tutor_tools import TUTOR_DECLARATIONS, TUTOR_WORDS, TutorTools
 from jarvis_books.assistant.million_tools import MILLION_DECLARATIONS, MILLION_WORDS, MillionTools
+from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.assistant.openclaw_tools import OPENCLAW_DECLARATIONS, OPENCLAW_WORDS, OpenClawTools
 from jarvis_books.assistant.steam_tools import STEAM_DECLARATIONS, STEAM_WORDS, SteamTools
 from jarvis_books.audio.narrator import EDGE_VOICES, GEMINI_VOICES
@@ -626,6 +627,11 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
         planned = self.describe_planner(name, args)
         if planned:
             return planned
+        if name == "openclaw_make_game":
+            kit = self._studio().assets()
+            install = ("" if kit.images_ready() and kit.models_ready() else
+                       ", installing the free picture and 3D model makers first (about 3 GB of downloads)")
+            return f"Have {STUDIO} make a new 3D game{install}: {truncate_words(args.get('idea', ''), 40)}"
         if name == "send_api":
             body = (args.get("body") or "").strip()
             sent = f" with: {body[:400]}{'...' if len(body) > 400 else ''}" if body else ""

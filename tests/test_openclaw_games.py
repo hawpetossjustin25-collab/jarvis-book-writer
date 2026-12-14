@@ -16,6 +16,7 @@ from jarvis_books.insaneprime.workspace import StudioHub, open_workspace
 from jarvis_books.jobs import JobManager
 from jarvis_books.openclaw.games import MAX_FIXES, STAGES, GameBuild, game_name, is_new_game
 from jarvis_books.openclaw.manager import OpenClawError
+from jarvis_books.studio_apps.api import StudioApps
 from jarvis_books.studio_apps.locate import find_app
 from jarvis_books.telegram_relay import OPENCLAW as RELAY_OPENCLAW, TelegramRelay
 from test_telegram import msg, paired, wait_until
@@ -161,6 +162,7 @@ def box(library, hub):
     tools = ToolBox(library, writer=None, index=None, jobs=JobManager(library, workers=1), gate=PermissionGate(library))
     tools.openclaw, tools.insaneprime = ScriptedOpenClaw(), hub
     tools.openclaw.hub = hub
+    tools.studio_apps = StudioApps(kit=FakeKit(ready=True))  # never downloads the real 3 GB kit
     tools.openclaw_notify = (sent := []).append
     tools.sent = sent
     hub.check_game = lambda project: {"ok": True, "scene": "res://scenes/main.tscn", "nodes": ["Player"]}
@@ -312,3 +314,11 @@ def test_a_failed_install_is_said_and_the_build_goes_on_with_blender(hub):
     out = GameBuild(openclaw, hub, said.append, assets=kit).run("cats", "Cats", lambda f, t: None, threading.Event())
     assert out["ok"] and len(openclaw.asked) == len(STAGES)
     assert any("didn't install" in s and "pinned SHA-256" in s and "in Blender instead" in s for s in said)
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_the_yes_for_a_game_says_when_it_also_installs_the_picture_and_3d_makers(box, ready):
+    box.studio_apps = StudioApps(kit=FakeKit(ready=ready))
+    asked = box.describe("openclaw_make_game", {"idea": "snails racing through a city"})
+    assert "new 3D game" in asked and "snails racing through a city" in asked
+    assert ("installing the free picture and 3D model makers first" in asked) is not ready
