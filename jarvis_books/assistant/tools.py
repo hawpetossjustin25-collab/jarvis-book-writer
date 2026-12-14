@@ -35,6 +35,7 @@ from jarvis_books.assistant.research_tools import RESEARCH_DECLARATIONS, RESEARC
 from jarvis_books.assistant.tutor_tools import TUTOR_DECLARATIONS, TUTOR_WORDS, TutorTools
 from jarvis_books.assistant.million_tools import MILLION_DECLARATIONS, MILLION_WORDS, MillionTools
 from jarvis_books.assistant.openclaw_tools import OPENCLAW_DECLARATIONS, OPENCLAW_WORDS, OpenClawTools
+from jarvis_books.assistant.steam_tools import STEAM_DECLARATIONS, STEAM_WORDS, SteamTools
 from jarvis_books.audio.narrator import EDGE_VOICES, GEMINI_VOICES
 from jarvis_books.audio.voices import AGES, ANOTHER, GEMINI_CATALOG, GENDERS, NARRATOR, another_edge, \
     another_voice, default_style, describe_voice, edge_matching, who
@@ -351,7 +352,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS + OPENCLAW_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS + OPENCLAW_DECLARATIONS + STEAM_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -363,7 +364,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, OpenClawTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, OpenClawTools, SteamTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -485,6 +486,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
             **{d["name"]: TUTOR_WORDS for d in TUTOR_DECLARATIONS},
             **{d["name"]: MILLION_WORDS for d in MILLION_DECLARATIONS},
             **{d["name"]: OPENCLAW_WORDS for d in OPENCLAW_DECLARATIONS},
+            **{d["name"]: STEAM_WORDS for d in STEAM_DECLARATIONS},
             **{d["name"]: NEXUS_WORDS + WEB_WORDS for d in NEXUS_DECLARATIONS},
             **{d["name"]: PHONE_WORDS for d in PHONE_DECLARATIONS},
             **{d["name"]: PHONE_DEVICE_WORDS for d in PHONE_DEVICE_DECLARATIONS},

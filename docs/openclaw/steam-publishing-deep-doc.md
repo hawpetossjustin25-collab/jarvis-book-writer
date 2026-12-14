@@ -39,26 +39,31 @@ ready for sale from the laptop chat or Telegram, inside Jarvis. Sources are Valv
 ## To-do list
 
 ### Stage A: export a real Windows game
-- [ ] Install the official Godot 4.8 stable export templates (SHA-512 checked) on the laptop; Jarvis finds them.
-- [ ] `export_presets.cfg` gets a "Windows Desktop" preset; `godot_export` makes `exports/windows/<Game>.exe`.
-- [ ] Test: real Godot export on Linux in CI (the same code path), Windows on the laptop.
+- [x] Official Godot 4.8 stable export templates downloaded and SHA-512 checked; the Windows ones (SHA-256
+      67d07f4b...) copied to the laptop. Installing them there waits for Justin's OK on the laptop prompt.
+- [x] `godot_export` adds a missing "Windows Desktop" or "Linux" preset, makes the folder, and says when the export
+      templates are missing.
+- [x] Test: a real Godot 4.8 Linux export of the InsanePrime template, and the exported game runs.
 
 ### Stage B: Steam settings and the build script (no upload)
-- [ ] `jarvis_books/steam/` `SteamApp` per game in `insaneprime.project.json`: App ID, depot ID, beta branch.
-- [ ] Write `app_build_<AppID>.vdf` from the exported folder (Valve's format, quoted VDF), checked by tests.
-- [ ] Refuse a build with no .exe, a missing App ID, or files outside the export folder.
+- [x] `jarvis_books/steam/build.py` `SteamApp` per game in `notes/steam.json`: App ID, depot ID, build account
+      name, beta branch (never `default`).
+- [x] `app_build_<AppID>.vdf` from the exported folder (Valve's format, quoted and escaped), checked by tests.
+- [x] Refuse an export with no .exe or a link leading outside it.
 
 ### Stage C: SteamCMD on the laptop
-- [ ] Download Valve's official `steamcmd.zip` into `JarvisBooks\steam`, first run updates itself.
-- [ ] Sign-in once: Jarvis opens SteamCMD for the build account; Justin types the password and Steam Guard code
-      himself (Jarvis never stores the password; SteamCMD keeps its own login token).
+- [x] `steam/steamcmd.py`: Valve's `steamcmd.zip` into `JarvisBooks\steamcmd`, Valve's Authenticode signature
+      checked on Windows, a bad download keeps the old copy, the saved sign-in survives a reinstall, first run
+      updates itself. Real check on Linux: installed from Valve, updated, and an unknown account reported
+      "Cached credentials not found".
+- [x] `steam_signin` opens SteamCMD's own window; Justin types the password and Steam Guard code there.
 
 ### Stage D: upload
-- [ ] `steam_upload` (Outside world: needs Justin's yes): export, write the script, run
+- [x] `steam_upload` (Outside world: needs Justin's yes): export, write the script, run
       `steamcmd +login <account> +run_app_build <script> +quit`, read the BuildID from the log, set it live on the
       beta branch only. Telegram gets the result. Never the default branch (Valve forbids it; Justin does it in
       Steamworks).
-- [ ] Tests with a fake steamcmd: arguments, log parsing, failures, no password anywhere.
+- [x] Tests with a fake steamcmd: arguments, log parsing, failures, no password anywhere (tests/test_steam.py).
 
 ### Stage E: store art and text
 - [ ] Capture 1920x1080 screenshots from the running game (needs Stage 7 of the game deep doc).

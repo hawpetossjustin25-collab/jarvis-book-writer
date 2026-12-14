@@ -819,6 +819,14 @@ million_status | which countries is 2 a million researching
 openclaw_status | [is|] openclaw [agent|] [running|working|installed|ready]
 openclaw_status | [how is|check on|what's up with] openclaw [agent|]
 openclaw_task | [have|ask|let|tell] openclaw [to|] {task:instructions}
+# ---- steam
+steam_status | is {game:title} ready for steam
+steam_status | [what's|what is] the steam status [of|for] {game:title}
+steam_setup | {game:title} [has|got] steam app id {app_id:callid} [and|] depot {depot_id:callid} [account|build account] {account:name} | {}
+steam_install | install [steamcmd|the steam upload tool]
+steam_signin | sign [in|into] steam [as|with] {account:name}
+steam_upload | upload {game:title} to steam
+steam_upload | put {game:title} on steam [for testing|]
 openclaw_make_game | [have|ask|let] openclaw [make|build] [me|] a game about {idea:idea}
 openclaw_make_game | [make|build|create] me a [new|small|] game about {idea:idea} with openclaw
 openclaw_task | hand [this|it|that] [off|] to openclaw [and|] {task:instructions}

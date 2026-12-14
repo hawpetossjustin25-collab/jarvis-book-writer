@@ -229,6 +229,8 @@ class Studio:
         self.telegram.openclaw = self.openclaw
         self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source="telegram")
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
+        from jarvis_books.steam.steamcmd import SteamCmd
+        self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
         self.tools.openclaw_notify = self.war_tools.openclaw_notify = lambda text: self.telegram_relay.send_all(text, OPENCLAW)
         self.tools.planner = self.war_tools.planner = self.planner
         self.phone = PhoneServer(self.library, self.phone_assistant, self.gate, voice=self.voice_notes)

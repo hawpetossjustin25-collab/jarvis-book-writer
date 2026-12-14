@@ -337,6 +337,16 @@ design, models, art, scenes) in the session `game-<id>`, a Telegram message afte
 (headless Godot) with up to `MAX_FIXES` fix turns. A change to a game ("make the snails faster") stays one normal
 turn. Tests: tests/test_openclaw_games.py (one real Godot check).
 
+## Steam
+
+`jarvis_books/steam/` + `assistant/steam_tools.py` (deep doc `docs/openclaw/steam-publishing-deep-doc.md`).
+`steam_setup` saves a game's App ID, Windows depot, build account name and beta branch in `notes/steam.json` (no
+password). `steam_install` puts Valve's SteamCMD in `JarvisBooks\steamcmd` (Valve signature checked on Windows);
+`steam_signin` opens its window so Justin types the password and Steam Guard code himself; `steam_upload` (Outside
+world) exports `exports/steam/windows/<Game>.exe`, writes `app_build_<AppID>.vdf` and runs
+`+run_app_build`, live on the beta branch only (Valve forbids setting the default branch live from a script).
+The Steamworks account, the $100 fee, store review and the Release button are Justin's. Tests: tests/test_steam.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,
