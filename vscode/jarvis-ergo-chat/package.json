@@ -1,0 +1,43 @@
+{
+  "name": "jarvis-ergo-chat",
+  "displayName": "Jarvis: Ergo chat opens at start",
+  "description": "Opens Cline's chat (Amazon Ergo 1.0) with the message box ready every time VS Code starts.",
+  "version": "1.0.0",
+  "publisher": "jarvis-books",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hawpetossjustin25-collab/jarvis-book-writer"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "jarvisErgoChat.open",
+        "title": "Jarvis: Open Ergo chat"
+      }
+    ],
+    "configuration": {
+      "title": "Jarvis Ergo chat",
+      "properties": {
+        "jarvisErgoChat.openOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open Cline's chat with the message box ready when VS Code starts."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
