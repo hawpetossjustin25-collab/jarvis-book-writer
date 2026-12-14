@@ -103,6 +103,15 @@ window's own switch. Yes/no questions also pop up by the clock while hidden. Voi
 folder, which starts `--background` (no admin; a file keeps the entry under Windows' 260-character limit). Only the
 real app changes it, never tests. Install scripts stop Jarvis by matching `*jarvis_books*`. Tests: tests/test_voice_helper.py.
 
+Freezes on the laptop: every Ollama call goes through `OllamaClient` (`llm/local.py`). It refuses to load a model
+that doesn't fit in the RAM and commit (RAM + page file) free right now plus `LOAD_HEADROOM` (kind `unavailable`;
+a model already in memory keeps answering), and `RunnerPriority` puts Ollama's server and runners below normal
+priority (Jarvis also starts Ollama that way): on the 2-core laptop a runner at normal priority paging memory
+stalled the whole computer for 25-60 s. `watchdog.py` says when all of Jarvis was paused, not just the window,
+and logs slow Python garbage collections. The mic watchdog reads sound waiting unread, ignores checks that ran
+late and backs off on a quiet mic instead of reopening it every few seconds. Tests: tests/test_ollama_memory.py,
+tests/test_watchdog.py.
+
 ## InsanePrime (game studio tab)
 
 `jarvis_books/insaneprime/` (spec: Justin's `INSANEPRIME_IDE_SPEC.md`, built inside Jarvis, not as a separate app).

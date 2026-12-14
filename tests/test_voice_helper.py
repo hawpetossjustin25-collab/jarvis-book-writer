@@ -745,3 +745,77 @@ def test_mic_blocks_keep_the_watchdog_quiet(qapp):
     assert bridge._mic_seen > 0.0
     bridge._close_devices()
     assert not bridge._watch.isActive()
+
+
+def test_a_late_check_means_the_window_was_busy_not_that_the_mic_died(qapp):
+    from jarvis_books.ui import voice_bridge
+    old, new = _Source(), _Source()
+    bridge = _watched_bridge([new])
+    bridge.source, bridge._mic_seen = old, 100.0
+    bridge._check_mic(now=101.0)
+    bridge._check_mic(now=101.0 + 25)  # the window thread was stuck 25 s: no mic callbacks and no checks ran
+    assert bridge.source is old and not old.stopped
+    bridge._check_mic(now=126.0 + voice_bridge.MIC_CHECK_S)
+    assert bridge.source is old  # judged again from when checks resumed
+    t = 126.0
+    while t < 126.0 + voice_bridge.MIC_STALL_S:
+        t += voice_bridge.MIC_CHECK_S
+        bridge._check_mic(now=t)
+    assert old.stopped and bridge.source is new  # really quiet while checks ran on time: reopened
+
+
+def test_sound_waiting_unread_is_read_instead_of_reopening_the_mic(qapp):
+    from jarvis_books.ui import voice_bridge
+    bridge = _watched_bridge([])
+    bridge.aec = None
+    old = _Source()
+
+    class Mic:
+        def __init__(self):
+            self.waiting = 3200
+
+        def bytesAvailable(self):
+            return self.waiting
+
+        def readAll(self):
+            self.waiting = 0
+            return _loud()
+    bridge.source, bridge.mic_io, bridge._mic_seen = old, Mic(), 100.0
+    bridge._check_mic(now=100.0 + voice_bridge.MIC_STALL_S + 1)
+    assert bridge.source is old and not old.stopped and bridge.mic_io.waiting == 0
+
+
+def test_a_mic_that_stays_quiet_after_reopening_is_retried_less_often(qapp):
+    from jarvis_books.ui import voice_bridge
+    sources = [_Source() for _ in range(8)]
+    bridge = _watched_bridge(list(sources))
+    bridge.source, bridge._mic_seen = _Source(), 0.0
+    t, reopen_times = 0.0, []
+    while t < 200:
+        t += voice_bridge.MIC_CHECK_S
+        before = bridge.source
+        bridge._check_mic(now=t)
+        if bridge.source is not before:
+            reopen_times.append(t)
+            bridge._mic_seen = t  # _open_mic's own stamp, in this test's clock
+    gaps = [b - a for a, b in zip(reopen_times, reopen_times[1:])]
+    assert gaps == sorted(gaps) and gaps[-1] >= voice_bridge.MIC_STALL_MAX_S  # 10, 20, 40, 60, 60 s apart
+    assert len(reopen_times) <= 6  # not one every 5 s (that would be 40)
+
+    class Mic:
+        def readAll(self):
+            return _loud()
+    bridge.aec, bridge.mic_io = None, Mic()
+    bridge._on_mic()  # sound came back: a later stop is noticed quickly again
+    assert bridge._mic_stall == voice_bridge.MIC_STALL_S
+
+
+def test_a_slow_microphone_open_is_logged(qapp, monkeypatch, caplog):
+    from jarvis_books.ui import voice_bridge
+    bridge = _watched_bridge([_Source()])
+    clock = iter([50.0, 53.5])
+    monkeypatch.setattr(voice_bridge.time, "monotonic", lambda: next(clock))
+    bridge.source, bridge._mic_broken = None, "No microphone found"
+    with caplog.at_level("WARNING", logger="jarvis_books.ui.voice_bridge"):
+        bridge._check_mic(now=10.0)
+    assert "opening the microphone took 3.5 s" in caplog.text
