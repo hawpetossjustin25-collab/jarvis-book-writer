@@ -453,21 +453,26 @@ class Engine:
         feedback, found = "", []
         for _ in range(MAX_DOC_REWRITES + 1):
             doc = self.write_doc(cand, brief, feedback)
-            check = self.llm.json(SYSTEM, f"{brief}\n\nThe deep doc written for this task:\n"
-                                  f"{self.render_doc(doc).split('<!-- rsi-doc')[0]}\n\nBefore any code is written, "
-                                  "look at the whole plan as a strict senior engineer, against the project's files: "
-                                  "does it build what was asked, does it fit the existing code, is anything missing "
-                                  "from the to-do lists (steps, edge cases, error handling, security, tests), is any "
-                                  "stage too big for one round, and is the order right? Approve only if it can be "
-                                  "built as written.", PLAN_CHECK, temperature=0.0)
-            problems = [str(p)[:500] for p in check.get("problems") or []][:10]
-            if check.get("approve") and not problems:
-                doc["review"] = found
-                return doc
-            problems = problems or ["the whole-plan review didn't approve it"]
+            plan = self.render_doc(doc).split("<!-- rsi-doc")[0]
+            problems = [f"Stage {n} ({st['name']}) has no to-do list" for n, st in enumerate(doc["stages"], 1)
+                        if not st["todo"]]
+            if not problems:
+                check = self.llm.json(SYSTEM, f"{brief}\n\nThe deep doc written for this task:\n{plan}\n\nBefore any "
+                                      "code is written, look at the whole plan as a strict senior engineer, against "
+                                      "the project's files: does it build what was asked, does it fit the existing "
+                                      "code, is anything missing from the to-do lists (steps, edge cases, error "
+                                      "handling, security, tests), is any stage too big for one round, and is the "
+                                      "order right? Approve only if it can be built as written.", PLAN_CHECK,
+                                      temperature=0.0)
+                problems = [str(p)[:500] for p in check.get("problems") or []][:10]
+                if check.get("approve") and not problems:
+                    doc["review"] = found
+                    return doc
+                problems = problems or ["the whole-plan review didn't approve it"]
             found += problems
-            feedback = ("\n\nAn earlier deep doc for this task was reviewed as a whole and isn't ready:\n- "
-                        + "\n- ".join(problems) + "\nWrite the whole deep doc again with all of these fixed.")
+            feedback = (f"\n\nAn earlier deep doc for this task was reviewed as a whole and isn't ready. That deep "
+                        f"doc:\n{plan}\nIts problems:\n- " + "\n- ".join(problems) +
+                        "\nWrite the whole deep doc again with all of these fixed.")
         raise PlanRejected("the deep doc failed its whole-plan review: " + "; ".join(problems)[:1000])
 
     def explain_stage(self, brief: str, stage_no: int, files: str) -> str:
@@ -520,8 +525,9 @@ class Engine:
         stage_no = doc["done"] + 1
         stage = doc["stages"][stage_no - 1]
         out.candidate["stage"] = f"{stage_no} of {len(doc['stages'])}"
+        plan = {**doc, "stages": [{k: v for k, v in st.items() if k != "how"} for st in doc["stages"]]}
         brief += (f"\n\nThe deep doc for this task (the plan; follow its structure and rules):\n"
-                  f"{self.render_doc(doc).split('<!-- rsi-doc')[0]}\n\nThis round builds ONLY stage {stage_no} of "
+                  f"{self.render_doc(plan).split('<!-- rsi-doc')[0]}\n\nThis round builds ONLY stage {stage_no} of "
                   f"{len(doc['stages'])}: {stage['name']}. {stage['build']} Tests: {stage['tests']}")
         ext = ""
         if cand.scout and cand.scout.get("copyable"):

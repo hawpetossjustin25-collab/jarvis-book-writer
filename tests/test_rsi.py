@@ -61,6 +61,8 @@ class FakeLLM:
         if schema is REVIEW:
             return self.reviews.pop(0) if self.reviews else {"approve": True, "problems": []}
         if schema is DOC:
+            if isinstance(self.doc, list):
+                return self.doc.pop(0)
             return self.doc or {"title": "The task", "what": "What it is.", "structure": "app/calc.py",
                                 "rules": "Follow the style.", "stages": [{"name": "All of it", "build": "Build it.",
                                                                           "files": ["app/calc.py"], "tests": "A test.",
@@ -490,8 +492,10 @@ def test_the_rsi_job_gets_both_gemini_keys():
 
 TWO_STAGES = {"title": "Subtraction and multiply", "what": "Calc gets sub, then mul.", "structure": "app/calc.py: sub, mul",
               "rules": "Pure functions with tests.", "stages": [
-                  {"name": "Subtraction", "build": "Add sub(a, b).", "files": ["app/calc.py"], "tests": "test_sub"},
-                  {"name": "Multiply", "build": "Add mul(a, b).", "files": ["app/calc.py"], "tests": "test_mul"}]}
+                  {"name": "Subtraction", "build": "Add sub(a, b).", "files": ["app/calc.py"], "tests": "test_sub",
+                   "todo": ["Write sub", "Test sub"]},
+                  {"name": "Multiply", "build": "Add mul(a, b).", "files": ["app/calc.py"], "tests": "test_mul",
+                   "todo": ["Write mul", "Test mul"]}]}
 MUL_OK = {"summary": "Add multiply", "files": [
     {"path": "app/calc.py", "content": "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n\n\n"
                                        "def mul(a, b):\n    return a * b\n"},
@@ -734,6 +738,7 @@ def test_the_whole_plan_is_reviewed_and_explained_before_any_code(repo, tmp_path
     assert order.index(PLAN_CHECK) < order.index(EXPLAIN) < order.index(EDIT)
     rewrite = [p for s, p in fake.prompts if s is DOC][1]
     assert "Stage 1 forgets negative numbers" in rewrite and "Write the whole deep doc again" in rewrite
+    assert "That deep doc:" in rewrite and "- [ ] **Stage 1: Subtraction**" in rewrite  # the rejected plan itself
     assert "## Code structure" in [p for s, p in fake.prompts if s is PLAN_CHECK][0]
     assert "Before writing any code, explain to yourself what stage 1" in [p for s, p in fake.prompts if s is EXPLAIN][0]
     assert "test_sub checks 5 - 7 == -2" in [p for s, p in fake.prompts if s is EDIT][0]
@@ -745,6 +750,13 @@ def test_the_whole_plan_is_reviewed_and_explained_before_any_code(repo, tmp_path
     assert "  - To do:\n    - [x] Write sub(a, b)\n    - [x] Test sub" in text
     assert "  - How it's built in code: sub(a, b) -> a - b" in text
     assert "- [ ] **Stage 2: Multiply**" in text
+    # an earlier stage's explanation stays in the doc but isn't fed back to the model as the next stage's plan
+    fake2 = FakeLLM([MUL_OK], how="mul(a, b) -> a * b; test_mul checks 2 * 3 == 6.")
+    assert make(repo, fake2, tmp_path).run().result == "shipped"
+    later = [p for s, p in fake2.prompts if s is EDIT][0]
+    assert "test_sub checks 5 - 7" not in later and "test_mul checks 2 * 3 == 6" in later
+    text = md.read_text()
+    assert "test_sub checks 5 - 7 == -2" in text and "test_mul checks 2 * 3 == 6" in text
 
 
 def test_a_plan_that_keeps_failing_its_review_writes_no_code(repo, tmp_path):
@@ -774,7 +786,8 @@ def test_an_empty_explanation_stops_before_any_code(repo, tmp_path):
 def test_an_older_deep_doc_without_todos_or_review_still_builds(repo, tmp_path):
     eng = make(repo, FakeLLM(), tmp_path)
     cid = [c.id for c in eng.candidates((0, ""))][0]
-    old = {**TWO_STAGES, "id": cid, "goal": "Add subtraction", "done": 0}
+    old = {**TWO_STAGES, "id": cid, "goal": "Add subtraction", "done": 0,
+           "stages": [{k: v for k, v in st.items() if k != "todo"} for st in TWO_STAGES["stages"]]}
     (repo / "docs" / "rsi").mkdir(parents=True)
     (repo / eng.doc_path(cid)).write_text(eng.render_doc(old))
     sh(repo, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
@@ -785,3 +798,20 @@ def test_an_older_deep_doc_without_todos_or_review_still_builds(repo, tmp_path):
     assert out.result == "shipped" and out.candidate["stage"] == "1 of 2"
     text = (repo / eng.doc_path(cid)).read_text()
     assert "## Whole-plan review" not in text and "How it's built in code:" in text
+
+
+def test_a_stage_without_a_to_do_list_is_sent_back_without_asking_the_reviewer(repo, tmp_path):
+    bare = {**TWO_STAGES, "stages": [{**TWO_STAGES["stages"][0], "todo": []}, TWO_STAGES["stages"][1]]}
+    fake = FakeLLM([SUB_OK], doc=[bare, TWO_STAGES])
+    assert make(repo, fake, tmp_path).run().result == "shipped"
+    order = [s for s, _ in fake.prompts]
+    assert order[:3] == [DOC, DOC, PLAN_CHECK] and sum(s is PLAN_CHECK for s in order) == 1
+    assert "Stage 1 (Subtraction) has no to-do list" in [p for s, p in fake.prompts if s is DOC][1]
+
+
+def test_a_plan_that_never_gets_its_to_do_lists_writes_no_code(repo, tmp_path):
+    bare = {**TWO_STAGES, "stages": [{**TWO_STAGES["stages"][0], "todo": []}, TWO_STAGES["stages"][1]]}
+    fake2 = FakeLLM([SUB_OK], doc=[bare, bare, bare])
+    out = make(repo, fake2, tmp_path).run()
+    assert out.result == "failed" and "no to-do list" in out.reason
+    assert not any(s is PLAN_CHECK or s is EDIT for s, _ in fake2.prompts)
