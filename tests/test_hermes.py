@@ -868,8 +868,9 @@ def test_typing_yes_or_no_settles_hermes_questions(library, tmp_path, monkeypatc
 
     done = []
     b.gate.request("write_file", {"path": "a.txt"}, "write a.txt", lambda: done.append(1) or {}, source=HERMES)
-    b.handle(api, text("Can you confirm which file?", 49, reply_to=api.sent[-1]["message_id"]))
-    b.handle(api, text("ok confirm, but write it somewhere else instead", 48))
+    b.handle(api, text("Hermes can you confirm which file?", 49, reply_to=api.sent[-1]["message_id"]))
+    b.hermes_thread.join(5)
+    b.handle(api, text("Hermes ok confirm, but write it somewhere else", 48))
     b.hermes_thread.join(5)
     assert done == [] and b.gate.pending is not None and len(hermes.asked) == 2
     b.handle(api, text("yes go ahead", 50, reply_to=api.sent[0]["message_id"]))
