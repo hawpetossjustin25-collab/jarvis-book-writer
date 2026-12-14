@@ -180,7 +180,8 @@ def read_glb(path: str | Path) -> list[Mesh]:
         node = nodes[i]
         if "mesh" in node:
             skin = _skin(gltf, binary, node["skin"], world_of) if "skin" in node else None
-            meshes.extend(_mesh(gltf, binary, node["mesh"], world_of(i), node.get("name") or f"node{i}", skin))
+            meshes.extend(_mesh(gltf, binary, node["mesh"], world_of(i), node.get("name") or f"node{i}", skin,
+                                node.get("weights")))
         for c in node.get("children", []):
             visit(c, depth + 1)
 
@@ -223,15 +224,30 @@ def _blend(skin: list, joints: tuple, weights: tuple) -> Optional[list]:
         raise Horde3DError("a skinned vertex uses a joint the skin doesn't have") from None
 
 
-def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: Optional[list] = None) -> list[Mesh]:
+def _morphed(gltf: dict, binary: bytes, prim: dict, attr: str, base: list, weights: list, name: str) -> list:
+    """`base` moved by the primitive's morph targets (shape keys) at their default weights, as viewers show it."""
+    for target, w in zip(prim.get("targets", []), weights):
+        if not w or attr not in target:
+            continue
+        delta = _accessor(gltf, binary, target[attr])
+        if len(delta) < len(base):
+            raise Horde3DError(f"mesh {name} has a shape key with fewer {attr.lower()}s than vertices")
+        base = [tuple(b + w * d for b, d in zip(v, dv)) for v, dv in zip(base, delta)]
+    return base
+
+
+def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: Optional[list] = None,
+          weights: Optional[list] = None) -> list[Mesh]:
     out = []
-    for k, prim in enumerate(gltf["meshes"][index].get("primitives", [])):
+    mesh = gltf["meshes"][index]
+    weights = [float(w) for w in (weights if weights is not None else mesh.get("weights", []))]
+    for k, prim in enumerate(mesh.get("primitives", [])):
         mode = prim.get("mode", 4)
         if mode not in TRIANGLE_MODES or "POSITION" not in prim.get("attributes", {}):
             continue
         a = prim["attributes"]
-        pos = _accessor(gltf, binary, a["POSITION"])
         m = Mesh(name=f"{name}_{k}" if k else name)
+        pos = _morphed(gltf, binary, prim, "POSITION", _accessor(gltf, binary, a["POSITION"]), weights, m.name)
         if skin and "JOINTS_0" in a and "WEIGHTS_0" in a:
             js, ws = [()] * len(pos), [()] * len(pos)
             n = 0
@@ -249,7 +265,8 @@ def _mesh(gltf: dict, binary: bytes, index: int, world: list, name: str, skin: O
                        for t, v in zip(mats, pos)]
         if "NORMAL" in a:
             nms = {id(t): _normal_matrix(t) for t in mats}
-            for t, v in zip(mats, _accessor(gltf, binary, a["NORMAL"])):
+            normals = _morphed(gltf, binary, prim, "NORMAL", _accessor(gltf, binary, a["NORMAL"]), weights, m.name)
+            for t, v in zip(mats, normals):
                 nm = nms[id(t)]
                 n = [sum(nm[r][c] * v[c] for c in range(3)) for r in range(3)]
                 ln = math.sqrt(sum(x * x for x in n)) or 1.0

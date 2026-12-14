@@ -629,3 +629,40 @@ def test_a_triangle_whose_joints_disagree_is_turned_only_if_its_face_really_flip
     assert not horde3d._turned(raw, raw, [same, same, wide_flip], [False, False, True], [0, 1, 2])
     assert horde3d._turned(raw, raw, [flip_x] * 3, [True] * 3, [0, 1, 2])
     assert not horde3d._turned(raw, raw, [same] * 3, [False] * 3, [0, 1, 2])
+
+
+
+def _keyed_glb(path: Path, accs: list, views: list, blob: bytes, mesh_weights=None, node_weights=None) -> Path:
+    blob += b"\0" * (-len(blob) % 4)
+    mesh = {"primitives": [{"attributes": {"POSITION": 0}, "mode": 5, "targets": [{"POSITION": 1}]}]}
+    node = {"mesh": 0, "name": "M"}
+    if mesh_weights is not None:
+        mesh["weights"] = mesh_weights
+    if node_weights is not None:
+        node["weights"] = node_weights
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [node], "meshes": [mesh],
+            "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accs}
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(js) + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A)
+                     + js + struct.pack("<II", len(blob), 0x004E4942) + blob)
+    return path
+
+
+def test_shape_keys_are_drawn_and_measured_at_their_default_weights(tmp_path):
+    """Morph targets (Blender shape keys) at the mesh's weights, or the node's when it has its own."""
+    blob = b"".join(struct.pack("<3f", *p) for p in QUAD)
+    blob += b"".join(struct.pack("<3f", 0, 4 * (p[1] > 0), 0) for p in QUAD)  # the top corners go up by 4
+    views = [{"buffer": 0, "byteOffset": 0, "byteLength": 48}, {"buffer": 0, "byteOffset": 48, "byteLength": 48}]
+    accs = [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"}]
+
+    def top(**weights):
+        (m,) = read_glb(_keyed_glb(tmp_path / "k.glb", accs, views, blob, **weights))
+        return round(bounds([m])[1][1], 6)
+
+    assert top() == 2  # no weights: the plain shape
+    assert top(mesh_weights=[0.5]) == 4  # half the shape key: 2 + 0.5 * 4
+    assert top(mesh_weights=[0.5], node_weights=[1.0]) == 6  # the node's weights win over the mesh's
+    with pytest.raises(Horde3DError, match="shape key"):
+        read_glb(_keyed_glb(tmp_path / "s.glb", [accs[0], dict(accs[1], count=2)], views, blob, mesh_weights=[1.0]))
