@@ -85,7 +85,8 @@ class TelegramRelay:
             return target_of(m.group(1)), m.group(2).strip()
         if reply_to is not None:
             row = self.db.execute("SELECT target FROM sent WHERE message_id=?", (reply_to,)).fetchone()
-            return (row[0] if row else BOOK), text  # every bot message not sent here came from Book Writer Jarvis
+            # every bot message not sent here (or from a helper Jarvis no longer has) came from Book Writer Jarvis
+            return (row[0] if row and row[0] in NAMES else BOOK), text
         return self.current(), text
 
     # ---- inboxes -----------------------------------------------------------------------------------------

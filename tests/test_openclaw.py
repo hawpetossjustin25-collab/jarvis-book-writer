@@ -703,6 +703,8 @@ def test_relay_routes_openclaw_messages_switches_and_replies(tmp_path):
     assert relay.route("switch to book Jarvis") == ("switch", BOOK)
     relay.record(555, RELAY_OPENCLAW)
     assert relay.route("and tomorrow?", reply_to=555) == (RELAY_OPENCLAW, "and tomorrow?")
+    relay.record(556, "hermes")  # a helper this Jarvis no longer has
+    assert relay.route("still there?", reply_to=556) == (BOOK, "still there?")
     assert relay.listening(RELAY_OPENCLAW)
 
 
