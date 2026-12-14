@@ -445,7 +445,10 @@ def test_unavailable_says_why(tmp_path, monkeypatch):
     m, *_ = manager(tmp_path, monkeypatch, enabled=False)
     assert "turned off" in m.unavailable()
     m, *_ = manager(tmp_path, monkeypatch, enabled=False, client=FakeClient(True, True))
+    m.home.mkdir(parents=True, exist_ok=True)
+    (m.home / "jarvis-gateway.json").write_text(json.dumps({"pid": 99}))
     assert m.unavailable() is None  # started by hand: it still answers
+    (m.home / "jarvis-gateway.json").unlink()
     m, *_ = manager(tmp_path, monkeypatch)
     assert m.unavailable() is None
 
