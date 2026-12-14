@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from jarvis_books.assets3d import pins
+from jarvis_books.writer.pipeline import Cancelled
 
 WINDOWS = sys.platform.startswith("win")
 WORKER = Path(__file__).with_name("worker.py")
@@ -44,6 +45,11 @@ def run_app(cmd: list, **kw) -> subprocess.CompletedProcess:
     """studio_apps.proc.run (stopping the job stops the tool), imported late: studio_apps imports this module."""
     from jarvis_books.studio_apps.proc import run
     return run(cmd, **kw)
+
+
+def cancel_requested() -> bool:
+    from jarvis_books.studio_apps.proc import cancel_requested as stopped
+    return stopped()
 
 
 def _fetch(url: str, dest: Path, progress: Callable[[int], None]) -> str:
@@ -137,17 +143,24 @@ class AssetKit:
         last = [0.0]
 
         def tick(n: int) -> None:
+            if cancel_requested():
+                raise Cancelled(f"stopped while downloading {pin.name}")
             got[0] += n
             if time.monotonic() - last[0] > 2:
                 last[0] = time.monotonic()
                 progress(at, f"Downloading {pin.name}: {got[0] // 1_000_000} of {pin.size // 1_000_000} MB")
 
         progress(at, f"Downloading {pin.name} ({pin.size // 1_000_000} MB)")
+        if cancel_requested():
+            raise Cancelled(f"stopped before downloading {pin.name}")
         try:
             digest = self.fetch(pin.url, part, tick)
         except OSError as exc:
             part.unlink(missing_ok=True)
             raise AssetError(f"{pin.name} couldn't be downloaded ({type(exc).__name__})") from None
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
         if digest != pin.sha256:
             part.unlink(missing_ok=True)
             raise AssetError(f"the {pin.name} download didn't match its pinned SHA-256, so it wasn't used")

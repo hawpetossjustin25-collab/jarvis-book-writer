@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from jarvis_books.openclaw.games import STAGES
 from jarvis_books.studio_apps import CALLS, StudioApps
 from jarvis_books.studio_apps.api import GAME_CALLS, slug
 from jarvis_books.studio_apps.locate import find_app
+from jarvis_books.studio_apps.proc import cancelling
+from jarvis_books.writer.pipeline import Cancelled
 
 ASSET_CALLS = ("image_make", "model_from_image", "asset_make", "terrain_make")
 # real tools for the slow tests: a working sd-cli, the SDXS file, TripoSR (src/ + weights/) and its Python
@@ -154,6 +157,26 @@ def test_an_install_stopped_while_installing_packages_isnt_ready(tmp_path, downl
     assert kit.status()["3d_models"].startswith("not installed")
     AssetKit(tmp_path, runner=good, fetch=fetch).install()
     assert kit.models_ready()
+
+
+def test_stopping_the_install_stops_the_download_at_once(tmp_path, downloads):
+    fetch, fetched = downloads
+    stop = threading.Event()
+
+    def big(url, dest, tick):
+        fetched.append(url)
+        Path(dest).write_bytes(b"part")
+        for _ in range(1000):
+            if url == pins.SDXS.url and len(fetched) == 2:
+                stop.set()  # Justin presses Stop while the model downloads
+            tick(1 << 20)
+        raise AssertionError("the download went on after Stop")
+    kit = AssetKit(tmp_path, runner=pip_runner([]), fetch=lambda u, d, t: fetch(u, d, t) if u != pins.SDXS.url
+                   else big(u, d, t))
+    with cancelling(stop), pytest.raises(Cancelled, match="sdxs"):
+        kit.install()
+    assert fetched == [pins.SD_BUILDS[sys.platform.startswith("win")].url, pins.SDXS.url]
+    assert not list(kit.root.rglob("*.part")) and not kit.sdxs.exists()
 
 
 def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):
