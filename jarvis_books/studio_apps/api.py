@@ -218,7 +218,7 @@ class StudioApps:
     def image_make(self, prompt: str, path: str = "", kind: str = "picture", seed: int = -1) -> dict:
         out = self.path(path or f"art/ai/{slug(prompt)}_{kind}.png")
         result = self.assets().image(prompt, out, kind, int(seed))
-        self._log(kind, result["prompt"], [out], "stable-diffusion.cpp + SDXS-512")
+        self._log(kind, result["prompt"], [out], "SDXS-512 (diffusers)")
         return {**result, "picture": self._made(out)}
 
     def model_from_image(self, image: str, out: str = "", height: float = 2.0) -> dict:

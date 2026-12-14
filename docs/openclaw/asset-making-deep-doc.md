@@ -12,8 +12,8 @@ city or any asset; the pictures end up as 3D assets in Godot; every game is 3D.
 
 | Part | Choice | Licence | Why |
 |---|---|---|---|
-| Picture maker | stable-diffusion.cpp `master-1247-bb5af6a` (official CPU build for Windows) | MIT | one .exe, no Python, runs on a 2-core CPU without a graphics card |
-| Picture model | SDXS-512-DreamShaper (`akleine/sdxs-512`, one step) | openrail++ (selling games is allowed) | 11 s a 512x512 picture on 2 VM cores, 0.9 GB memory |
+| Picture maker | diffusers 0.33.1 in the kit's own Python (CPU PyTorch) | Apache-2.0 | no downloaded .exe for Windows to block; 3.2 s a 512x512 picture on 2 VM cores, 2.4 GB peak |
+| Picture model | SDXS-512-DreamShaper (`IDKiro/sdxs-512-dreamshaper` rev `76f72026`, one step, tiny VAE) | openrail++ (selling games is allowed) | 1.77 GB, 13 pinned files |
 | Picture to 3D | TripoSR (code commit `107cefdc`, weights `stabilityai/TripoSR`) | MIT | 40 s a model on 2 VM cores, 3.7 GB memory; vertex colours Godot uses as albedo |
 | ViT config | `facebook/dino-vitb16` config.json | Apache-2.0 | TripoSR reads it at start; pinned so nothing is fetched later |
 
@@ -22,7 +22,7 @@ tokens. TripoSR runs in its own Python environment (`assets3d\venv`, CPU PyTorch
 Its compiled `torchmcubes` and its `rembg` background remover are replaced by scikit-image's marching cubes and a
 plain-background flood fill in Jarvis's worker, so nothing needs a C++ compiler on Windows and nothing else is downloaded.
 
-Measured on the VM (2 cores pinned with taskset): picture 10.7 s, model 39.7 s. The laptop's i3-7100U is older; its
+Measured on the VM (2 cores pinned with taskset): picture 3.2 s, model 39.7 s. The laptop's i3-7100U is older; its
 times are not measured yet.
 
 ## Code structure
@@ -39,7 +39,7 @@ openclaw/games.py    every game is 3D; new stage "land, city and assets" that mu
 
 ## How the code is written
 
-- `AssetKit.image(prompt, out, kind)` runs `sd-cli` with an argument list (`-m sdxs --cfg-scale 1 --steps 1`).
+- `AssetKit.image(prompt, out, kind)` runs `worker.py image` in the venv (diffusers, one step, no guidance).
   `kind` sets the size, the prompt wrapping and tiling: `texture` (512x512, `--circular`, seamless ground),
   `sky` (1024x512, `--circularx`), `heightmap` (grayscale terrain), `object` (one object on a plain white
   background, ready for TripoSR), `picture`.
@@ -78,3 +78,14 @@ openclaw/games.py    every game is 3D; new stage "land, city and assets" that mu
   stone house with a red roof" into a 6 m tall coloured model (about 59,000 faces, 28 s, 3.7 GB peak) that Godot
   imports with vertex colours as albedo. Both run offline (`HF_HUB_OFFLINE=1`).
 - Not yet on the laptop: install time, picture and model times on the i3-7100U.
+
+## Change: pictures in the kit's own Python (no sd-cli.exe)
+
+The first laptop install downloaded everything, but every picture failed with `OSError: [WinError 4551] An
+Application Control policy has blocked this file`: Windows refused to start stable-diffusion.cpp's unsigned
+`sd-cli.exe`. Pictures now run in the same venv as TripoSR, through diffusers and the SDXS-512 DreamShaper weights in
+diffusers' layout (`assets3d\sdxs`). Tiling (`texture` both ways, `sky` left/right) comes from `worker.seamless`,
+which makes every padded convolution in the UNet and VAE wrap round the picture's edges, as `--circular` did.
+The next install removes the first kit's `sd\` and `models\` folders, and the old `installed.json` no longer counts for
+pictures (its `sdxs` entry must be the pinned revision). On the VM: 3.2 s a 512x512 picture on 2 cores (sd.cpp took
+10.7 s), 2.4 GB peak.
