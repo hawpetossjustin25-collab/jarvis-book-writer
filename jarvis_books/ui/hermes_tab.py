@@ -61,7 +61,7 @@ class HermesTab(QWidget):
         self.studio = studio
         self.hermes = studio.hermes
         self._busy = False
-        self._shown = -1
+        self._shown = None
         lay = QVBoxLayout(self)
         intro = QLabel("<h2>Hermes Agent</h2>Nous Research's agent, running on Ergo 1.0 only. Through the Jarvis "
                        "bridge it can use all of Jarvis's features, and Jarvis can hand it big jobs.")
@@ -135,8 +135,9 @@ class HermesTab(QWidget):
 
     def show_history(self) -> None:
         history = list(self.hermes.history)
-        if len(history) != self._shown:
-            self._shown = len(history)
+        shown = (len(history), id(history[-1]) if history else 0)  # the history drops old entries when full
+        if shown != self._shown:
+            self._shown = shown
             self.chat.setHtml(history_html(history))
             bar = self.chat.verticalScrollBar()
             bar.setValue(bar.maximum())

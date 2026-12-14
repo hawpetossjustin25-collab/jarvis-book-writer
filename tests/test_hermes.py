@@ -756,3 +756,29 @@ def test_tab_text():
                          {"who": "hermes", "channel": "tab", "text": "ok", "at": time.time()}])
     assert "&lt;b&gt;hi&lt;/b&gt;<br>there" in chat and "Telegram" in chat and "Hermes:" in chat
     assert "Nothing said" in history_html([])
+
+
+def test_tab_chat_keeps_showing_new_answers_when_the_history_is_full():
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
+    from collections import deque
+    from jarvis_books.ui.hermes_tab import HermesTab
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class Studio_:
+        hermes = type("H", (), {"history": deque(maxlen=3)})()
+        tools = None
+
+        def settings(self):
+            return {"hermes": "1", "hermes_full_control": "1"}
+
+    s = Studio_()
+    tab = HermesTab(s)
+    try:
+        for n in range(5):
+            s.hermes.history.append({"who": "hermes", "channel": "tab", "text": f"answer {n}", "at": time.time()})
+            tab.show_history()
+            assert f"answer {n}" in tab.chat.toPlainText()
+    finally:
+        tab.timer.stop()
+        tab.deleteLater()
+        app.processEvents()
