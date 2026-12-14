@@ -172,6 +172,9 @@ none. Each task (`agent_s_task`, System level) waits for one yes unless Full con
 /bin/bash code runner (Git Bash, else PowerShell), its Mac/Linux-only yes/no dialog, and the Win+D app switch.
 It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1-mini`, grounding
 `bytedance/ui-tars-1.5-7b`; settings `agent_s_model`, `agent_s_ground_model`). Tests: tests/test_agent_s.py.
+`switch_assistant` also takes `openclaw`: the chat then goes to `OpenClawManager.ask` (one session per chat channel)
+and voice is told to use `openclaw_task` (`OPENCLAW_NOTE`), until "back to Jarvis". Agent S can't think with Ergo:
+Ergo 1.0 answers `Model does not support Image modality` to a picture.
 
 ## Agent S, the Game Studio apps and self-fixing
 

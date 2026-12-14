@@ -62,9 +62,10 @@ and yes/no gate, to build a real game that opens and passes its checks.
       OpenClaw lists a game's scenes by name through the bridge.
 
 ### Stage 2: Godot 4.8 stable on the laptop
-- [ ] Download the official 4.8-stable win64 zip, check its SHA-512 from the release's checksum file, unpack it
-      into `GameDev\Tools\Godot\versions\4.8-stable`.
-- [ ] `locate.GLOBS` prefers stable over betas and release candidates. Test.
+- [x] Download the official 4.8-stable win64 zip, check its SHA-512 from the release's checksum file, unpack it
+      into `GameDev\Tools\Godot\versions\4.8-stable` (done on the laptop 2026-12-14: SHA-512 OK, `--version`
+      says `4.8.stable.official.6b1d9928d`).
+- [x] `locate.find_app` already picks the newest folder by name, and stable sorts above rc and beta. Tested.
 
 ### Stage 3: Krita and Material Maker can make things
 - [ ] `krita_run_code`: Krita Python run headless (System level, the same refusal list as Blender's code).
@@ -86,8 +87,9 @@ and yes/no gate, to build a real game that opens and passes its checks.
 - [ ] Tests: stage order, progress messages, a failed check sends that stage back.
 
 ### Stage 6: talk to OpenClaw on the laptop
-- [ ] `switch_assistant` accepts `openclaw`: typed and spoken chat goes to OpenClaw until "back to Jarvis".
-- [ ] Tests, like Agent S's switch.
+- [x] `switch_assistant` accepts `openclaw`: typed chat goes to OpenClaw (its own session per chat) until "back to
+      Jarvis"; a voice chat is told to pass the author's words to `openclaw_task`.
+- [x] Tests: switch and back, kept across a restart, OpenClaw problems said in the chat, yes/no answers.
 
 ### Stage 7: see the game
 - [ ] A screenshot of the running game after N seconds, plus the Horde3D check on every model.

@@ -13,7 +13,10 @@ import requests
 
 from conftest import hardware
 from fakes import FakeGemini
+from jarvis_books.assistant.chat import Assistant
 from jarvis_books.assistant.permissions import ALWAYS_ASK, OPENCLAW, PermissionGate
+from jarvis_books.assistant.tools import ToolBox
+from jarvis_books.jobs import JobManager
 from jarvis_books.openclaw import manager as mgr
 from jarvis_books.openclaw.bridge import MAX_RESULT_CHARS, JarvisBridge, bridge_token
 from jarvis_books.openclaw.manager import (OpenClawClient, OpenClawError, OpenClawManager, ergo_only, find_openclaw,
@@ -720,6 +723,49 @@ class FakeOpenClaw:
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
+
+
+@pytest.fixture
+def switch_box(library):
+    tools = ToolBox(library, writer=None, index=None, jobs=JobManager(library, workers=1), gate=PermissionGate(library))
+    tools.openclaw = FakeOpenClaw(answer="The game Cube Run is made and its check passed.")
+    return tools
+
+
+def test_typed_switch_hands_the_laptop_chat_to_openclaw_and_back(switch_box, library, engine):
+    from jarvis_books.assistant.agent_s_tools import OPENCLAW_NOTE, wants_jarvis, wants_openclaw
+    a = Assistant(engine, library, switch_box)
+    assert a.send("switch to OpenClaw").startswith("OpenClaw here")
+    assert switch_box.active_assistant() == "openclaw" and switch_box.relay_note() == OPENCLAW_NOTE
+    assert a.send("make me a small cube game") == "OpenClaw: The game Cube Run is made and its check passed."
+    assert switch_box.openclaw.asked == [("make me a small cube game", "chat")]
+    assert ToolBox(library, writer=None, index=None, jobs=switch_box.jobs,
+                   gate=switch_box.gate).active_assistant() == "openclaw"  # kept across a restart
+    assert a.send("switch back to Jarvis") == "Jarvis here again."
+    assert switch_box.active_assistant() == "jarvis" and switch_box.relay_note() == ""
+    for text in ("talk to open claw", "switch me to Open-Claw", "openclaw please"):
+        assert wants_openclaw(text) and not wants_jarvis(text)
+    assert not wants_openclaw("what is OpenClaw") and not wants_openclaw("have OpenClaw make a game")
+
+
+def test_openclaw_problems_are_said_in_the_chat(switch_box, library, engine):
+    a = Assistant(engine, library, switch_box)
+    switch_box.openclaw.why = "OpenClaw isn't installed yet"
+    assert a.send("talk to OpenClaw") == "OpenClaw can't take over: OpenClaw isn't installed yet"
+    assert switch_box.active_assistant() == "jarvis"
+    switch_box.openclaw.why = None
+    a.send("talk to OpenClaw")
+    switch_box.openclaw.answer = OpenClawError("OpenClaw didn't answer within 1800 seconds")
+    assert a.send("build it") == "OpenClaw couldn't answer: OpenClaw didn't answer within 1800 seconds"
+    assert switch_box.active_assistant() == "openclaw"
+
+
+def test_a_yes_while_openclaw_has_the_chat_answers_its_question(switch_box, library, engine):
+    a = Assistant(engine, library, switch_box)
+    a.send("switch to OpenClaw")
+    assert a.send("yes", decided={"approved": True}) == "OpenClaw: got your yes, carrying on."
+    assert a.send("no", decided={"approved": False}) == "OpenClaw: okay, I won't do that."
+    assert switch_box.openclaw.asked == []
 
 
 def openclaw_bridge(library, tmp_path, openclaw):

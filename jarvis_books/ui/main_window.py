@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import (QTableWidgetItem, QTableWidget, QCheckBox, QComboBo
                              QPlainTextEdit, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget,
                              QTextBrowser, QVBoxLayout, QWidget, QApplication)
 
-from jarvis_books.assistant.agent_s_tools import RELAY_NOTE
 from jarvis_books.assistant.chat import now_line
 from jarvis_books.assistant.permissions import LEVEL_LABELS, outcome_note
 from jarvis_books.assistant.tools import SPEEDS, step_speed
@@ -321,8 +320,9 @@ class MainWindow(QMainWindow):
             "written.\nBooks: " + \
             ", ".join(f"'{b.title}'" for b in books[:30]) + "\n" + now_line()
         system += self._voice_memory(("chat", "voice"), self.studio.tools.current_book_id)
-        if self.studio.tools.active_assistant() == "agent_s":
-            system += "\n\n" + RELAY_NOTE
+        note = self.studio.tools.relay_note()
+        if note:
+            system += "\n\n" + note
         return LiveSession(self.studio.client.live_url, self.studio.client.live_headers(), model, system,
                            self.studio.tools.declarations(),
                            lambda name, args: self.studio.tools.call(name, args, source="voice"),

@@ -60,6 +60,15 @@ def test_apps_are_found_by_env_then_known_folders(tmp_path, monkeypatch):
     monkeypatch.delenv("JARVIS_GODOT", raising=False)
     monkeypatch.setattr(shutil, "which", lambda n: None)
     assert find_app("godot", home) == str(exe)  # the console build prints test results
+    newest = None
+    for v in ("4.8-rc3", "4.8-stable", "4.8.1-stable"):  # the laptop keeps old builds beside new ones
+        newest = home / f"GameDev/Tools/Godot/versions/{v}/Godot_v{v}_win64_console.exe"
+        newest.parent.mkdir(parents=True)
+        newest.write_text("")
+        assert find_app("godot", home) == str(newest)
+    stable = home / "GameDev/Tools/Godot/versions/4.8-stable/Godot_v4.8-stable_win64_console.exe"
+    newest.unlink()
+    assert find_app("godot", home) == str(stable)  # a stable build wins over betas and release candidates
     other = tmp_path / "custom-godot"
     other.write_text("")
     monkeypatch.setenv("JARVIS_GODOT", str(other))
