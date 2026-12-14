@@ -227,6 +227,7 @@ class Studio:
         self.openclaw = OpenClawManager(self.home, self._ergo_key, self.openclaw_bridge,
                                     lambda: self.settings()["openclaw"] != "0")
         self.telegram.openclaw = self.openclaw
+        self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source="telegram")
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
         self.tools.openclaw_notify = self.war_tools.openclaw_notify = lambda text: self.telegram_relay.send_all(text, OPENCLAW)
         self.tools.planner = self.war_tools.planner = self.planner

@@ -328,6 +328,15 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
 - **RSI**: `manager.py` and `bridge.py` are protected in `.rsi.json`; a goal asks the RSI to make OpenClaw use Jarvis
   in fewer steps and tokens.
 
+## OpenClaw makes games
+
+`openclaw/games.py` (deep doc `docs/openclaw/game-making-deep-doc.md`): "make me a ... game" (`is_new_game`) to
+OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
+job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
+design, models, art, scenes) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
+(headless Godot) with up to `MAX_FIXES` fix turns. A change to a game ("make the snails faster") stays one normal
+turn. Tests: tests/test_openclaw_games.py (one real Godot check).
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,

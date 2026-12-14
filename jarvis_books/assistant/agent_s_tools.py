@@ -186,7 +186,13 @@ class AgentSTools:
         openclaw = getattr(self, "openclaw", None)
         if openclaw is None:
             return "OpenClaw isn't part of this Jarvis."
+        from jarvis_books.openclaw.games import is_new_game
         from jarvis_books.openclaw.manager import OpenClawError
+        if is_new_game(text):  # a whole game is built in stages, as a job, not in one turn
+            r = self.call("openclaw_make_game", {"idea": text}, source=source)
+            if r.get("needs_approval"):
+                return f"OpenClaw wants to: {r['asking']}. Yes or no?"
+            return "OpenClaw: " + (r.get("say") or r.get("error") or "Started.")
         try:
             return "OpenClaw: " + openclaw.ask(text, source)
         except OpenClawError as exc:

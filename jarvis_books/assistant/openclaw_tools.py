@@ -24,12 +24,16 @@ OPENCLAW_DECLARATIONS = [
     _decl("openclaw_task", "Hand a job to OpenClaw (the OpenClaw agent, running on Ergo 1.0 with full control "
           "of Jarvis's tools through the bridge). Good for long multi-step jobs. It runs in the background; OpenClaw's "
           "answer comes back in the job's result and on Telegram.", {"task": S}, ["task"]),
+    _decl("openclaw_make_game", "Have OpenClaw make a whole new game from an idea, in stages (design, Blender "
+          "models, colours and pictures, Godot scenes and scripts), in a new InsanePrime game folder. Jarvis then "
+          "opens it in headless Godot and has OpenClaw fix it until it opens. Each stage is reported on Telegram. "
+          "name is optional (made from the idea).", {"idea": S, "name": S}, ["idea"]),
     _decl("openclaw_setup", "Set up OpenClaw: install (OpenClaw's official Windows installer), start, stop, restart, "
           "or configure (rewrite its Ergo-only, no-fallback setup and the Jarvis bridge).",
           {"action": {"type": "STRING", "enum": list(SETUP_ACTIONS)}}, ["action"]),
 ]
 OPENCLAW_TOOLS = tuple(d["name"] for d in OPENCLAW_DECLARATIONS)
-OPENCLAW_WORDS = ("openclaw", "open claw", "hand it to", "hand off", "big job")
+OPENCLAW_WORDS = ("openclaw", "open claw", "hand it to", "hand off", "big job", "make a game", "new game")
 
 
 class OpenClawTools:
@@ -63,6 +67,32 @@ class OpenClawTools:
         notify = self.openclaw_notify
         sent = bool(notify and notify(f"Done: {task[:80]}\n\n{answer}"))
         return {"answer": answer, "sent_on_telegram": sent}
+
+    def _t_openclaw_make_game(self, idea: str, name: str = "") -> dict:
+        from jarvis_books.insaneprime.workspace import InsanePrimeError, check_name
+        from jarvis_books.openclaw.games import GameBuild, game_name
+        openclaw, hub = self._openclaw(), getattr(self, "insaneprime", None)
+        idea = (idea or "").strip()
+        if not idea:
+            return {"error": "say what the game should be"}
+        if hub is None:
+            return {"error": "InsanePrime isn't part of this Jarvis"}
+        why = openclaw.unavailable()
+        if why:
+            return {"error": why}
+        folder = hub.projects_folder()
+        taken = lambda n: (folder / n).exists()
+        try:
+            name = check_name(name) if (name or "").strip() else game_name(idea, taken)
+        except InsanePrimeError as exc:
+            return {"error": str(exc)}
+        if taken(name):
+            return {"error": f"there's already a game folder called {name!r}; pick another name"}
+        build = GameBuild(openclaw, hub, self.openclaw_notify or None)
+        job = self.jobs.submit("openclaw", f"OpenClaw makes the game {name}",
+                               lambda progress, cancel: build.run(idea, name, progress, cancel))
+        return {"started": True, "job_id": job.id, "game": name, "folder": str(folder / name),
+                "say": f"OpenClaw is making the game '{name}'. You'll hear after each stage."}
 
     def _t_openclaw_setup(self, action: str) -> dict:
         openclaw = self._openclaw()

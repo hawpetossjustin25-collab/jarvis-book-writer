@@ -80,11 +80,15 @@ and yes/no gate, to build a real game that opens and passes its checks.
 - [ ] Tests on the dumps' format and the search.
 
 ### Stage 5: the game recipe and stages
-- [ ] OpenClaw's workspace guide gets a short "make a game" recipe: design -> workspace -> models -> textures ->
-      scenes and scripts -> checks -> play-test -> fix.
-- [ ] Game builds run as a Tell Jarvis job split into stages, one OpenClaw turn per stage, with a progress message on
-      Telegram after each stage.
-- [ ] Tests: stage order, progress messages, a failed check sends that stage back.
+- [x] OpenClaw's workspace guide says every studio tool takes `game`, where models, scenes and scripts go, and to
+      read `studio_guide` before an unknown setting.
+- [x] `openclaw/games.py` `GameBuild`: Jarvis makes the InsanePrime workspace, then 4 OpenClaw turns in one session
+      per game (design, 3D models, colours and pictures, scenes and scripts), a Telegram message after each, then
+      Jarvis opens the game in headless Godot (`StudioHub.check_game`) and hands failures back up to 5 times.
+- [x] Tool `openclaw_make_game` (System, hidden from OpenClaw itself), started from Jarvis's chat, the laptop chat
+      while talking to OpenClaw ("make me a ... game") and Telegram ("OpenClaw make me a ... game").
+- [x] Tests: stage order and session, messages, fix rounds, giving up after 5, a failed stage, a real Godot check
+      that sends a broken script back and opens after the fix, the three ways to start.
 
 ### Stage 6: talk to OpenClaw on the laptop
 - [x] `switch_assistant` accepts `openclaw`: typed chat goes to OpenClaw (its own session per chat) until "back to
