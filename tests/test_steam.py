@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import sys
 import tarfile
 import time
 import zipfile
@@ -49,12 +50,15 @@ def test_steam_settings_are_kept_in_the_game_and_hold_no_password(tmp_path):
         load_app(tmp_path)
 
 
+WINDOWS = sys.platform.startswith("win")
+
+
 # ---- the build script
 def exported(tmp_path, exe=True):
     out = tmp_path / "export"
     (out / "data").mkdir(parents=True)
     if exe:
-        (out / 'Cube "Run".exe').write_bytes(b"MZ")
+        (out / "Cube Run.exe").write_bytes(b"MZ")
     (out / "data" / "level.pck").write_bytes(b"x")
     return out
 
@@ -65,18 +69,23 @@ def test_app_build_script_is_valves_format_and_sets_live_on_the_beta_branch_only
     assert text.splitlines()[:2] == ['"AppBuild"', "{"]
     assert '\t"AppID" "1000"' in text and '\t"SetLive" "testing"' in text
     assert '\t"Desc" "Cube Run first build"' in text
-    assert f'\t"ContentRoot" "{content.resolve()}"' in text
+    assert f'\t"ContentRoot" "{escaped(content.resolve())}"' in text
     assert '\t\t"1001"' in text and '"LocalPath" "*"' in text and '"recursive" "1"' in text
     assert text.count("{") == text.count("}")
     script = write_build_script(app(), content, tmp_path / "work", "x")
     assert script.name == "app_build_1000.vdf" and (tmp_path / "work" / "output").is_dir()
 
 
+def escaped(path) -> str:
+    return str(path).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def test_backslashes_and_quotes_in_paths_are_escaped(tmp_path):
-    weird = tmp_path / 'my "games"'
-    (weird).mkdir()
+    weird = tmp_path / ('my games' if WINDOWS else 'my "games"')  # Windows doesn't allow " in a file name
+    weird.mkdir()
     text = app_build_script(app(), weird, tmp_path, "d")
-    assert '\\"games\\"' in text
+    assert f'"ContentRoot" "{escaped(weird.resolve())}"' in text
+    assert ('\\\\' in text) if WINDOWS else ('\\"games\\"' in text)
 
 
 def test_an_export_with_no_exe_or_a_link_outside_is_refused(tmp_path):
@@ -84,11 +93,11 @@ def test_an_export_with_no_exe_or_a_link_outside_is_refused(tmp_path):
         check_content(tmp_path / "missing")
     with pytest.raises(SteamError, match="no .exe"):
         check_content(exported(tmp_path / "a", exe=False))
+    assert check_content(exported(tmp_path / "c")) == ["Cube Run.exe", "data/level.pck"]
     content = exported(tmp_path / "b")
-    (content / "secrets").symlink_to(tmp_path)
+    (content / "secrets").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(SteamError, match="links outside"):
         check_content(content)
-    assert check_content(exported(tmp_path / "c")) == ['Cube "Run".exe', "data/level.pck"]
 
 
 def test_build_log_gives_the_build_id_or_the_first_problem():
