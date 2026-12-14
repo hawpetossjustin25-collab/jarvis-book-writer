@@ -2,6 +2,7 @@
 pipeline. Jarvis's tools and Agent S (from a Python step) both go through `StudioApps.call`."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
+from jarvis_books.assets3d.kit import AssetError, AssetKit, record
 from jarvis_books.studio_apps.proc import run as run_app
 from jarvis_books.studio_apps.blender import BlenderControl, BlenderError
 from jarvis_books.studio_apps.godot import GodotControl, GodotError
@@ -25,7 +27,7 @@ APP_WORDS = {"godot": ("godot", "game engine", "scene", "gdscript", "game studio
              "material_maker": ("material maker", "texture", "material", "ptex")}
 BOOK_STEPS = ("read", "design", "build")
 RIGHTS = ("original", "licensed", "restricted", "needs_review")
-ERRORS = (GodotError, BlenderError, PaintError, Horde3DError, ValueError)
+ERRORS = (GodotError, BlenderError, PaintError, Horde3DError, AssetError, ValueError)
 
 
 class StudioError(Exception):
@@ -70,7 +72,8 @@ def agent_s_context(task: str, limit: int = 3500) -> str:
     lines = ["Jarvis Studio API: for these apps, prefer it over clicking. In a Python code step run:",
              "from jarvis_books.studio_apps.api import StudioApps; print(StudioApps().call(NAME, {ARGS}))",
              "Calls: " + "; ".join(f"{n}({', '.join(CALLS[n][1])})" for n in dict.fromkeys(calls)),
-             "Paths are relative to the game project; Godot paths start with res://."]
+             "Paths are relative to the game project; Godot paths start with res://. Add game=<an InsanePrime "
+             "game's name or folder> to work on that game instead of GameStudioFoundation."]
     for a in apps:
         lines.append(f"{LABELS[a]}: " + guide(a)["text"].replace("\n", " "))
     return "\n".join(lines)[:limit]
@@ -79,14 +82,50 @@ def agent_s_context(task: str, limit: int = 3500) -> str:
 class StudioApps:
     def __init__(self, home: Optional[Path] = None, python: str = sys.executable,
                  runner: Callable[..., subprocess.CompletedProcess] = run_app,
-                 books_root: Optional[Path] = None):
+                 books_root: Optional[Path] = None, games: Optional[Callable[[str], Path]] = None,
+                 chosen: Optional[Callable[[str], Optional[str]]] = None, kit: Optional[AssetKit] = None):
         self.home = Path(home) if home else None
         self.python = python
         self.runner = runner
         self.books_root = books_root
+        self.games = games  # an InsanePrime game's name -> its Godot project folder (set by the Studio)
+        self.chosen = chosen  # the program the author picked for an app in InsanePrime (set by the Studio)
+        self.kit = kit  # the free picture and 3D model maker (JarvisBooks\\assets3d)
+        self._game: Optional[Path] = None
+
+    def app(self, name: str) -> Optional[str]:
+        """The program the author chose in InsanePrime, else the one found on this computer."""
+        picked = self.chosen(name) if self.chosen is not None else None
+        return picked if picked and Path(picked).is_file() else find_app(name, self.home)
 
     # ---- where things are
+    def game_dir(self, game: str) -> Path:
+        """The Godot project of a game: a folder with project.godot, an InsanePrime workspace, or a game's name."""
+        from jarvis_books.insaneprime.workspace import PROJECT_FILE, InsanePrimeError, open_workspace  # it imports us
+        want = (game or "").strip()
+        p = Path(want).expanduser()
+        try:
+            if (p / "project.godot").is_file():
+                return p
+            if (p / PROJECT_FILE).is_file():
+                return open_workspace(p).game_dir
+            if self.games is None:
+                raise StudioError(f"no game folder {want!r} (it needs a project.godot)")
+            found = Path(self.games(want))
+        except InsanePrimeError as exc:
+            raise StudioError(str(exc)) from None
+        if not (found / "project.godot").is_file():
+            raise StudioError(f"the game {want!r} has no Godot project (project.godot)")
+        return found
+
+    def for_game(self, game: str) -> "StudioApps":
+        view = copy.copy(self)
+        view._game = self.game_dir(game)
+        return view
+
     def project(self) -> Path:
+        if self._game is not None:
+            return self._game
         p = find_project(self.home)
         if p is None:
             raise StudioError("the game project (GameStudioFoundation) wasn't found")
@@ -100,21 +139,22 @@ class StudioApps:
         return q if q.is_absolute() else self.project() / q
 
     def godot(self) -> GodotControl:
-        return GodotControl(find_app("godot", self.home), find_project(self.home))
+        return GodotControl(self.app("godot"), self._game or find_project(self.home))
 
     def blender(self) -> BlenderControl:
-        return BlenderControl(find_app("blender", self.home))
+        return BlenderControl(self.app("blender"))
 
     def krita(self) -> KritaControl:
-        return KritaControl(find_app("krita", self.home))
+        return KritaControl(self.app("krita"))
 
     def material_maker(self) -> MaterialMakerControl:
-        return MaterialMakerControl(find_app("material_maker", self.home))
+        return MaterialMakerControl(self.app("material_maker"))
 
     # ---- general
     def status(self) -> dict:
         inv = inventory(self.home)
         for a, v in inv["apps"].items():
+            v["path"] = self.app(a)
             v["ready"] = bool(v["path"])
             v["guide_topics"] = guide_topics(a)
         kit = find_horde3d(self.home)
@@ -142,7 +182,7 @@ class StudioApps:
         if app == "godot":
             return self.godot().open_editor()
         if app == "blender":
-            exe = find_app("blender", self.home)
+            exe = self.app("blender")
             if not exe:
                 raise StudioError("Blender wasn't found on this computer")
             subprocess.Popen([exe] + ([str(self.path(file))] if file else []), close_fds=True)
@@ -178,6 +218,60 @@ class StudioApps:
     def send_art_to_game(self, force: bool = False, size: int = 1024) -> dict:
         args = ["gsf_blender", "sync", "--size", str(int(size))] + (["--force"] if force else [])
         return self._tool("blender", args, 3600)
+
+    # ---- pictures and 3D assets made on this computer (free, offline)
+    def assets(self) -> AssetKit:
+        if self.kit is None:
+            from jarvis_books.paths import data_dir
+            self.kit = AssetKit(data_dir())
+        return self.kit
+
+    def _made(self, p: Path) -> str:
+        """res:// for a file inside the game project, else the full path."""
+        try:
+            return "res://" + Path(p).resolve().relative_to(self.project().resolve()).as_posix()
+        except ValueError:
+            return str(p)
+
+    def _log(self, made: str, prompt: str, files: list[Path], tool: str) -> None:
+        record(self.project(), made, prompt, [self._made(f) for f in files], tool)
+
+    def image_make(self, prompt: str, path: str = "", kind: str = "picture", seed: int = -1) -> dict:
+        out = self.path(path or f"art/ai/{slug(prompt)}_{kind}.png")
+        result = self.assets().image(prompt, out, kind, int(seed))
+        self._log(kind, result["prompt"], [out], "stable-diffusion.cpp + SDXS-512")
+        return {**result, "picture": self._made(out)}
+
+    def model_from_image(self, image: str, out: str = "", height: float = 2.0) -> dict:
+        src = self.path(image)
+        dest = self.path(out or f"models/{slug(src.stem)}.glb")
+        result = self.assets().model(src, dest, float(height))
+        self._log("3d model", f"from {self._made(src)}", [dest], "TripoSR")
+        return {**result, "out": self._made(dest)}
+
+    def asset_make(self, prompt: str, name: str = "", height: float = 2.0) -> dict:
+        """A 3D model from words: an object picture, then TripoSR, standing `height` metres tall."""
+        stem = slug(name or prompt)
+        picture = self.image_make(prompt, f"art/ai/{stem}.png", "object")
+        model = self.model_from_image(f"art/ai/{stem}.png", f"models/{stem}.glb", height)
+        return {"ok": True, "model": model["out"], "picture": picture["picture"], "faces": model.get("faces"),
+                "size_m": model.get("size_m")}
+
+    def terrain_make(self, prompt: str = "", out: str = "", size: float = 200.0, height: float = 20.0,
+                     heightmap: str = "", texture: str = "") -> dict:
+        """Land as one textured mesh: a heightmap and a seamless ground texture (made from `prompt` when not given)."""
+        if not (heightmap and texture) and not (prompt or "").strip():
+            raise StudioError("say what the land looks like (prompt), or give a heightmap and a texture")
+        dest = self.path(out or "models/terrain.glb")
+        stem = slug(Path(dest).stem)
+        if not heightmap:
+            heightmap = self.image_make(prompt, f"art/ai/{stem}_height.png", "heightmap")["picture"]
+        if not texture:
+            texture = self.image_make(prompt, f"art/ai/{stem}_ground.png", "texture")["picture"]
+        result = self.assets().terrain(self.path(heightmap), self.path(texture), dest, float(size), float(height))
+        self._log("terrain", prompt or f"{heightmap} + {texture}", [dest], "Jarvis terrain builder")
+        return {**result, "out": self._made(dest), "heightmap": self._made(self.path(heightmap)),
+                "texture": self._made(self.path(texture))}
 
     def _books_root(self) -> Path:
         if self.books_root:
@@ -234,14 +328,21 @@ class StudioApps:
             return {"ok": False, "error": f"unknown call {name!r}; one of {', '.join(CALLS)}"}
         fn, params = CALLS[name]
         args = dict(args or {})
-        unknown = sorted(set(args) - set(params))
+        unknown = sorted(set(args) - set(params) - ({"game"} if name in GAME_CALLS else set()))
         if unknown:
             return {"ok": False, "error": f"unknown argument(s) {', '.join(unknown)} for {name}"}
+        game = str(args.pop("game", "") or "").strip()
         try:
             refuse_catastrophic(name, args)
-            return fn(self, **args)
+            return fn(self.for_game(game) if game else self, **args)
         except (StudioError, *ERRORS) as exc:
             return {"ok": False, "error": str(exc)}
+
+
+def slug(text: str) -> str:
+    """A safe file name from words: 'Old stone house!' -> 'old_stone_house'."""
+    s = re.sub(r"[^a-z0-9]+", "_", (text or "").lower()).strip("_")[:40].strip("_")
+    return s or "asset"
 
 
 CODE_CALLS = ("godot_run_code", "godot_write_script", "blender_run_code")
@@ -300,7 +401,8 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
     "godot_set_setting": (lambda s, key, value: s.godot().set_setting(key, _value(value)), ("key", "value")),
     "godot_import": (lambda s: s.godot().import_assets(), ()),
     "godot_run_tests": (lambda s, filter="": s.godot().run_tests(filter), ("filter",)),
-    "godot_export": (lambda s, preset, out: s.godot().export(preset, str(s.path(out))), ("preset", "out")),
+    "godot_export": (lambda s, preset, out, debug=False: s.godot().export(preset, str(s.path(out)), bool(debug)),
+                     ("preset", "out", "debug")),
     "godot_list": (lambda s, kind="scenes": s.godot().list_files(kind), ("kind",)),
     "blender_run_code": (lambda s, code, blend="", save=False:
                          s.blender().run_python(code, str(s.path(blend)) if blend else None, bool(save)),
@@ -321,8 +423,23 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
                          ("force", "size")),
     "horde3d_check": (lambda s, model="": s.horde3d_check(model), ("model",)),
     "horde3d_install": (lambda s, zip, sha256: install_kit(zip, sha256), ("zip", "sha256")),
+    "assets_status": (lambda s: s.assets().status(), ()),
+    "assets_install": (lambda s: s.assets().install(), ()),
+    "image_make": (lambda s, prompt, path="", kind="picture", seed=-1: s.image_make(prompt, path, kind, seed),
+                   ("prompt", "path", "kind", "seed")),
+    "model_from_image": (lambda s, image, out="", height=2.0: s.model_from_image(image, out, height),
+                         ("image", "out", "height")),
+    "asset_make": (lambda s, prompt, name="", height=2.0: s.asset_make(prompt, name, height),
+                   ("prompt", "name", "height")),
+    "terrain_make": (lambda s, prompt="", out="", size=200.0, height=20.0, heightmap="", texture="":
+                     s.terrain_make(prompt, out, size, height, heightmap, texture),
+                     ("prompt", "out", "size", "height", "heightmap", "texture")),
     "finished_books": (lambda s: s.finished_books(), ()),
     "book_to_game": (lambda s, book, step="all", max_chapters=0, seed=1: s.book_to_game(book, step, max_chapters, seed),
                      ("book", "step", "max_chapters", "seed")),
     "book_rights": (lambda s, book, status, note="": s.book_rights(book, status, note), ("book", "status", "note")),
 }
+# calls that work on one game's files: they take an optional game (an InsanePrime game's name or folder)
+GAME_CALLS = frozenset(n for n in CALLS if n.startswith(("godot_", "blender_"))) | {
+    "studio_open", "krita_export", "material_maker_export", "image_make", "model_from_image", "asset_make",
+    "terrain_make"}

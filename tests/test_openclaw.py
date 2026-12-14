@@ -13,7 +13,10 @@ import requests
 
 from conftest import hardware
 from fakes import FakeGemini
+from jarvis_books.assistant.chat import Assistant
 from jarvis_books.assistant.permissions import ALWAYS_ASK, OPENCLAW, PermissionGate
+from jarvis_books.assistant.tools import ToolBox
+from jarvis_books.jobs import JobManager
 from jarvis_books.openclaw import manager as mgr
 from jarvis_books.openclaw.bridge import MAX_RESULT_CHARS, JarvisBridge, bridge_token
 from jarvis_books.openclaw.manager import (OpenClawClient, OpenClawError, OpenClawManager, ergo_only, find_openclaw,
@@ -722,6 +725,50 @@ class FakeOpenClaw:
         return self.answer
 
 
+@pytest.fixture
+def switch_box(library):
+    tools = ToolBox(library, writer=None, index=None, jobs=JobManager(library, workers=1), gate=PermissionGate(library))
+    tools.openclaw = FakeOpenClaw(answer="The game Cube Run is made and its check passed.")
+    return tools
+
+
+def test_typed_switch_hands_the_laptop_chat_to_openclaw_and_back(switch_box, library, engine):
+    from jarvis_books.assistant.agent_s_tools import OPENCLAW_NOTE, wants_jarvis, wants_openclaw
+    a = Assistant(engine, library, switch_box)
+    assert a.send("switch to OpenClaw").startswith("Zubzero Studio here")
+    assert switch_box.active_assistant() == "openclaw" and switch_box.relay_note() == OPENCLAW_NOTE
+    assert "openclaw_make_game" in OPENCLAW_NOTE  # a whole new game is built in stages, not one turn
+    assert a.send("add a jump button to Cube Run") == "Zubzero Studio: The game Cube Run is made and its check passed."
+    assert switch_box.openclaw.asked == [("add a jump button to Cube Run", "chat")]
+    assert ToolBox(library, writer=None, index=None, jobs=switch_box.jobs,
+                   gate=switch_box.gate).active_assistant() == "openclaw"  # kept across a restart
+    assert a.send("switch back to Jarvis") == "Jarvis here again."
+    assert switch_box.active_assistant() == "jarvis" and switch_box.relay_note() == ""
+    for text in ("talk to open claw", "switch me to Open-Claw", "openclaw please"):
+        assert wants_openclaw(text) and not wants_jarvis(text)
+    assert not wants_openclaw("what is OpenClaw") and not wants_openclaw("have OpenClaw make a game")
+
+
+def test_openclaw_problems_are_said_in_the_chat(switch_box, library, engine):
+    a = Assistant(engine, library, switch_box)
+    switch_box.openclaw.why = "OpenClaw isn't installed yet"
+    assert a.send("talk to OpenClaw") == "Zubzero Studio can't take over: OpenClaw isn't installed yet"
+    assert switch_box.active_assistant() == "jarvis"
+    switch_box.openclaw.why = None
+    a.send("talk to OpenClaw")
+    switch_box.openclaw.answer = OpenClawError("OpenClaw didn't answer within 1800 seconds")
+    assert a.send("build it") == "Zubzero Studio couldn't answer: OpenClaw didn't answer within 1800 seconds"
+    assert switch_box.active_assistant() == "openclaw"
+
+
+def test_a_yes_while_openclaw_has_the_chat_answers_its_question(switch_box, library, engine):
+    a = Assistant(engine, library, switch_box)
+    a.send("switch to OpenClaw")
+    assert a.send("yes", decided={"approved": True}) == "Zubzero Studio: got your yes, carrying on."
+    assert a.send("no", decided={"approved": False}) == "Zubzero Studio: okay, I won't do that."
+    assert switch_box.openclaw.asked == []
+
+
 def openclaw_bridge(library, tmp_path, openclaw):
     relay = TelegramRelay(tmp_path)
     b, api, gate = paired(library, relay=relay)
@@ -735,7 +782,7 @@ def test_telegram_openclaw_message_goes_to_openclaw_and_the_answer_comes_back(li
     b.handle(api, msg("OpenClaw plan my week", uid=5))
     b.openclaw_thread.join(5)
     assert openclaw.asked == [("plan my week", "telegram")]
-    assert api.texts() == ["[OpenClaw] Done, Justin."] and api.edits[0]["text"] == "[OpenClaw] Done, Justin."
+    assert api.texts() == ["[Zubzero Studio] Done, Justin."] and api.edits[0]["text"] == "[Zubzero Studio] Done, Justin."
     assert "typing" in api.actions
     first = api.sent[0]["message_id"]
     assert relay.route("more please", reply_to=first) == (RELAY_OPENCLAW, "more please")
@@ -748,7 +795,7 @@ def test_telegram_long_openclaw_answers_are_split_and_errors_are_plain(library, 
     b.handle(api, msg("OpenClaw write a lot", uid=6))
     b.openclaw_thread.join(5)
     shown = api.texts()
-    assert len(shown) >= 3 and all(len(t) <= MESSAGE_LIMIT for t in shown) and shown[0].startswith("[OpenClaw]")
+    assert len(shown) >= 3 and all(len(t) <= MESSAGE_LIMIT for t in shown) and shown[0].startswith("[Zubzero Studio]")
     for m in api.sent:
         assert relay.route("ok", reply_to=m["message_id"])[0] == RELAY_OPENCLAW
     api.sent.clear()
@@ -756,7 +803,7 @@ def test_telegram_long_openclaw_answers_are_split_and_errors_are_plain(library, 
     openclaw.answer = OpenClawError("OpenClaw took too long to answer")
     b.handle(api, msg("OpenClaw again", uid=7))
     b.openclaw_thread.join(5)
-    assert api.texts() == ["[OpenClaw] I couldn't do that: OpenClaw took too long to answer"]
+    assert api.texts() == ["[Zubzero Studio] I couldn't do that: OpenClaw took too long to answer"]
     api.sent.clear()
     api.edits.clear()
     openclaw.answer = RuntimeError("boom")
@@ -769,10 +816,10 @@ def test_telegram_openclaw_unavailable_or_missing_says_so_without_asking(library
     openclaw = FakeOpenClaw(why="OpenClaw isn't installed yet.")
     b, api, _ = openclaw_bridge(library, tmp_path, openclaw)
     b.handle(api, msg("OpenClaw hello", uid=9))
-    assert api.texts() == ["[OpenClaw] OpenClaw isn't installed yet."] and openclaw.asked == []
+    assert api.texts() == ["[Zubzero Studio] OpenClaw isn't installed yet."] and openclaw.asked == []
     b.openclaw = None
     b.handle(api, msg("OpenClaw hello", uid=10))
-    assert api.texts()[-1] == "[OpenClaw] OpenClaw isn't part of this Jarvis."
+    assert api.texts()[-1] == "[Zubzero Studio] Zubzero Studio isn't part of this Jarvis."
 
 
 def test_telegram_openclaw_only_for_the_owner(library, tmp_path):
@@ -794,7 +841,7 @@ def test_telegram_voice_note_for_openclaw(library, tmp_path):
     assert b.voice_turn(api, 5551234, note) is None
     b.openclaw_thread.join(5)
     assert openclaw.asked == [("check my email", "telegram")]
-    assert api.texts()[0] == "You said: OpenClaw check my email" and api.texts()[-1] == "[OpenClaw] Done, Justin."
+    assert api.texts()[0] == "You said: OpenClaw check my email" and api.texts()[-1] == "[Zubzero Studio] Done, Justin."
     Voice.hear = lambda self, audio, mime: "and tomorrow?"
     reply = {"update_id": 30, "message": {"message_id": 30, "date": 1_000_000, "chat": {"id": 5551234, "type": "private"},
                                           "from": {"id": 5551234}, "voice": note,
@@ -848,6 +895,28 @@ def test_openclaw_reaches_real_jarvis_tools_through_the_bridge(studio):
     assert not s.openclaw_bridge.running
 
 
+def test_openclaw_works_on_an_insaneprime_game_by_its_name(studio, tmp_path, monkeypatch):
+    s = studio
+    godot = tmp_path / "godot"
+    godot.write_text("")
+    monkeypatch.setenv("JARVIS_GODOT", str(godot))
+    monkeypatch.delenv("JARVIS_GAME_PROJECT", raising=False)
+    s.insaneprime.create("Cube Run", parent=str(tmp_path / "games"))
+    s.openclaw_bridge.requested_port = 0
+    assert s.openclaw_bridge.start()
+    token = bridge_token(s.home)
+    found, _ = tool_json(rpc(s.openclaw_bridge, "tools/call", {"name": "jarvis_find_tools",
+                                                             "arguments": {"query": "godot scenes list"}}, token=token))
+    listing = next(t for t in found["tools"] if t["name"] == "godot_list")
+    assert "game" in json.dumps(listing)
+    scenes, err = tool_json(rpc(s.openclaw_bridge, "tools/call", {"name": "jarvis_use", "arguments": {
+        "tool": "godot_list", "arguments": {"kind": "scenes", "game": "cube run"}}}, token=token))
+    assert not err and scenes["files"] == ["res://scenes/main.tscn"], scenes
+    missing, _ = tool_json(rpc(s.openclaw_bridge, "tools/call", {"name": "jarvis_use", "arguments": {
+        "tool": "godot_list", "arguments": {"game": "Space Opera"}}}, token=token))
+    assert "no game called 'Space Opera'" in json.dumps(missing) and "Cube Run" in json.dumps(missing)
+
+
 def test_jarvis_hands_a_job_to_openclaw_and_sets_it_up(studio):
     s = studio
     openclaw = FakeOpenClaw(answer="All three chapters are outlined.")
@@ -888,14 +957,14 @@ def test_tab_text():
             "model": "us.amazon.ergo-1.0 (Ergo 1.0, no fallback)", "ergo_key": True, "error": "",
             "bridge": {"running": True, "calls": 3, "error": ""}}
     text = status_html(base)
-    assert "OpenClaw is running" in text and "3 call(s)" in text and "Telegram" in text
+    assert "Zubzero Studio is running" in text and "3 call(s)" in text and "Telegram" in text
     assert "isn't installed" in status_html({**base, "installed": False, "running": False})
     assert "Installing" in status_html({**base, "installing": True})
     off = status_html({**base, "running": False, "ergo_key": False, "error": "<boom>"})
     assert "stopped" in off and "No Ergo key" in off and "&lt;boom&gt;" in off
     chat = history_html([{"who": "you", "channel": "telegram", "text": "<b>hi</b>\nthere", "at": time.time()},
                          {"who": "openclaw", "channel": "tab", "text": "ok", "at": time.time()}])
-    assert "&lt;b&gt;hi&lt;/b&gt;<br>there" in chat and "Telegram" in chat and "OpenClaw:" in chat
+    assert "&lt;b&gt;hi&lt;/b&gt;<br>there" in chat and "Telegram" in chat and "Zubzero Studio:" in chat
     assert "Nothing said" in history_html([])
 
 
@@ -944,8 +1013,8 @@ def test_relay_sends_long_openclaw_answers_whole(tmp_path):
     words = [f"w{i}" for i in range(2500)]
     assert relay.send_all(" ".join(words), RELAY_OPENCLAW)
     sent = relay.bridge.texts
-    assert len(sent) > 1 and all(len(t) <= MAX_TEXT and t.startswith("[OpenClaw]") for t in sent)
-    assert " ".join(t.removeprefix("[OpenClaw] ") for t in sent).split() == words
+    assert len(sent) > 1 and all(len(t) <= MAX_TEXT and t.startswith("[Zubzero Studio]") for t in sent)
+    assert " ".join(t.removeprefix("[Zubzero Studio] ") for t in sent).split() == words
     assert all(relay.route("ok", reply_to=n)[0] == RELAY_OPENCLAW for n in range(1, len(sent) + 1))
 
 
@@ -959,16 +1028,16 @@ def test_openclaw_questions_reach_telegram_with_buttons_and_the_answer_runs_it(l
     req = b.gate.request("write_file", {"path": "a.txt"}, "write a.txt", lambda: done.append(1) or {"ok": True},
                          source=OPENCLAW)
     asked = api.sent[-1]
-    assert asked["text"] == "[OpenClaw] wants to: write a.txt. Allow it?" and asked["buttons"]["inline_keyboard"]
+    assert asked["text"] == "[Zubzero Studio] wants to: write a.txt. Allow it?" and asked["buttons"]["inline_keyboard"]
     b.handle(api, press(f"gate:{req.id}:yes", message_id=asked["message_id"], uid=40))
-    assert done == [1] and api.sent[-1]["text"] == "[OpenClaw] You said yes, so Jarvis did it: write a.txt"
+    assert done == [1] and api.sent[-1]["text"] == "[Zubzero Studio] You said yes, so Jarvis did it: write a.txt"
     req = b.gate.request("write_file", {"path": "x.txt"}, "write x.txt", lambda: {"error": "disk is full"},
                          source=OPENCLAW)
     b.handle(api, press(f"gate:{req.id}:yes", message_id=api.sent[-1]["message_id"], uid=42))
-    assert api.sent[-1]["text"] == "[OpenClaw] You said yes, but it failed: disk is full"
+    assert api.sent[-1]["text"] == "[Zubzero Studio] You said yes, but it failed: disk is full"
     req = b.gate.request("write_file", {"path": "b.txt"}, "write b.txt", lambda: done.append(2) or {}, source=OPENCLAW)
     b.handle(api, press(f"gate:{req.id}:no", message_id=api.sent[-1]["message_id"], uid=41))
-    assert done == [1] and api.sent[-1]["text"] == "[OpenClaw] You said no, so it wasn't done: write b.txt"
+    assert done == [1] and api.sent[-1]["text"] == "[Zubzero Studio] You said no, so it wasn't done: write b.txt"
     sent = len(api.sent)
     b.gate.request("write_file", {"path": "c.txt"}, "write c.txt", lambda: {}, source="ai")
     assert len(api.sent) == sent  # Jarvis's own questions come with his Telegram turn, as before
@@ -1005,8 +1074,8 @@ def test_typing_yes_or_no_settles_openclaw_questions(library, tmp_path, monkeypa
     b.openclaw_thread.join(5)
     assert done == [] and b.gate.pending is not None and len(openclaw.asked) == 2
     b.handle(api, text("yes go ahead", 50, reply_to=api.sent[0]["message_id"]))
-    assert done == [1] and api.sent[-1]["text"] == "[OpenClaw] You said yes, so Jarvis did it: write a.txt"
+    assert done == [1] and api.sent[-1]["text"] == "[Zubzero Studio] You said yes, so Jarvis did it: write a.txt"
     b.gate.request("write_file", {"path": "b.txt"}, "write b.txt", lambda: done.append(2) or {}, source=OPENCLAW)
     b.handle(api, text("no", 51))
-    assert done == [1] and api.sent[-1]["text"] == "[OpenClaw] You said no, so it wasn't done: write b.txt"
+    assert done == [1] and api.sent[-1]["text"] == "[Zubzero Studio] You said no, so it wasn't done: write b.txt"
     assert len(openclaw.asked) == 2 and b.gate.pending is None

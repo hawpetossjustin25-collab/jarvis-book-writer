@@ -9,6 +9,7 @@ from typing import Optional
 
 from jarvis_books.agent_s import AgentSConfig, AgentSSession
 from jarvis_books.studio_apps import StudioApps
+from jarvis_books.assets3d.kit import AssetKit
 from jarvis_books.scout import GitHubScout, PartsCatalog, ScoutClock
 from jarvis_books.betting import BettingStore, Feeds, Simulator, Tracker, TrackerClock
 from jarvis_books.betting.feeds import ODDS_KEY_NAME
@@ -25,7 +26,7 @@ from jarvis_books.computer.files import Computer
 from jarvis_books.computer.terminal import Terminal
 from jarvis_books.computer.web import Web
 from jarvis_books.assistant import Assistant, ToolBox
-from jarvis_books.assistant.permissions import PermissionGate, level_of
+from jarvis_books.assistant.permissions import OPENCLAW as GATE_OPENCLAW, PermissionGate, level_of
 from jarvis_books.audio import Narrator
 from jarvis_books.audio.script import VoiceDirector
 from jarvis_books.audio.export import export_audiobook
@@ -227,7 +228,10 @@ class Studio:
         self.openclaw = OpenClawManager(self.home, self._ergo_key, self.openclaw_bridge,
                                     lambda: self.settings()["openclaw"] != "0")
         self.telegram.openclaw = self.openclaw
+        self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source=GATE_OPENCLAW)
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
+        from jarvis_books.steam.steamcmd import SteamCmd
+        self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
         self.tools.openclaw_notify = self.war_tools.openclaw_notify = lambda text: self.telegram_relay.send_all(text, OPENCLAW)
         self.tools.planner = self.war_tools.planner = self.planner
         self.phone = PhoneServer(self.library, self.phone_assistant, self.gate, voice=self.voice_notes)
@@ -290,7 +294,9 @@ class Studio:
         self.agent_s = AgentSSession(self.home / "agent_s",
                                      lambda: AgentSConfig.from_pool(self.keypool, self.settings()))
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
-        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps()
+        self.tools.studio_apps = self.war_tools.studio_apps = StudioApps(
+            games=lambda game: self.insaneprime.find_project(game).game_dir,
+            chosen=lambda app: self.insaneprime.settings()["tools"].get(app), kit=AssetKit(self.home))
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
         self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate

@@ -204,6 +204,7 @@ class TelegramBridge:
         self.relay = relay  # TelegramRelay: "game ..." and "wc ..." messages go to the games and Worldcraft
         self.openclaw = None  # OpenClawManager, set by the Studio: "OpenClaw ..." messages go to OpenClaw
         self.openclaw_thread: Optional[threading.Thread] = None
+        self.make_game: Optional[Callable[[str], dict]] = None  # starts openclaw_make_game, set by the Studio
         self.load_key, self.api_factory, self.clock = load_key, api_factory, clock
         self.edit_every_s, self.poll_s = edit_every_s, poll_s
         self.bot_name: Optional[str] = None
@@ -390,9 +391,18 @@ class TelegramBridge:
     def _to_openclaw(self, api: TelegramAPI, chat_id: int, text: str) -> None:
         """OpenClaw can take minutes, so it answers on its own thread and the poll loop carries on."""
         openclaw = self.openclaw
-        why = "OpenClaw isn't part of this Jarvis." if openclaw is None else openclaw.unavailable()
+        why = f"{RELAY_NAMES[OPENCLAW]} isn't part of this Jarvis." if openclaw is None else openclaw.unavailable()
         if why:
             self._openclaw_record(api.send_message(chat_id, f"[{RELAY_NAMES[OPENCLAW]}] {why}"))
+            return
+        from jarvis_books.openclaw.games import is_new_game
+        if self.make_game is not None and is_new_game(text):  # built in stages, each stage reported here
+            r = self.make_game(text)
+            if r.get("needs_approval") and (self._openclaw_ask or (None,))[0] == r.get("request_id"):
+                return  # the question with its Yes/No buttons is already on Telegram
+            say = (f"I'll start once you say yes to: {r['asking']}" if r.get("needs_approval")
+                   else r.get("say") or r.get("error") or "Started.")
+            self._openclaw_record(api.send_message(chat_id, f"[{RELAY_NAMES[OPENCLAW]}] {say}"))
             return
         self.openclaw_thread = threading.Thread(target=self._openclaw_turn, args=(chat_id, text),
                                               name="jarvis-telegram-openclaw", daemon=True)
