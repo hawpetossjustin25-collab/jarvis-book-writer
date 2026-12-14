@@ -829,7 +829,6 @@ def test_hermes_questions_reach_telegram_with_buttons_and_the_answer_runs_it(lib
                          source=HERMES)
     asked = api.sent[-1]
     assert asked["text"] == "[Hermes] wants to: write a.txt. Allow it?" and asked["buttons"]["inline_keyboard"]
-    assert relay.route("why?", reply_to=asked["message_id"])[0] == RELAY_HERMES
     b.handle(api, press(f"gate:{req.id}:yes", message_id=asked["message_id"], uid=40))
     assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said yes, so Jarvis did it: write a.txt"
     req = b.gate.request("write_file", {"path": "x.txt"}, "write x.txt", lambda: {"error": "disk is full"},
@@ -852,3 +851,26 @@ def test_a_long_hermes_question_fits_one_telegram_message_with_its_buttons(libra
     asked = api.sent[-1]
     assert len(asked["text"]) <= 4096 and asked["buttons"]["inline_keyboard"]
     assert "the rest is in the Jarvis window" in asked["text"]
+
+
+def test_typing_yes_or_no_settles_hermes_questions(library, tmp_path, monkeypatch):
+    from jarvis_books.telegram import TelegramBridge
+    hermes = FakeHermes()
+    b, api, relay = hermes_bridge(library, tmp_path, hermes)
+    monkeypatch.setattr(TelegramBridge, "running", property(lambda self: True))
+
+    def text(words, n, reply_to=None):
+        m = {"message_id": n, "date": time.time(), "chat": {"id": 5551234, "type": "private"},
+             "from": {"id": 5551234}, "text": words}
+        if reply_to:
+            m["reply_to_message"] = {"message_id": reply_to}
+        return {"update_id": n, "message": m}
+
+    done = []
+    b.gate.request("write_file", {"path": "a.txt"}, "write a.txt", lambda: done.append(1) or {}, source=HERMES)
+    b.handle(api, text("yes please go ahead and write it now", 50, reply_to=api.sent[-1]["message_id"]))
+    assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said yes, so Jarvis did it: write a.txt"
+    b.gate.request("write_file", {"path": "b.txt"}, "write b.txt", lambda: done.append(2) or {}, source=HERMES)
+    b.handle(api, text("no", 51))
+    assert done == [1] and api.sent[-1]["text"] == "[Hermes] You said no, so it wasn't done: write b.txt"
+    assert hermes.asked == [] and b.gate.pending is None

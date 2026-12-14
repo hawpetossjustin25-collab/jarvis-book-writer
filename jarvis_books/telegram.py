@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 import requests
 
+from jarvis_books.assistant.permissions import heard_answer
 from jarvis_books.keystore import unseal, write_sealed
 from jarvis_books.voice.notes import MAX_NOTE_BYTES, HearingError
 
@@ -212,6 +213,7 @@ class TelegramBridge:
         self._lock = threading.Lock()
         self._turn_thread: Optional[int] = None
         self._asked = None
+        self._hermes_ask: Optional[tuple[int, int]] = None  # (request id, Telegram message id) of Hermes's question
         gate.subscribe(self._on_gate)
         if planner is not None:
             planner.subscribe(self._on_planner)
@@ -336,6 +338,8 @@ class TelegramBridge:
             what = f"\"{short}\"" if text else "a voice note"
             api.send_message(chat_id, f"I was closed when you sent {what}. Send it again if you still want it.")
             return
+        if text and self._hermes_answer(api, owner, text, (msg.get("reply_to_message") or {}).get("message_id")):
+            return
         if text and self.relay is not None:
             text = self._relay(api, chat_id, owner, text, (msg.get("reply_to_message") or {}).get("message_id"),
                                msg.get("date"))
@@ -345,6 +349,20 @@ class TelegramBridge:
             self.turn(api, chat_id, text)
         else:
             self.voice_turn(api, chat_id, note, (msg.get("reply_to_message") or {}).get("message_id"))
+
+    def _hermes_answer(self, api: TelegramAPI, owner: int, text: str, reply_to: Optional[int]) -> bool:
+        """A typed yes/no settles Hermes's open question: a reply to it, or a short yes/no on its own."""
+        pending, asked = self.gate.pending, self._hermes_ask
+        if pending is None or pending.source != HERMES or asked is None or asked[0] != pending.id:
+            return False
+        decision = heard_answer(text)
+        if decision is None or (reply_to != asked[1] and len(text.split()) > 4):
+            return False
+        outcome = self.gate.answer(decision, pending.id, via="telegram")
+        if outcome is None:
+            return False
+        self._hermes_record(api.send_message(owner, hermes_settled(outcome)))
+        return True
 
     def _relay(self, api: TelegramAPI, chat_id: int, owner: int, text: str, reply_to: Optional[int] = None,
                date: Optional[float] = None) -> Optional[str]:
@@ -576,7 +594,7 @@ class TelegramBridge:
                 what = what[:ASK_ROOM] + "... (the rest is in the Jarvis window)"
             sent = self.send_owner(f"[{RELAY_NAMES[HERMES]}] wants to: {what}. Allow it?", buttons_for(request.id))
             if sent:
-                self.relay is not None and self.relay.record(sent, HERMES)
+                self._hermes_ask = (request.id, sent)
 
     def _on_planner(self, event: str, payload) -> None:
         if event == "ringing" and payload is not None:
