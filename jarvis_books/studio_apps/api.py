@@ -216,7 +216,7 @@ class StudioApps:
         record(self.project(), made, prompt, [self._made(f) for f in files], tool)
 
     def image_make(self, prompt: str, path: str = "", kind: str = "picture", seed: int = -1) -> dict:
-        out = self.path(path or f"art/ai/{slug(prompt)}.png")
+        out = self.path(path or f"art/ai/{slug(prompt)}_{kind}.png")
         result = self.assets().image(prompt, out, kind, int(seed))
         self._log(kind, result["prompt"], [out], "stable-diffusion.cpp + SDXS-512")
         return {**result, "picture": self._made(out)}

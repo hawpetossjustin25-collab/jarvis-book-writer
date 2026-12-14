@@ -281,6 +281,13 @@ def test_terrain_make_makes_its_own_heightmap_and_ground_texture(tmp_path, game)
     assert [c[2] for c in calls] == ["terrain"]  # given pictures are used, nothing new is drawn
 
 
+def test_pictures_of_one_prompt_in_different_kinds_get_their_own_files(tmp_path, game):
+    studio = StudioApps(kit=ready_kit(tmp_path, []))
+    sky = studio.call("image_make", {"game": str(game), "prompt": "stormy dusk", "kind": "sky"})
+    tex = studio.call("image_make", {"game": str(game), "prompt": "stormy dusk", "kind": "texture"})
+    assert (sky["picture"], tex["picture"]) == ("res://art/ai/stormy_dusk_sky.png", "res://art/ai/stormy_dusk_texture.png")
+
+
 def test_image_make_without_the_kit_installed_says_how_to_install(tmp_path, game):
     studio = StudioApps(kit=AssetKit(tmp_path / "empty"))
     out = studio.call("image_make", {"game": str(game), "prompt": "a sky", "kind": "sky"})
