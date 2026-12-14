@@ -74,6 +74,13 @@ tests/          pytest suite (fake Gemini in tests/fakes.py, runs offline)
 - **Qwen3-4B** on the laptop: the researcher's default brain, and it writes upgrades after Gemini has been out for
   2 hours (`FALLBACK_AFTER_S` in `upgrade.py`).
 - **LFM3** on the laptop: last-resort backup.
+- **Amazon Ergo 1.0** (`llm/ergo.py`, paid per token, Justin's Bedrock API key sealed as `ergo.key`, or
+  `AWS_BEARER_TOKEN_BEDROCK`): Bedrock's OpenAI-style endpoint in **us-east-2 only** (his AWS organization's policy
+  refuses bearer keys in other regions), model `us.amazon.ergo-1.0`, tools and JSON work, `/models` is 404. Context is
+  at least 1M tokens; requests use a fifth and halve on "context window". It answers only when picked (brain `ergo`,
+  research_brain `ergo`) and then alone: it is never anyone's automatic stand-in and nothing stands in for it (Justin:
+  no automatic fallback). 2 a Million thinks with only Ergo whenever the key is saved (`Researcher.think_ergo_first`);
+  a round Ergo can't answer fails and is retried later. Tests: tests/test_ergo.py.
 
 ## Done and tested on the laptop
 
@@ -98,6 +105,15 @@ and a speaker whose queued sound stops playing (after sleep), and the researcher
 voice chat is open (`Studio.talking`): on the 2-core laptop the local model starves the microphone. `autostart.py` writes the per-user Run key (`JarvisVoice`): pythonw runs `jarvis_books_voice.pyw` in the app
 folder, which starts `--background` (no admin; a file keeps the entry under Windows' 260-character limit). Only the
 real app changes it, never tests. Install scripts stop Jarvis by matching `*jarvis_books*`. Tests: tests/test_voice_helper.py.
+
+Freezes on the laptop: every Ollama call goes through `OllamaClient` (`llm/local.py`). It refuses to load a model
+that doesn't fit in the RAM and commit (RAM + page file) free right now plus `LOAD_HEADROOM` (kind `unavailable`;
+a model already in memory keeps answering), and `RunnerPriority` puts Ollama's server and runners below normal
+priority (Jarvis also starts Ollama that way): on the 2-core laptop a runner at normal priority paging memory
+stalled the whole computer for 25-60 s. `watchdog.py` says when all of Jarvis was paused, not just the window,
+and logs slow Python garbage collections. The mic watchdog reads sound waiting unread, ignores checks that ran
+late and backs off on a quiet mic instead of reopening it every few seconds. Tests: tests/test_ollama_memory.py,
+tests/test_watchdog.py.
 
 ## InsanePrime (game studio tab)
 
@@ -223,6 +239,51 @@ answered right. The window's categories are `ui/category_bar.py` CategoryBar: bu
 wrap further when narrow, driving the QTabWidget whose own one-line bar is hidden. Tests: tests/test_tutor.py,
 tests/test_gui.py.
 
+## 2 a Million
+
+`jarvis_books/million/` + `ui/million_tab.py` (tab "2 a Million") + `assistant/million_tools.py` (`million_*`; the
+NEXUS bot on Telegram, voice and the phone use the same tools). Its own `JarvisBooks\million.db`. `MillionClock`
+(setting `million`, minutes `million_pace`) runs a round every few minutes forever and waits while the researcher
+would (voice, Brain Lab) or is mid-round; it thinks with the researcher's brain (`Researcher._think`) and reads
+pages with `Web.research` plus the researcher's saved notes. Rounds take turns: discover ways to $1 million
+(countries x angles, or what Justin asked it to learn), verify a way (a case counts only if its page says a
+million; 3 cases on different websites = proven, the catalog), write a plan into a free slot, or work a plan.
+Each money tier has its own 8 plan slots (tier 1: 1-8, tier 2: 9-16, tier 3: 17-24; `store.tier_of`), filled tier 1
+first; each tier picks ways on its own (the same way can run in all 3) and its money goes only to its own plans
+(ledger column `tier`, a pool per tier, `_share_pool` per tier), so each tier's results stand alone. A plan is
+judged (retire after 30 days, idle 45) only from when its tier first gave it money (`funded_at`), and only plans with
+cash or goods get work turns. `leaderboard()` (Leaderboard page, `million_leaderboard`) ranks the tiers and every plan
+by money made with all details and time lengths (`span`).
+Practice money only, with real-money rules in code: tier 1 is $5,000 seed at the start and each calendar month
+for 4 months (ledger kind `grant`); tier 2 is $2,000 every 14 days forever from the end of tier 1 (`grant2`,
+`tier2_due`); tier 3 is $10,000 every 6 calendar months forever from the end of tier 1 (`grant3`, `tier3_due`);
+missed payments after a sleep are paid at once in one message; buys and sales only at a US-dollar price written on a page read that round (sales only from a
+page saying "sold"); every fee/shipping/tax an amount or percent on its page; goods arrive after 2+ days, sale money
+after 2+ days; plans losing half after 30 days or idle 45 days are retired with a lesson; $1M in cash records a win
+and starts a new run. Ways needing what Justin lacks (profile limits: no GED, no driver's license) are set aside.
+Justin's own ideas (`OWNER_IDEAS`: oil and gold bought abroad and sold in the USA; `million_idea` adds more) get
+plan slots and verify turns before researched ways. The "compare" turn prices goods bought abroad and sold in the
+USA (`goods` table; shipped in, or 1-2 pieces carried back on a trip, which must include a sourced flight), with
+both prices, every import and selling cost from the pages read, and ranks them by profit (`million_imports`, the
+Imports page); the top ones go into new plans' prompts. Best US states (`US_STATES`, `_states`): verify and
+price answers name states with why and a source; a state is kept only if it's real and its page names it. Ways
+collect them, a plan runs in the ones it picks (else its way's first 3), goods keep the best states to sell in.
+New countries: a discovered way's country that its page names and isn't in `COUNTRIES` joins `countries_found`
+and `country_queue` gets one discover round per angle there next; the catalog counts proven ways `by_country`.
+Updates go through `TelegramBridge.notify`.
+GitHub copy (keeps going with the laptop off): `million/sync.py` + `million/cloud.py` +
+`.github/workflows/two-a-million.yml`. The database travels, compressed and locked with the owner's sync key
+(Fernet; `million_sync.key` DPAPI-sealed, the `MILLION_SYNC_KEY` secret) because the repo is public, on the
+`million-state` branch: one commit (state.json + million.db.enc) replaced on every save with `--force-with-lease`,
+so nobody overwrites work they didn't read. Jarvis (`MillionSyncClock`, autostart `MILLION_SYNC_AUTOSTART`) reads
+it at start (rounds wait for that), saves every 30 minutes as holder "laptop", and lets go ("none") at shutdown; a
+turned-off 2 a Million is saved as paused. The hourly job runs up to 4 rounds only when the laptop's heartbeat is
+older than 75 minutes, thinks with Ergo 1.0 alone when `AWS_BEARER_TOKEN_BEDROCK` is set, else Gemini (`MILLION_GEMINI_KEY` first) then Groq, texts through Telegram secrets or leaves an outbox Jarvis sends,
+and its log shows counts only. If both sides did rounds, the copy with more rounds wins and the other is kept in
+`JarvisBooks\million_sync`. One-time setup on the laptop (needs a GitHub login in Git Credential Manager and `gh`):
+`python -m jarvis_books.million.sync setup` sets the secrets. Tests: tests/test_million.py,
+tests/test_million_sync.py (a local bare git repo), tests/test_gui.py.
+
 ## Unfinished
 
 - NEXUS: OS1 (web observation, graph, search, self-improvement with rollback), OS2 (facts with sources,
@@ -264,7 +325,8 @@ tests/test_gui.py.
   and repairs until it passes, gates it (protected files, no tests removed, a new test, secrets) and has a second
   review. `improve` has read access only; `verify` reruns the suite with no secrets; `ship` pushes the one commit if
   main hasn't moved and starts `insaneprime-updates.yml`, which publishes the preview update. Code is copied only
-  from permissive licences, with notices. Needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
+  from permissive licences, with notices. Writes with Amazon Ergo 1.0 (`rsi.llm.Ergo`) when the
+  `AWS_BEARER_TOKEN_BEDROCK` secret is set, never falling back to Gemini; otherwise needs `GEMINI_API_KEY` (and `GEMINI_API_KEY_2`). Tests: tests/test_rsi.py.
 - **Suggestions** (`suggestions.py`, tools `rsi_suggest` (Outside world, waits for a yes), `rsi_suggestions`,
   `rsi_sign_in` in `assistant/suggestion_tools.py`): "suggest to your self-improver: ..." files an `rsi` issue as
   Justin through Git Credential Manager; offline ones are kept in `JarvisBooks\suggestions.json` and sent later.

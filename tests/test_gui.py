@@ -56,7 +56,7 @@ def test_tabs_and_library(window, qapp):
     assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == \
         ["Jarvis", "Chat", "Library", "Write", "Listen", "Settings", "War Room", "Publish",
          "Workshop", "Planner", "Research", "NEXUS", "Games", "InsanePrime", "Sports Betting", "AI Tutor",
-         "Tell Jarvis"]
+         "2 a Million", "Tell Jarvis"]
     titles = sorted(win.book_list.item(i).text() for i in range(win.book_list.count()))
     assert len(titles) == 2 and any("Imagination" in t for t in titles)  # Jarvis keeps Justin's game's book
     rows = [win.book_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(win.book_list.count())]
@@ -998,3 +998,88 @@ def test_jarvis_can_run_the_tutor_with_tools(window, qapp):
     assert {"tutor_start", "tutor_lesson", "tutor_answer"} <= set(offered)
     assert studio.tools.call("tutor_courses", {}) == {"courses": []}
     assert studio.tools.call("open_tab", {"tab": "ai tutor"}).get("error") is None
+
+
+def test_the_2_a_million_tab_shows_the_plans_catalog_money_and_runs_rounds(window, qapp):
+    from jarvis_books.ui.million_tab import MillionTab
+    win, studio, _ = window
+    assert win._app_do("tab", {"tab": "2 a million"})["ok"] and win.tabs.currentWidget() is win.million_tab
+    m = studio.million
+    m._ensure_started(m.clock())
+    way = m.store.add_way("Antique flipping", "buy at estate sales, resell online", "reselling", ["USA"], 0, [])
+    for i in range(3):
+        m.store.add_evidence(way["id"], "case", f"https://site{i}.com/a", who=f"Seller {i}", detail="sold antiques",
+                             reached_million=True)
+    m.store.update_way(way["id"], cases=3, status="proven")
+    m.store.add_plan(m.run(), 1, way["id"], "Estate-sale antiques", "buy and resell", ["find", "buy", "sell"],
+                     ["fakes"], "estate sale antiques", "antiques sold", 200000, True,
+                     [{"state": "Texas", "why": "most estate sales", "url": "https://site0.com/a"}])
+    m._grant(m.clock())
+    m._share_pool()
+
+    def run(fn, ok, failed):
+        try:
+            result = fn()
+        except Exception as exc:
+            return failed(str(exc))
+        ok(result)
+
+    tab = MillionTab(studio, run=run)
+    assert "Run 1, month 1: $5,000.00" in tab.headline.text() and "no driver's license" in tab.headline.text()
+    assert tab.plan_list.count() == 27  # 8 plans and a heading for each of the 3 tiers
+    assert tab.plan_list.item(0).text().startswith("Tier 1 ($5,000.00 a month for 4 months): worth $5,000.00")
+    assert tab.plan_list.item(1).text() == "1. Estate-sale antiques - $625.00"
+    assert tab.plan_list.item(2).text() == "2. (planning...)"
+    assert tab.plan_list.item(9).text().startswith("Tier 2 ($2,000.00 every 2 weeks forever)")
+    assert tab.plan_list.item(10).text() == "9. (planning...)" and tab.plan_list.currentRow() == 1
+    assert "Tier 1 ($5,000.00 a month for 4 months), running" in tab.plan_view.toPlainText()
+    board = tab.leaderboard_view.toPlainText()
+    assert "Estate-sale antiques" in board and "Time with money" in board and "Tier 3" in board
+    assert "Estate-sale antiques" in tab.plan_view.toPlainText() and "proven by 3" in tab.plan_view.toPlainText()
+    assert "Texas: most estate sales" in tab.plan_view.toPlainText()
+    assert "Best states: not found on a page yet" in tab.catalog_view.toPlainText()
+    assert "crude oil" in tab.imports_view.toPlainText()  # Justin's ideas wait to be priced
+    assert "Seller 0" in tab.catalog_view.toPlainText() and "grant" in tab.ledger_view.toPlainText()
+    tab.plan_list.setCurrentRow(2)
+    assert "This slot fills" in tab.plan_view.toPlainText()
+    tab.learn.setText("vending machines")
+    tab.learn_btn.click()
+    assert "vending machines" in tab.status.text() and m.store.get("focus")[-1] == "vending machines"
+    studio.web = m.web = type("W", (), {"research": lambda self, q, pages=3, max_chars=0: {"sources": []}})()
+    tab.round_btn.click()  # the queued subject is searched; nothing can be read in a test
+    assert tab.status.text().startswith("Round done:")
+    tab.learn.setText("Selling coffee from Mexico")
+    tab.idea_btn.click()
+    assert "gets a plan in each tier" in tab.status.text()
+    assert "Selling coffee from Mexico (your idea)" in tab.ways_view.toPlainText()
+    tab.on_box.setChecked(False)
+    assert studio.settings()["million"] == "0" and "paused" in tab.status.text()
+    tab.pace.setValue(30)
+    assert studio.settings()["million_pace"] == "30"
+    tab.deleteLater()
+
+
+def test_jarvis_and_the_nexus_bot_can_ask_2_a_million_with_tools(window, qapp):
+    from jarvis_books.assistant.million_tools import MILLION_TOOLS
+    from jarvis_books.assistant.permissions import NEEDS_YES, READ, TOOL_LEVELS
+    win, studio, _ = window
+    assert set(MILLION_TOOLS) <= set(TOOL_LEVELS)
+    assert all(TOOL_LEVELS[t] not in NEEDS_YES for t in MILLION_TOOLS)  # practice money only: nothing needs a yes
+    assert {TOOL_LEVELS[t] for t in ("million_status", "million_plans", "million_catalog")} == {READ}
+    assert studio.tools.million is studio.million is studio.war_tools.million
+    assert studio.telegram_assistant.tools is studio.tools  # the NEXUS bot on Telegram has the same tools
+    offered = [d["name"] for d in studio.tools.select("tell me about all 8 plans to make a million")]
+    assert {"million_status", "million_plans", "million_catalog"} <= set(offered)
+    status = studio.tools.call("million_status", {})
+    assert status["goal"] == "$1,000,000.00" and status["running"] is False
+    assert studio.tools.call("million_catalog", {"query": "antiques"})["ways"] == []
+    assert studio.tools.call("million_imports", {})["ranked"] == []
+    board = studio.tools.call("million_leaderboard", {})
+    assert [t["tier"] for t in board["tiers"]] == [1, 2, 3] and board["plans"] == []
+    assert "million_leaderboard" in [d["name"] for d in studio.tools.select("show me the 2 a million leaderboard")]
+    assert studio.tools.call("million_learn", {"what": "antiques in Hong Kong"})["queued"] == "antiques in Hong Kong"
+    assert studio.tools.call("million_round", {})["started"] is False
+    assert studio.tools.call("million_idea", {"idea": "Buying gold in other countries and selling it in the USA"})[
+        "idea"] == "Buying gold in other countries and selling it in the USA"
+    assert "no car" in studio.tools.call("million_limits", {"add_limit": "no car"})["limits"]
+    assert studio.tools.call("open_tab", {"tab": "2 a million"}).get("error") is None

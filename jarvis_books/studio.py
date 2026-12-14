@@ -38,6 +38,7 @@ from jarvis_books.voice.notes import VoiceNotes
 from jarvis_books.llm.brain import GEMINI, Brain
 from jarvis_books.telegram_relay import TelegramRelay
 from jarvis_books.llm.keypool import KeyPool, PoolEngine
+from jarvis_books.llm.ergo import ErgoEngine, load_ergo_key, save_ergo_key
 from jarvis_books.llm.groq import CHAT_MODEL as GROQ_CHAT, RESEARCH_MODEL as GROQ_RESEARCH, GroqEngine, \
     GroqSearch, load_groq_key, save_groq_key
 from jarvis_books.llm.engine import AdaptiveLLMEngine
@@ -68,6 +69,8 @@ from jarvis_books.nexus.os3 import OS3, registry_from_toolbox
 from jarvis_books.nexus.search import EngineEmbedder
 from jarvis_books.research import RESEARCH_MODEL, RESEARCH_TIME_S, ResearchClock, Researcher
 from jarvis_books.tutor import Teacher, TutorStore
+from jarvis_books.million import Million, MillionClock, MillionStore
+from jarvis_books.million.sync import GitRemote, MillionSync, MillionSyncClock, load_sync_key
 from jarvis_books.storage.capacity import CapacityMonitor
 from jarvis_books.storage.db import Database
 from jarvis_books.storage.library import Library
@@ -78,6 +81,8 @@ from jarvis_books.writer import BookWriter
 
 log = logging.getLogger(__name__)
 TOOL_BRAIN_AUTOBUILD = True  # tests turn this off so they don't spend minutes training
+MILLION_AUTOSTART = True  # 2 a Million's research and practice-money rounds (wait 5 minutes after start-up)
+MILLION_SYNC_AUTOSTART = True  # 2 a Million's GitHub copy (keeps going with the laptop off)
 BETTING_AUTOSTART = True  # the Kalshi RSI Scanner's daily learning (waits 15 minutes after start-up)
 SCOUT_AUTOSTART = True  # the GitHub scout's daily scan (it waits 10 minutes after start-up)
 LAB_AUTOSTART = True  # likewise for the Brain Lab's background rounds
@@ -116,7 +121,8 @@ class Studio:
         self.groq = GroqEngine(self._groq_key, GROQ_CHAT)
         self.keypool = KeyPool(self.home)
         self.pool = PoolEngine(self.keypool)
-        self.brain = Brain(self.engine, self.local, self.settings, groq=self.groq, pool=self.pool)
+        self.ergo = ErgoEngine(self._ergo_key)
+        self.brain = Brain(self.engine, self.local, self.settings, groq=self.groq, pool=self.pool, ergo=self.ergo)
         self.index = StoryIndex(self.library, self.engine)
         self.context = ContextBuilder(self.library, self.index)
         self.writer = BookWriter(self.library, self.brain, self.index, self.context)
@@ -228,9 +234,26 @@ class Studio:
                                      brain=self.brain, notes_dir=self.mirror_root / "_Research")
         self.researcher.backup = self.local
         self.researcher.cloud = GroqEngine(self._groq_key, GROQ_RESEARCH)
+        self.researcher.ergo = self.ergo
         self.research_clock = ResearchClock(self.researcher)
         self.tutor = Teacher(TutorStore(self.home), self.brain, self.web, self.researcher)
         self.tools.tutor = self.war_tools.tutor = self.tutor
+        self.million = Million(MillionStore(self.home), self.web, self.researcher.think_ergo_first, self.researcher,
+                               notify=self.telegram.notify)
+        self.million_clock = MillionClock(self.million, lambda: self.settings()["million"] != "0",
+                                          lambda: 60 * float(self.settings()["million_pace"] or 15))
+        # it shares the researcher's brain, so it waits whenever the researcher would, and for its rounds
+        million_on = lambda: self.settings()["million"] != "0"  # noqa: E731
+        self.million_sync = MillionSync(self.million, GitRemote(), lambda: load_sync_key(self.home), self.home,
+                                        enabled=million_on, owner=lambda: self.library.get_meta("telegram.owner"))
+        self.million_sync_clock = MillionSyncClock(self.million_sync, million_on)
+        self.million.cloud_status = self.million_sync.status
+        # no rounds before GitHub's newer copy (from when the laptop was off) has been read
+        self.million_clock.hold = lambda: (self.research_clock.hold() or self.research_clock.working or
+                                           (self.million_sync_clock.running and
+                                            not self.million_sync_clock.first_done.is_set()))
+        self.tools.million = self.war_tools.million = self.million
+        self.tools.million_clock = self.war_tools.million_clock = self.million_clock
         self.context.researcher = self.researcher
         self.writer.researcher = self.researcher
         self.lab = BrainLab(self.home / "brain_lab", self.local.client, self.fast, self.tools.declarations,
@@ -298,7 +321,7 @@ class Studio:
     DEFAULTS = {"voice": "Charon", "edge_voice": "en-US-AndrewNeural", "jarvis_voice": "Charon", "author": "",
                 "wake_word": "1", "voice_helper": "1", "narration_speed": "1.0",
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
-                "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "tool_brain": "1",
+                "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "million": "1", "million_pace": "15", "tool_brain": "1",
                 "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
@@ -369,6 +392,10 @@ class Studio:
             self.scout_clock.start()
         if BETTING_AUTOSTART:
             self.betting_clock.start()
+        if MILLION_SYNC_AUTOSTART:
+            self.million_sync_clock.start()
+        if MILLION_AUTOSTART:
+            self.million_clock.start()
         if LAB_AUTOSTART:
             self.lab_clock.start()
         if MATTER_AUTOSTART:
@@ -459,6 +486,12 @@ class Studio:
 
     def _groq_key(self) -> Optional[str]:
         return load_groq_key(self.home)
+
+    def _ergo_key(self) -> Optional[str]:
+        return load_ergo_key(self.home)
+
+    def set_ergo_key(self, key: str) -> None:
+        save_ergo_key(key, self.home)
 
     def add_llm_key(self, provider: str, key: str, label: str = "", account: str = "",
                     daily_limit: Optional[int] = None) -> dict:
@@ -653,6 +686,8 @@ class Studio:
         self.research_clock.stop()
         self.scout_clock.stop()
         self.betting_clock.stop()
+        self.million_clock.stop()
+        self.million_sync_clock.stop()  # saves to GitHub and lets go, so the GitHub job carries on
         self.matter_clock.stop()
         self.quality_clock.stop()
         self.lab_clock.stop()
@@ -662,6 +697,7 @@ class Studio:
         self.jobs.shutdown(wait=False)
         self.parts.close()
         self.tutor.store.close()
+        self.million.store.close()
         self.betting.close()
         self.matter.close()
         self.quality.store.close()

@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 MIC_STALL_S = 5.0  # an open mic sends a block every 0.1 s; this long with nothing means Windows dropped it
 SPEAKER_STALL_S = 5.0  # queued sound that hasn't moved on this long means Windows stopped the speaker stream
+MIC_STALL_MAX_S = 60.0  # a mic that stays quiet after each reopen is retried less and less often, up to this
+MIC_CHECK_S = 2.0
 
 
 def _format(rate: int) -> QAudioFormat:
@@ -171,8 +173,10 @@ class VoiceBridge(QObject):
         self._pump.timeout.connect(self._pump_audio)
         self._mic_seen = 0.0
         self._mic_broken = ""
+        self._mic_stall = MIC_STALL_S  # grows while reopening doesn't bring sound back
+        self._mic_checked: Optional[float] = None
         self._watch = QTimer(self)
-        self._watch.setInterval(2000)
+        self._watch.setInterval(int(MIC_CHECK_S * 1000))
         self._watch.timeout.connect(self._check_devices)
         self._sink_pos = -1
         self._sink_moved = 0.0
@@ -252,19 +256,33 @@ class VoiceBridge(QObject):
         self._mic_seen = time.monotonic()
 
     def _check_mic(self, now: Optional[float] = None) -> None:
-        """After sleep or a USB mic replug Windows stops the stream without an error: open the mic again."""
+        """After sleep or a USB mic replug Windows stops the stream without an error: open the mic again.
+        Sound waiting unread or a check that ran late means this thread was busy, not that the mic died, and a mic
+        that stays quiet after a reopen (nobody talking) is retried less often, so reopening can't run in a loop."""
         if self.source is None and not self._mic_broken:
             return
         now = time.monotonic() if now is None else now
+        late = self._mic_checked is not None and now - self._mic_checked > 2 * MIC_CHECK_S
+        self._mic_checked = now
         if self.source is not None:
             stopped = self.source.state() == QAudio.State.StoppedState
-            if not stopped and now - self._mic_seen < MIC_STALL_S:
-                return
+            if not stopped:
+                if self._mic_waiting():
+                    self._on_mic()
+                    self._mic_seen = max(self._mic_seen, now)
+                    return
+                if late:  # the window was busy: give the mic a fresh stretch before judging it
+                    self._mic_seen = max(self._mic_seen, now)
+                    return
+                if now - self._mic_seen < self._mic_stall:
+                    return
             log.warning("microphone sent nothing for %.0f s (%s); opening it again", now - self._mic_seen,
                         "stopped" if stopped else "silent")
             self.source.stop()
             self.source.deleteLater()  # parented to the bridge, so dropping it alone would keep it alive
             self.source = self.mic_io = None
+            self._mic_stall = min(MIC_STALL_MAX_S, self._mic_stall * 2)  # back to MIC_STALL_S when sound comes
+        began = time.monotonic()
         try:
             self._open_mic()
         except Exception as exc:
@@ -273,13 +291,25 @@ class VoiceBridge(QObject):
                 self.state.emit(f"error: microphone: {exc}")
             self._mic_broken = str(exc)  # try again on the next check
             return
+        finally:
+            took = time.monotonic() - began
+            if took > 1.0:
+                log.warning("opening the microphone took %.1f s", took)
+        self._mic_seen = max(self._mic_seen, now)
         if self._mic_broken:
             self.state.emit("listening" if self.session is not None else "waiting for 'Hey Jarvis'")
         self._mic_broken = ""
 
+    def _mic_waiting(self) -> bool:
+        try:
+            return self.mic_io is not None and self.mic_io.bytesAvailable() > 0
+        except (AttributeError, RuntimeError):
+            return False
+
     def _close_devices(self) -> None:
         self._watch.stop()
         self._mic_broken = self._speaker_broken = ""
+        self._mic_stall, self._mic_checked = MIC_STALL_S, None
         self._pump.stop()
         for dev in (self.source, self.sink):
             if dev is not None:
@@ -423,6 +453,7 @@ class VoiceBridge(QObject):
         if not data:
             return
         self._mic_seen = time.monotonic()
+        self._mic_stall = MIC_STALL_S
         if self.aec is not None and self.session is not None:
             queued = self.sink.bufferSize() - self.sink.bytesFree() if self.sink is not None else 0
             data = self.aec.process(data, delay_ms=queued // (OUT_RATE * 2 // 1000) + 30)

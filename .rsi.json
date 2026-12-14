@@ -1,6 +1,6 @@
 {
   "product": "Jarvis Book Writer",
-  "description": "A Windows desktop app (Python 3.12, PyQt6) where Jarvis, a voice and chat assistant, writes and manages books and also runs the computer, the web, research, tax-sale deal finding, games and the InsanePrime game studio tab, with a yes/no permission gate in code for every change.",
+  "description": "A Windows desktop app (Python 3.12, PyQt6) where Jarvis, a voice and chat assistant, writes and manages books and also runs the computer, the web, research, tax-sale deal finding, games, the InsanePrime game studio tab and 2 a Million (8 business plans to $1 million researched forever with practice money under real-money rules), with a yes/no permission gate in code for every change.",
   "test_command": [
     "python",
     "-m",
@@ -25,9 +25,13 @@
     "tests/test_rsi.py",
     "tests/conftest.py",
     "tests/fakes.py",
-    "jarvis_books_voice.pyw"
+    "jarvis_books_voice.pyw",
+    "jarvis_books/million/money.py",
+    "jarvis_books/million/sync.py"
   ],
-  "goals": [],
+  "goals": [
+    "Make 2 a Million (jarvis_books/million/) find and prove better ways to $1 million and run its 8 plans better: sharper research queries, better use of the researcher's notes, clearer NEXUS bot reports. Never loosen its real-money rules (prices, fees and sold prices only from pages read, waiting times, the funding tiers in money.py) and never add real money, accounts or orders."
+  ],
   "scout_queries": [
     "ai book writing assistant",
     "desktop voice assistant python",

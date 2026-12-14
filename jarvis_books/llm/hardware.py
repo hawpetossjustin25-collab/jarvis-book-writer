@@ -28,6 +28,29 @@ def _windows_memory() -> tuple[Optional[int], Optional[int]]:
     return int(status.ullTotalPhys), int(status.ullAvailPhys)
 
 
+def _windows_commit_free() -> Optional[int]:
+    """What Windows can still promise programs (free RAM plus free page file). Near zero, it pages out
+    everything, and the whole computer stalls for tens of seconds."""
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    status = MEMORYSTATUSEX()
+    status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+        return None
+    return int(status.ullAvailPageFile)
+
+
+def memory_room() -> tuple[Optional[int], Optional[int]]:
+    """(RAM free, commit free) right now. Commit is Windows only; elsewhere it is None."""
+    if sys.platform == "win32":
+        return _windows_memory()[1], _windows_commit_free()
+    return available_ram(), None
+
+
 def parse_meminfo(text: str) -> tuple[Optional[int], Optional[int]]:
     values = {}
     for line in text.splitlines():

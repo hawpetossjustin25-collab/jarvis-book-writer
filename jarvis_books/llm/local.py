@@ -6,6 +6,8 @@ how fast this CPU reads prompts and writes answers so every request fits a time 
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import os
@@ -21,7 +23,7 @@ from typing import Callable, Optional
 import requests
 
 from jarvis_books.llm.errors import InvalidStructuredOutput, LLMError
-from jarvis_books.llm.hardware import available_ram, probe_hardware
+from jarvis_books.llm.hardware import available_ram, memory_room, probe_hardware
 from jarvis_books.llm.history import fit as fit_turns, window
 from jarvis_books.llm.models import HardwareProfile, LLMRequest, LLMResponse, ModelBudget, RuntimeConfig
 from jarvis_books.llm.policy import TEXT_ROLES
@@ -110,18 +112,157 @@ def launch_command(exe: str) -> list[str]:
     return [exe, "serve"]
 
 
+LOAD_HEADROOM = 1_500_000_000  # memory left free for Windows and the apps when a model is loaded
+DEFAULT_OLLAMA_CTX = 4096  # what Ollama gives a request that doesn't set num_ctx
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+RUNNER_IMAGES = ("ollama.exe", "ollama app.exe", "llama-server.exe")
+
+
+def parse_tasklist(text: str) -> list[int]:
+    """Process ids of Ollama's server, tray app and model runners in `tasklist /FO CSV /NH` output."""
+    pids = []
+    for row in csv.reader(io.StringIO(text)):
+        if len(row) > 1 and row[0].strip().lower() in RUNNER_IMAGES and row[1].strip().isdigit():
+            pids.append(int(row[1]))
+    return pids
+
+
+def _runner_pids() -> list[int]:
+    if sys.platform != "win32":
+        return []
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return parse_tasklist(out.stdout or "")
+
+
+def _set_below_normal(pid: int) -> bool:
+    import ctypes
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(0x0200 | 0x1000, False, pid)  # PROCESS_SET_INFORMATION | QUERY_LIMITED
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class RunnerPriority:
+    """Ollama's model runner computes on every core at normal priority, and on the 2-core laptop that starves
+    Windows and Jarvis's window for seconds at a time. Below normal it still gets all the processor time nobody
+    else wants. Lowering Ollama's server is enough for runners it starts later: they inherit its priority."""
+
+    def __init__(self, list_pids: Callable[[], list[int]] = _runner_pids,
+                 set_low: Callable[[int], bool] = _set_below_normal,
+                 clock: Callable[[], float] = time.monotonic, every_s: float = 60.0):
+        self.list_pids, self.set_low, self.clock, self.every_s = list_pids, set_low, clock, every_s
+        self._lowered: set[int] = set()
+        self._last: Optional[float] = None
+        self._lock = threading.Lock()
+
+    def lower(self) -> int:
+        """Lowers the Ollama processes not lowered yet (at most one look a minute); how many it lowered."""
+        with self._lock:
+            now = self.clock()
+            if self._last is not None and now - self._last < self.every_s:
+                return 0
+            self._last = now
+        try:
+            pids = self.list_pids()
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            log.debug("can't list Ollama's processes: %s", exc)
+            return 0
+        lowered = 0
+        for pid in pids:
+            if pid in self._lowered:
+                continue
+            try:
+                ok = self.set_low(pid)
+            except OSError:
+                ok = False
+            if ok:
+                self._lowered.add(pid)
+                lowered += 1
+        if lowered:
+            log.info("Ollama now runs below normal priority (%d processes), so the window stays quick", lowered)
+        return lowered
+
+
 class OllamaClient:
     """Ollama's REST API (/api/chat, /api/tags, /api/show, /api/pull)."""
 
     provider = "local"
 
     def __init__(self, base_url: str = DEFAULT_URL, session: Optional[requests.Session] = None,
-                 timeout_s: float = 600.0, launcher: Optional[Callable[[], bool]] = None):
+                 timeout_s: float = 600.0, launcher: Optional[Callable[[], bool]] = None,
+                 room_probe: Callable[[], tuple[Optional[int], Optional[int]]] = memory_room,
+                 priority: Optional[RunnerPriority] = None):
         self.base_url = base_url.rstrip("/")
         self.session = session or requests.Session()
         self.timeout_s = timeout_s
         self.launcher = launcher if launcher is not None else self._launch
         self._launched = False
+        self.room_probe = room_probe
+        self._sizes: dict[str, int] = {}
+        self._kv: dict[str, int] = {}
+        self.priority = priority if priority is not None else RunnerPriority()
+
+    def check_room(self, model: str, num_ctx: Optional[int] = None) -> None:
+        """Every caller (chat, research, Brain Lab, Model Hub, the Collective) loads models through here. A model
+        that doesn't fit in the memory free right now makes Windows page everything out, and the whole laptop,
+        Jarvis's window included, stalls for half a minute: such a load is refused until memory is free. A load
+        needs the model file plus its context's KV cache; a model already in memory with a big enough context
+        needs nothing more, and one reloaded for a bigger context gives back what it holds now."""
+        if not model:
+            return
+        free = [x for x in self.room_probe() if x is not None]
+        if not free:
+            return
+        need = 0
+        try:
+            for fresh in (False, True):  # a refusal re-reads the sizes first: the model may have been re-pulled
+                if fresh:
+                    self._sizes.clear()
+                    self._kv.pop(model, None)
+                size = self._size_of(model)
+                if not size:
+                    return
+                ctx = num_ctx or DEFAULT_OLLAMA_CTX
+                need = size + self._kv_of(model) * ctx + LOAD_HEADROOM
+                if min(free) >= need:
+                    return
+            for m in self.running():
+                if (m.get("name") or m.get("model")) not in (model, f"{model}:latest"):
+                    continue
+                has = int(m.get("context_length") or 0)
+                if not num_ctx or not has or num_ctx <= has:
+                    return
+                need -= int(m.get("size") or 0)  # Ollama unloads it before loading the bigger context
+                if min(free) >= need:
+                    return
+                break
+        except (LLMError, ValueError, TypeError, AttributeError):
+            return  # Ollama itself reports what's wrong on the real call
+        log.warning("not loading %s: needs about %.1f GB free, %.1f GB free now", model, need / 2 ** 30,
+                    min(free) / 2 ** 30)
+        raise LLMError(f"{model} needs about {need / 2 ** 30:.1f} GB of free memory to load and this computer "
+                       f"has {min(free) / 2 ** 30:.1f} GB free right now. Loading it now would stall the whole "
+                       "computer, so it waits until more memory is free (closing other programs helps)",
+                       kind="unavailable")
+
+    def _size_of(self, model: str) -> int:
+        if model not in self._sizes:
+            for m in self.list_models():
+                name = m.get("name") or m.get("model") or ""
+                self._sizes[name] = int(m.get("size") or 0)
+                if name.endswith(":latest"):
+                    self._sizes[name[:-len(":latest")]] = int(m.get("size") or 0)
+        return self._sizes.get(model, 0)
+
+    def _kv_of(self, model: str) -> int:
+        if model not in self._kv:
+            self._kv[model] = _kv_bytes(self.show(model).get("model_info") or {})
+        return self._kv[model]
 
     def _launch(self) -> bool:
         """Start Ollama in the background if it is installed but not running (once per app run)."""
@@ -130,6 +271,8 @@ class OllamaClient:
             return False
         self._launched = True
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if sys.platform == "win32":
+            flags |= BELOW_NORMAL_PRIORITY_CLASS
         subprocess.Popen(launch_command(exe), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=flags)
         for _ in range(40):
@@ -178,6 +321,8 @@ class OllamaClient:
 
     def load(self, model: str, keep_alive) -> None:
         """Load a model into memory now (an empty chat), so the first real message doesn't wait for the disk."""
+        self.check_room(model)
+        self.priority.lower()
         self._call("POST", "/api/chat", {"model": model, "messages": [], "keep_alive": keep_alive, "stream": False},
                    timeout=600)
 
@@ -189,6 +334,8 @@ class OllamaClient:
              on_text: Optional[Callable[[str], None]] = None) -> dict:
         """One answer. With idle_s the answer streams: it may take up to `timeout` in all, as long as the model
         never goes quiet for idle_s (reading the prompt counts as quiet, so idle_s must cover that too)."""
+        self.check_room(payload.get("model") or "", (payload.get("options") or {}).get("num_ctx"))
+        self.priority.lower()
         if idle_s is None:
             return self._call("POST", "/api/chat", dict(payload, stream=False), timeout=timeout).json()
         deadline = time.monotonic() + (timeout or self.timeout_s)
@@ -599,6 +746,8 @@ def _kv_bytes(model_info: dict) -> int:
         get(".attention.head_count")
     try:
         if isinstance(kv, list):  # hybrid models: layers without attention have 0 kv heads
+            if not kv:  # /api/show left the per-layer list out: unknown, not zero
+                raise ValueError("no kv heads listed")
             kv_total = sum(int(x) for x in kv)
         else:
             kv_total = int(kv) * int(layers)

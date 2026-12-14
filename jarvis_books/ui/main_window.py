@@ -43,6 +43,7 @@ from jarvis_books.ui.sports_tab import SportsTab
 from jarvis_books.ui.tell_panel import TellPanel
 from jarvis_books.ui.category_bar import CategoryBar
 from jarvis_books.ui.tutor import TutorTab
+from jarvis_books.ui.million_tab import MillionTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
 from jarvis_books.ui.workers import Bridge, run_async, wait_for_tasks
@@ -170,6 +171,8 @@ class MainWindow(QMainWindow):
                                     "computer job) or a suggestion")
         self.tutor_tab = TutorTab(self.studio)
         self.tabs.addTab(self.tutor_tab, "AI Tutor")
+        self.million_tab = MillionTab(self.studio)
+        self.tabs.addTab(self.million_tab, "2 a Million")
         self.work_panel.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.work_panel, "Tell Jarvis")
         self.categories = CategoryBar(self.tabs)  # the categories wrap onto more rows instead of running off the side
@@ -1817,6 +1820,15 @@ class MainWindow(QMainWindow):
         grow.addWidget(self.groq_edit, 1)
         grow.addWidget(save_groq)
         form.addRow("Groq key (free backup)", grow)
+        self.ergo_edit = QLineEdit()
+        self.ergo_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.ergo_edit.setPlaceholderText("Amazon Bedrock API key for Ergo 1.0 (paid; saved encrypted on this laptop)")
+        save_ergo = QPushButton("Save key")
+        save_ergo.clicked.connect(self._save_ergo_key)
+        ergo_row = QHBoxLayout()
+        ergo_row.addWidget(self.ergo_edit, 1)
+        ergo_row.addWidget(save_ergo)
+        form.addRow("Ergo 1.0 key (Amazon)", ergo_row)
         self.extra_service = QComboBox()
         for pid, info in PROVIDERS.items():
             self.extra_service.addItem(info["label"], pid)
@@ -1904,6 +1916,7 @@ class MainWindow(QMainWindow):
         self.brain_choice = QComboBox()
         self.brain_choice.addItem("Gemini (online, best writing)", "gemini")
         self.brain_choice.addItem("Groq (online, free, about 1,000 requests a day)", "groq")
+        self.brain_choice.addItem("Amazon Ergo 1.0 (online, paid per use)", "ergo")
         self.brain_choice.addItem(f"{LABEL} (this computer, works offline)", "local")
         self.brain_choice.setCurrentIndex(max(0, self.brain_choice.findData(s["brain"])))
         self.brain_choice.currentIndexChanged.connect(
@@ -2119,6 +2132,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Groq key saved. Jarvis uses Groq when Gemini can't answer.", 8000)
         self._refresh_brain()
 
+    def _save_ergo_key(self) -> None:
+        key = self.ergo_edit.text().strip()
+        if not key:
+            return
+        self.ergo_edit.clear()
+        try:
+            self.studio.set_ergo_key(key)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Ergo 1.0 key", f"Could not save the key: {exc}")
+            return
+        self.statusBar().showMessage("Ergo 1.0 key saved. 2 a Million thinks with Ergo now; pick it above to make it "
+                                     "Jarvis's brain too.", 8000)
+        self._refresh_brain()
+
     def _save_telegram_key(self) -> None:
         key = self.telegram_edit.text().strip()
         if not key:
@@ -2150,7 +2177,7 @@ class MainWindow(QMainWindow):
         else:
             local = lfm.get("problem") or f"{LABEL} is not ready"
         now = st["answering_now"] or st["first_choice"]
-        self.brain_state.setText(f"Answering now: {now}. Gemini: {st['gemini']}. Groq: {st['groq']}. Extra keys: {st['extra_keys']}. {local}. "
+        self.brain_state.setText(f"Answering now: {now}. Gemini: {st['gemini']}. Groq: {st['groq']}. Ergo 1.0: {st['ergo']}. Extra keys: {st['extra_keys']}. {local}. "
                                  f"Voice chat and "
                                  f"audiobook voices always use Gemini.")
         self.brain_download.setVisible(not lfm.get("ready"))
