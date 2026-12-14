@@ -55,13 +55,14 @@ BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 # add another model), screen/browser control, chat channels and media. Jarvis has all of these behind its yes/no gate.
 DENY = ("group:runtime", "group:fs", "group:automation", "group:ui", "group:nodes", "group:github",
         "group:messaging", "group:media")
-# Taken out of the gateway's environment: Telegram (Jarvis reads the bot), every other model's key (Ergo only) and
-# any other OpenClaw setup's settings.
+# Taken out of the gateway's environment: Telegram (Jarvis reads the bot), every other model's key (Ergo only), every
+# Jarvis setting, any other OpenClaw setup's settings, and anything named like a key, token or password.
 STRIP_ENV = ("JARVIS_TELEGRAM_KEY", "JARVIS_ERGO_KEY", "AWS_BEARER_TOKEN_BEDROCK", "GEMINI_API_KEY",
              "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY",
              "DEEPSEEK_API_KEY", "XAI_API_KEY", "MISTRAL_API_KEY", "HF_TOKEN", "OLLAMA_HOST",
              "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE")
-STRIP_PREFIXES = ("TELEGRAM_", "OPENCLAW_", "DISCORD_", "SLACK_")
+STRIP_PREFIXES = ("TELEGRAM_", "OPENCLAW_", "DISCORD_", "SLACK_", "JARVIS_", "AWS_")
+STRIP_SUFFIXES = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_CREDENTIALS")
 
 
 class OpenClawError(Exception):
@@ -94,7 +95,8 @@ def find_openclaw(home: Path) -> Optional[list[str]]:
 
 def gateway_env(base: dict, home: Path, ergo_key: str, gateway_token: str, bridge_token: str) -> dict:
     home = Path(home)
-    env = {k: v for k, v in base.items() if k not in STRIP_ENV and not k.upper().startswith(STRIP_PREFIXES)}
+    env = {k: v for k, v in base.items() if k not in STRIP_ENV and not k.upper().startswith(STRIP_PREFIXES)
+           and not k.upper().endswith(STRIP_SUFFIXES)}
     node = node_dir(home)
     if node.exists():
         env["PATH"] = os.pathsep.join([str(node if sys.platform == "win32" else node / "bin"), env.get("PATH", "")])

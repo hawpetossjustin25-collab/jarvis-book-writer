@@ -230,7 +230,9 @@ def test_config_is_ergo_only_with_no_fallback_and_keeps_other_settings(tmp_path)
 def test_gateway_environment_has_ergo_and_no_telegram_or_other_model_keys(tmp_path):
     base = {"PATH": "/bin", "TELEGRAM_BOT_TOKEN": "bot", "TELEGRAM_ALLOWED_USERS": "1", "GEMINI_API_KEY": "g",
             "AWS_BEARER_TOKEN_BEDROCK": "b", "JARVIS_ERGO_KEY": "j", "OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "q",
-            "OPENCLAW_PROFILE": "other", "OPENCLAW_GATEWAY_PASSWORD": "pw", "DISCORD_BOT_TOKEN": "d"}
+            "OPENCLAW_PROFILE": "other", "OPENCLAW_GATEWAY_PASSWORD": "pw", "DISCORD_BOT_TOKEN": "d",
+            "JARVIS_GEMINI_KEY": "jg", "JARVIS_GROQ_KEY": "jq", "GITHUB_TOKEN": "gh", "SOME_SERVICE_SECRET": "s",
+            "HOME": "/home/j"}
     env = gateway_env(base, tmp_path, ERGO_SECRET, "gw" * 20, TOKEN)
     assert env["PATH"] == "/bin" and env["ERGO_API_KEY"] == ERGO_SECRET and env["OPENCLAW_HOME"] == str(tmp_path)
     assert env["OPENCLAW_STATE_DIR"] == str(tmp_path / "state")
@@ -238,8 +240,10 @@ def test_gateway_environment_has_ergo_and_no_telegram_or_other_model_keys(tmp_pa
     assert env["JARVIS_BRIDGE_TOKEN"] == TOKEN and env["OPENCLAW_GATEWAY_TOKEN"] == "gw" * 20
     for gone in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USERS", "GEMINI_API_KEY", "AWS_BEARER_TOKEN_BEDROCK",
                  "JARVIS_ERGO_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "OPENCLAW_PROFILE",
-                 "OPENCLAW_GATEWAY_PASSWORD", "DISCORD_BOT_TOKEN"):
+                 "OPENCLAW_GATEWAY_PASSWORD", "DISCORD_BOT_TOKEN", "JARVIS_GEMINI_KEY", "JARVIS_GROQ_KEY",
+                 "GITHUB_TOKEN", "SOME_SERVICE_SECRET"):
         assert gone not in env
+    assert env["HOME"] == "/home/j"
     (tmp_path / "node" / "bin").mkdir(parents=True)
     assert gateway_env(base, tmp_path, "", "", "")["PATH"].split(os.pathsep)[0] in (
         str(tmp_path / "node"), str(tmp_path / "node" / "bin"))
