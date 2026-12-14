@@ -185,7 +185,6 @@ class AssetKit:
 
     def _install(self, progress: Callable[[float, str], None]) -> dict:
         self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / "installed.json").unlink(missing_ok=True)
         cache = self.root / "downloads"
         build = pins.SD_BUILDS[self.windows]
         self._download(build, cache / build.name, progress, 0.05)

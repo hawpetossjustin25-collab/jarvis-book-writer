@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -213,6 +214,18 @@ def test_a_venv_left_without_pip_by_a_stopped_install_is_repaired_by_the_next(tm
     kit.venv_python.write_text("")  # venv made Python, then the install was stopped before pip
     kit.install()
     assert kit.models_ready()
+
+
+def test_reinstalling_offline_keeps_the_working_kit_ready(tmp_path, downloads):
+    fetch, _ = downloads
+    kit = AssetKit(tmp_path, runner=pip_runner([]), fetch=fetch)
+    kit.install()
+
+    def offline(url, dest, tick):
+        raise urllib.error.URLError("no internet")
+    with pytest.raises(AssetError, match="couldn't be downloaded"):
+        AssetKit(tmp_path, runner=pip_runner([]), fetch=offline).install()
+    assert kit.images_ready() and kit.models_ready()
 
 
 def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):
