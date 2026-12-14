@@ -737,8 +737,8 @@ def test_typed_switch_hands_the_laptop_chat_to_openclaw_and_back(switch_box, lib
     a = Assistant(engine, library, switch_box)
     assert a.send("switch to OpenClaw").startswith("OpenClaw here")
     assert switch_box.active_assistant() == "openclaw" and switch_box.relay_note() == OPENCLAW_NOTE
-    assert a.send("make me a small cube game") == "OpenClaw: The game Cube Run is made and its check passed."
-    assert switch_box.openclaw.asked == [("make me a small cube game", "chat")]
+    assert a.send("add a jump button to Cube Run") == "OpenClaw: The game Cube Run is made and its check passed."
+    assert switch_box.openclaw.asked == [("add a jump button to Cube Run", "chat")]
     assert ToolBox(library, writer=None, index=None, jobs=switch_box.jobs,
                    gate=switch_box.gate).active_assistant() == "openclaw"  # kept across a restart
     assert a.send("switch back to Jarvis") == "Jarvis here again."
