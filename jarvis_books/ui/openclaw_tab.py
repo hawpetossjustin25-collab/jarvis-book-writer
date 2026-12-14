@@ -11,6 +11,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
+from jarvis_books.openclaw import BUSINESS, NAME as STUDIO
 from jarvis_books.ui.workers import run_async
 
 log = logging.getLogger(__name__)
@@ -25,20 +26,20 @@ def _e(text) -> str:
 def status_html(s: dict) -> str:
     """One paragraph about OpenClaw for the top of the tab."""
     if s.get("installing"):
-        state = "<b>Installing OpenClaw...</b>"
+        state = f"<b>Installing {STUDIO}...</b>"
     elif not s.get("installed"):
-        state = "<b>OpenClaw isn't installed.</b> Press Install (it takes a few minutes)."
+        state = f"<b>{STUDIO} isn't installed.</b> Press Install (it takes a few minutes)."
     elif s.get("running"):
-        state = f"<b>OpenClaw is running</b> ({_e(s.get('version'))})."
+        state = f"<b>{STUDIO} is running</b> ({_e(s.get('version'))})."
     else:
-        state = f"<b>OpenClaw is stopped</b> ({_e(s.get('version'))})."
+        state = f"<b>{STUDIO} is stopped</b> ({_e(s.get('version'))})."
     bridge = s.get("bridge") or {}
     lines = [state, f"Thinks with: {_e(s.get('model'))}."
-             + ("" if s.get("ergo_key") else " <b>No Ergo key is saved in Jarvis</b>, so OpenClaw can't start."),
-             ("Jarvis bridge: OpenClaw can use Jarvis's tools"
-              + (f" ({bridge.get('calls', 0)} call(s) so far)." if bridge.get("running") else " once OpenClaw starts."))
+             + ("" if s.get("ergo_key") else f" <b>No Ergo key is saved in Jarvis</b>, so {STUDIO} can't start."),
+             (f"Jarvis bridge: {STUDIO} can use Jarvis's tools"
+              + (f" ({bridge.get('calls', 0)} call(s) so far)." if bridge.get("running") else f" once {STUDIO} starts."))
              + (f" Problem: {_e(bridge['error'])}" if bridge.get("error") else ""),
-             'On Telegram, start a message with "OpenClaw" to talk to it in your Jarvis chat.']
+             'On Telegram, start a message with "Zubzero" to talk to it in your Jarvis chat.']
     if s.get("error"):
         lines.append(f"<span style='color:#c0392b'>Last problem: {_e(s['error'])}</span>")
     return "<br>".join(lines)
@@ -50,9 +51,9 @@ def history_html(history) -> str:
         when = time.strftime("%H:%M", time.localtime(item.get("at") or 0))
         where = CHANNELS.get(item.get("channel"), item.get("channel"))
         text = _e(item.get("text")).replace("\n", "<br>")
-        who = {"you": "You", "openclaw": "OpenClaw", "error": "Problem"}.get(item.get("who"), item.get("who"))
+        who = {"you": "You", "openclaw": STUDIO, "error": "Problem"}.get(item.get("who"), item.get("who"))
         rows.append(f"<p><small>{when} · {_e(where)}</small><br><b>{_e(who)}:</b> {text}</p>")
-    return "".join(rows) or "<p><i>Nothing said to OpenClaw yet.</i></p>"
+    return "".join(rows) or f"<p><i>Nothing said to {STUDIO} yet.</i></p>"
 
 
 class OpenClawTab(QWidget):
@@ -63,11 +64,11 @@ class OpenClawTab(QWidget):
         self._busy = False
         self._shown = None
         lay = QVBoxLayout(self)
-        intro = QLabel("<h2>OpenClaw</h2>the OpenClaw agent, running on Ergo 1.0 only. Through the Jarvis "
+        intro = QLabel(f"<h2>{STUDIO}</h2>{BUSINESS}' game maker: the OpenClaw agent, running on Ergo 1.0 only. Through the Jarvis "
                        "bridge it can use all of Jarvis's features, and Jarvis can hand it big jobs.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
-        self.status = QLabel("Checking OpenClaw...")
+        self.status = QLabel(f"Checking {STUDIO}...")
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
         row = QHBoxLayout()
@@ -80,11 +81,11 @@ class OpenClawTab(QWidget):
         row.addStretch(1)
         lay.addLayout(row)
         s = studio.settings()
-        self.autostart = QCheckBox("Start OpenClaw with Jarvis")
+        self.autostart = QCheckBox(f"Start {STUDIO} with Jarvis")
         self.autostart.setChecked(s["openclaw"] != "0")
         self.autostart.toggled.connect(lambda on: studio.set_setting("openclaw", "1" if on else "0"))
         lay.addWidget(self.autostart)
-        self.full = QCheckBox("OpenClaw has full control of Jarvis (no yes/no questions)")
+        self.full = QCheckBox(f"{STUDIO} has full control of Jarvis (no yes/no questions)")
         self.full.setToolTip("Installing or undoing an upgrade still waits for your yes, and commands that could "
                              "wipe a drive or break Windows stay blocked.")
         self.full.setChecked(s["openclaw_full_control"] == "1")
@@ -95,7 +96,7 @@ class OpenClawTab(QWidget):
         lay.addWidget(self.chat, 1)
         ask = QHBoxLayout()
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Ask OpenClaw to do something...")
+        self.input.setPlaceholderText(f"Ask {STUDIO} to do something...")
         self.input.returnPressed.connect(self.send)
         self.send_btn = QPushButton("Send")
         self.send_btn.clicked.connect(self.send)
@@ -144,7 +145,7 @@ class OpenClawTab(QWidget):
 
     def setup(self, action: str) -> None:
         out = self.studio.tools.run("openclaw_setup", {"action": action})  # the author pressed it: no question
-        self.note.setText(out.get("error") or out.get("say") or "OpenClaw stopped.")
+        self.note.setText(out.get("error") or out.get("say") or f"{STUDIO} stopped.")
         self.refresh()
 
     def send(self) -> None:
@@ -153,7 +154,7 @@ class OpenClawTab(QWidget):
             return
         self.input.clear()
         self.send_btn.setEnabled(False)
-        self.note.setText("OpenClaw is working on it...")
+        self.note.setText(f"{STUDIO} is working on it...")
         run_async(lambda: self.openclaw.ask(text, "tab"), self._answered, self._failed)
         QTimer.singleShot(200, self.show_history)
 
@@ -164,5 +165,5 @@ class OpenClawTab(QWidget):
 
     def _failed(self, why: str) -> None:
         self.send_btn.setEnabled(True)
-        self.note.setText(f"OpenClaw couldn't answer: {why}")
+        self.note.setText(f"{STUDIO} couldn't answer: {why}")
         self.show_history()

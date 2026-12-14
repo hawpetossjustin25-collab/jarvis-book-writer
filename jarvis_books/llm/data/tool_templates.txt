@@ -541,6 +541,14 @@ krita_export | export the krita [picture|file] {source:text} to {out:text}
 material_maker_export | render the material {source:text} into {out_dir:text}
 send_art_to_game | send [the|my|all the] art to [imagination|the game]
 send_art_to_game | sync the art [into the game|]
+assets_status | is the [picture|image] [maker|generator] [installed|ready]
+assets_install | install the [free|] [picture|image] [maker|generator]
+image_make | make a [seamless|tileable] texture of {prompt:text} | {"kind": "texture"}
+image_make | make a sky [picture|] of {prompt:text} | {"kind": "sky"}
+image_make | [make|draw|generate] a picture of {prompt:text}
+model_from_image | turn the picture {image:text} into a 3d model
+asset_make | make a 3d [model|asset] of {prompt:text}
+terrain_make | make [the|some] land [with|of|that looks like] {prompt:text}
 finished_books | which [of my|] books can [become|be made into|be turned into] [a game|games]
 finished_books | [list|show] [my|the] finished books
 book_to_game | [turn|make] [my book|the book|] {title:text} into a game
@@ -819,6 +827,17 @@ million_status | which countries is 2 a million researching
 openclaw_status | [is|] openclaw [agent|] [running|working|installed|ready]
 openclaw_status | [how is|check on|what's up with] openclaw [agent|]
 openclaw_task | [have|ask|let|tell] openclaw [to|] {task:instructions}
+openclaw_task | [have|ask|let|tell] zubzero studio [to|] {task:instructions}
+# ---- steam
+steam_status | is {game:title} ready for steam
+steam_status | [what's|what is] the steam status [of|for] {game:title}
+steam_setup | {game:title} [has|got] steam app id {app_id:callid} [and|] depot {depot_id:callid} [account|build account] {account:name} | {}
+steam_install | install [steamcmd|the steam upload tool]
+steam_signin | sign [in|into] steam [as|with] {account:name}
+steam_upload | upload {game:title} to steam
+steam_upload | put {game:title} on steam [for testing|]
+openclaw_make_game | [have|ask|let] openclaw [make|build] [me|] a game about {idea:idea}
+openclaw_make_game | [make|build|create] me a [new|small|] game about {idea:idea} with openclaw
 openclaw_task | hand [this|it|that] [off|] to openclaw [and|] {task:instructions}
 openclaw_setup | install openclaw [agent|] | {"action": "install"}
 openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}

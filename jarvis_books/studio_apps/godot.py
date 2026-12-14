@@ -18,6 +18,7 @@ SCRATCH = ".jarvis"
 NODE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_ ]{0,63}$")
 CLASS_NAME = re.compile(r"^[A-Z][A-Za-z0-9]{1,63}$")
 RES_PATH = re.compile(r"^res://[A-Za-z0-9_./ -]+$")
+PRESETS = {"Windows Desktop": "Windows Desktop", "Linux": "Linux"}
 
 
 class GodotError(Exception):
@@ -213,10 +214,39 @@ root.free()"""
         return {"ok": failed == 0 and proc.returncode == 0, "passed": passed, "failed": failed, "skipped": skipped,
                 "failures": fails}
 
-    def export(self, preset: str, out: str) -> dict:
-        proc = self._run(["--export-release", preset, out], 3600)
-        return {"ok": proc.returncode == 0 and Path(out).exists(), "exit": proc.returncode, "file": out,
-                "output": (proc.stdout + proc.stderr)[-2000:]}
+    def presets(self) -> list[str]:
+        self._need()
+        cfg = self.project / "export_presets.cfg"
+        text = cfg.read_text(encoding="utf-8", errors="replace") if cfg.is_file() else ""
+        return re.findall(r'^\[preset\.\d+\]\s*\nname="([^"]*)"', text, re.M)
+
+    def add_preset(self, preset: str) -> bool:
+        """Adds one of the standard desktop presets (Windows Desktop, Linux) when the project has no preset by that
+        name. Godot fills in every option left out with its default. True when it was added."""
+        if preset in self.presets():
+            return False
+        platform = PRESETS.get(preset)
+        if platform is None:
+            raise GodotError(f"there's no export preset {preset!r}; the standard ones are {', '.join(PRESETS)}")
+        cfg = self.project / "export_presets.cfg"
+        text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
+        n = len(re.findall(r"^\[preset\.\d+\]", text, re.M))
+        block = (f'[preset.{n}]\n\nname="{preset}"\nplatform="{platform}"\nrunnable=true\n'
+                 f'export_filter="all_resources"\ninclude_filter=""\nexclude_filter="{SCRATCH}/*"\n'
+                 f'export_path=""\n\n[preset.{n}.options]\n\nbinary_format/embed_pck=true\n')
+        cfg.write_text((text.rstrip() + "\n\n" if text.strip() else "") + block, encoding="utf-8")
+        return True
+
+    def export(self, preset: str, out: str, debug: bool = False) -> dict:
+        added = self.add_preset(preset)
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        proc = self._run(["--export-debug" if debug else "--export-release", preset, out], 3600)
+        text = proc.stdout + proc.stderr
+        ok = proc.returncode == 0 and Path(out).exists()
+        result = {"ok": ok, "exit": proc.returncode, "file": out, "preset_added": added, "output": text[-2000:]}
+        if not ok and re.search(r"export templates?.*(not found|missing)|No export template", text, re.I):
+            result["error"] = "Godot's export templates for this exact version aren't installed"
+        return result
 
     def list_files(self, kind: str = "scenes") -> dict:
         self._need()

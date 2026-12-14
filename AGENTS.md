@@ -172,6 +172,9 @@ none. Each task (`agent_s_task`, System level) waits for one yes unless Full con
 /bin/bash code runner (Git Bash, else PowerShell), its Mac/Linux-only yes/no dialog, and the Win+D app switch.
 It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1-mini`, grounding
 `bytedance/ui-tars-1.5-7b`; settings `agent_s_model`, `agent_s_ground_model`). Tests: tests/test_agent_s.py.
+`switch_assistant` also takes `openclaw`: the chat then goes to `OpenClawManager.ask` (one session per chat channel)
+and voice is told to use `openclaw_task` (`OPENCLAW_NOTE`), until "back to Jarvis". Agent S can't think with Ergo:
+Ergo 1.0 answers `Model does not support Image modality` to a picture.
 
 ## Agent S, the Game Studio apps and self-fixing
 
@@ -186,7 +189,9 @@ It uses the first OpenRouter key in the key switcher (main model `openai/gpt-4.1
   per app and topic are in `studio_apps/guides/*.md`; `agent_s_context(task)` puts the API and guide in front of
   Agent S tasks that name an app. Command line: `python -m jarvis_books.studio_apps <call> '<json args>'`.
   Apps are found via `JARVIS_GODOT`/`JARVIS_BLENDER`/`JARVIS_KRITA`/`JARVIS_MATERIAL_MAKER`, PATH, then
-  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Reads are free,
+  `GameDev\Tools`; the project via `JARVIS_GAME_PROJECT` or `GameDev\GameStudioFoundation`. Every call on a game's files (`GAME_CALLS`: godot_*, blender_*, krita_export,
+  material_maker_export, studio_open) also takes `game`: an InsanePrime game's name (through `StudioHub.find_project`)
+  or folder, or any folder with project.godot; relative paths are then inside that game's Godot project. Reads are free,
   changes need a yes, running code inside Godot or Blender is System. Material Maker needs a GPU (Vulkan or
   OpenGL 3); on a headless machine its export fails and says so. Tests: tests/test_studio_apps.py (real Godot
   and Blender runs where installed).
@@ -293,6 +298,10 @@ tests/test_vscode_ergo_chat.py (skips without Node.js).
 
 ## OpenClaw
 
+Justin calls it **Zubzero Studio**, the game maker of his business **Zubzero Games** (`openclaw.NAME`, `openclaw.BUSINESS`):
+every message, the tab, the chat switch and Telegram ("Zubzero ...", "OpenClaw ..." still works) use that name;
+the code, the installed program and its settings keep the name OpenClaw.
+
 `jarvis_books/openclaw/` runs OpenClaw (v2026.12.11, MIT) inside Jarvis (deep doc: `docs/openclaw/deep-doc.md`). It
 replaced Hermes Agent because it used about a third fewer Ergo tokens on the same jobs (measured: 7,020 vs 10,800
 for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses about 1.5 GB of memory (Hermes: 330 MB).
@@ -322,6 +331,37 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
   goes on Telegram) and `openclaw_setup` (System). Tab "OpenClaw" (`ui/openclaw_tab.py`). Tests: tests/test_openclaw.py.
 - **RSI**: `manager.py` and `bridge.py` are protected in `.rsi.json`; a goal asks the RSI to make OpenClaw use Jarvis
   in fewer steps and tokens.
+
+## OpenClaw makes games
+
+`openclaw/games.py` (deep doc `docs/openclaw/game-making-deep-doc.md`): "make me a ... game" (`is_new_game`) to
+OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
+job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
+design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
+(headless Godot) with up to `MAX_FIXES` fix turns. A change to a game ("make the snails faster") stays one normal
+turn. Tests: tests/test_openclaw_games.py (one real Godot check).
+
+## Free pictures and 3D assets
+
+`jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into
+`JarvisBooks\assets3d` stable-diffusion.cpp (CPU build) + SDXS-512 for pictures and TripoSR (code, weights and DINO's
+config, all pinned with SHA-256 in `pins.py`) in its own venv with CPU PyTorch. `worker.py` runs in that venv
+(TripoSR -> Y-up .glb with vertex colours; heightmap + texture -> terrain .glb); it replaces torchmcubes with
+scikit-image and rembg with a plain-background flood fill. Studio calls `assets_status` (Read), `assets_install`
+(System), `image_make`/`model_from_image`/`asset_make`/`terrain_make` (Change, take `game`); every made file is
+logged in `ai_assets.jsonl` in the Godot project for Valve's AI question. GameBuild's stage "assets" uses them by
+itself. `JARVIS_SD_CLI` / `JARVIS_ASSETS_PYTHON` point at other copies. Tests: tests/test_assets3d.py (real tests run
+with `JARVIS_SD_CLI`, `JARVIS_TEST_SDXS`, `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
+
+## Steam
+
+`jarvis_books/steam/` + `assistant/steam_tools.py` (deep doc `docs/openclaw/steam-publishing-deep-doc.md`).
+`steam_setup` saves a game's App ID, Windows depot, build account name and beta branch in `notes/steam.json` (no
+password). `steam_install` puts Valve's SteamCMD in `JarvisBooks\steamcmd` (Valve signature checked on Windows);
+`steam_signin` opens its window so Justin types the password and Steam Guard code himself; `steam_upload` (Outside
+world) exports `exports/steam/windows/<Game>.exe`, writes `app_build_<AppID>.vdf` and runs
+`+run_app_build`, live on the beta branch only (Valve forbids setting the default branch live from a script).
+The Steamworks account, the $100 fee, store review and the Release button are Justin's. Tests: tests/test_steam.py.
 
 ## Unfinished
 

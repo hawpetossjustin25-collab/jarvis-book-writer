@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import (QTableWidgetItem, QTableWidget, QCheckBox, QComboBo
                              QPlainTextEdit, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget,
                              QTextBrowser, QVBoxLayout, QWidget, QApplication)
 
-from jarvis_books.assistant.agent_s_tools import RELAY_NOTE
 from jarvis_books.assistant.chat import now_line
 from jarvis_books.assistant.permissions import LEVEL_LABELS, outcome_note
 from jarvis_books.assistant.tools import SPEEDS, step_speed
@@ -44,6 +43,7 @@ from jarvis_books.ui.tell_panel import TellPanel
 from jarvis_books.ui.category_bar import CategoryBar
 from jarvis_books.ui.tutor import TutorTab
 from jarvis_books.ui.million_tab import MillionTab
+from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.ui.openclaw_tab import OpenClawTab
 from jarvis_books.ui.research import ResearchTab
 from jarvis_books.ui.voice_bridge import VoiceBridge
@@ -174,7 +174,7 @@ class MainWindow(QMainWindow):
         self.million_tab = MillionTab(self.studio)
         self.tabs.addTab(self.million_tab, "2 a Million")
         self.openclaw_tab = OpenClawTab(self.studio)
-        self.tabs.addTab(self.openclaw_tab, "OpenClaw")
+        self.tabs.addTab(self.openclaw_tab, STUDIO)
         self.work_panel.told.connect(self._insaneprime_to_jarvis)
         self.tabs.addTab(self.work_panel, "Tell Jarvis")
         self.categories = CategoryBar(self.tabs)  # the categories wrap onto more rows instead of running off the side
@@ -321,8 +321,9 @@ class MainWindow(QMainWindow):
             "written.\nBooks: " + \
             ", ".join(f"'{b.title}'" for b in books[:30]) + "\n" + now_line()
         system += self._voice_memory(("chat", "voice"), self.studio.tools.current_book_id)
-        if self.studio.tools.active_assistant() == "agent_s":
-            system += "\n\n" + RELAY_NOTE
+        note = self.studio.tools.relay_note()
+        if note:
+            system += "\n\n" + note
         return LiveSession(self.studio.client.live_url, self.studio.client.live_headers(), model, system,
                            self.studio.tools.declarations(),
                            lambda name, args: self.studio.tools.call(name, args, source="voice"),

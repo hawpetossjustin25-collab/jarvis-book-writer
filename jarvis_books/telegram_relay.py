@@ -23,13 +23,13 @@ from pathlib import Path
 from typing import Callable, Optional
 
 BOOK, CREATOR, GAME, OPENCLAW = "book", "creator", "game", "openclaw"
-NAMES = {BOOK: "Book Writer Jarvis", CREATOR: "Game Creator Jarvis", GAME: "In-Game Jarvis", OPENCLAW: "OpenClaw"}
+NAMES = {BOOK: "Book Writer Jarvis", CREATOR: "Game Creator Jarvis", GAME: "In-Game Jarvis", OPENCLAW: "Zubzero Studio"}
 CHANNELS = {CREATOR: "worldcraft", GAME: "game"}  # inbox name for each Jarvis that reads one
 KEEP_S = 7 * 24 * 3600
 LISTENING_S = 90.0
 MAX_TEXT = 3500
 
-_WHO = r"(book(?:\s*writer)?|(?:game\s*)?creator|worldcraft|wc|in[\s-]*game|game|open[\s-]*claw)"
+_WHO = r"(book(?:\s*writer)?|(?:game\s*)?creator|worldcraft|wc|in[\s-]*game|game|open[\s-]*claw|[zs]ub[\s-]*zero(?:\s*studio)?)"
 _NAME = re.compile(rf"{_WHO}(?:\s+jarvis)?\b[:,]?\s*(.*)", re.I | re.S)
 _SWITCH = re.compile(rf"(?:switch|talk|go|change)(?:\s+back)?\s+to\s+(?:the\s+)?{_WHO}(?:\s+jarvis)?[.!]?", re.I)
 _ASK = re.compile(r"(?:which|what|who)(?:\s+\w+){0,3}\s+jarvis(?:\s+\w+){0,4}\??", re.I)
@@ -39,7 +39,7 @@ def target_of(word: str) -> str:
     w = re.sub(r"[\s-]+", "", word.lower())
     if w.startswith("book"):
         return BOOK
-    if w.startswith("openclaw"):
+    if w.startswith(("openclaw", "zubzero", "subzero")):
         return OPENCLAW
     if w in ("creator", "gamecreator", "worldcraft", "wc"):
         return CREATOR
