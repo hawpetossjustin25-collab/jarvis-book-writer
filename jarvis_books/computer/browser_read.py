@@ -26,10 +26,22 @@ SETTLE_MS = 6_000  # longest wait for the page's own requests to finish after it
 MAX_TEXT = 15_000
 MAX_HEAD = 64 * 1024  # a request's first line and headers
 IDLE_S = 60.0  # a quiet connection through the gate is closed
-SEARCH_URL = "https://www.bing.com/search?q={q}&setlang=en&cc=US&adlt=strict"
-_RESULTS_JS = """() => [...document.querySelectorAll('li.b_algo')].map(li => {
-  const a = li.querySelector('h2 a'); const p = li.querySelector('p');
-  return a ? {title: a.innerText, url: a.href, snippet: p ? p.innerText : ''} : null}).filter(Boolean)"""
+# Search pages read in the browser, in order (name, address, script that lists the results). On the laptop the
+# DuckDuckGo and Startpage pages answer the hidden Edge, while Bing asks it to solve a challenge.
+ENGINES = (
+    ("duckduckgo", "https://duckduckgo.com/?q={q}&kl=us-en&kp=1",
+     """() => [...document.querySelectorAll('article[data-testid=result]')].map(r => {
+       const a = r.querySelector('[data-testid=result-title-a]'); const p = r.querySelector('[data-result=snippet]');
+       return a ? {title: a.innerText, url: a.href, snippet: p ? p.innerText : ''} : null}).filter(Boolean)"""),
+    ("startpage", "https://www.startpage.com/do/search?q={q}",
+     """() => [...document.querySelectorAll('div.result')].map(r => {
+       const a = r.querySelector('a.result-title'); const p = r.querySelector('p.description');
+       return a ? {title: a.innerText, url: a.href, snippet: p ? p.innerText : ''} : null}).filter(Boolean)"""),
+    ("bing", "https://www.bing.com/search?q={q}&setlang=en&cc=US&adlt=strict",
+     """() => [...document.querySelectorAll('li.b_algo')].map(li => {
+       const a = li.querySelector('h2 a'); const p = li.querySelector('p');
+       return a ? {title: a.innerText, url: a.href, snippet: p ? p.innerText : ''} : null}).filter(Boolean)"""),
+)
 
 
 class BrowserError(NotFound):
@@ -144,7 +156,7 @@ class BrowserReader:
         # Edge is signed by Microsoft and already installed, so Smart App Control allows it and nothing is downloaded
         self.launch = launch if launch is not None else ({"channel": "msedge"} if sys.platform == "win32" else {})
         self.load_timeout_ms, self.settle_ms = load_timeout_ms, settle_ms
-        self.search_url = SEARCH_URL
+        self.engines = ENGINES
         self._lock = threading.Lock()
 
     def unavailable(self) -> Optional[str]:
@@ -160,20 +172,29 @@ class BrowserReader:
         return self._with_page(url, lambda page: self._text(page, max_chars))
 
     def search(self, query: str, limit: int = 8) -> list[dict]:
-        """Bing's results for the query, read from the page a person would see."""
-        url = self.search_url.format(q=quote_plus(query))
-
-        def results(page) -> list[dict]:
-            found = []
-            for r in page.evaluate(_RESULTS_JS) or []:
-                href = _bing_target(html.unescape(str(r.get("url") or "")))
-                if href.startswith(("http://", "https://")):
-                    found.append({"title": str(r.get("title") or "").strip(), "url": href,
-                                  "snippet": str(r.get("snippet") or "").strip()})
-                if len(found) >= limit:
-                    break
-            return found
-        return self._with_page(url, results)
+        """Results from the first search page that gives any, read as a person would see them."""
+        problems = []
+        for name, address, script in self.engines:
+            def results(page, script=script) -> list[dict]:
+                found = []
+                for r in page.evaluate(script) or []:
+                    href = _bing_target(html.unescape(str(r.get("url") or "")))
+                    if href.startswith(("http://", "https://")):
+                        found.append({"title": str(r.get("title") or "").strip(), "url": href,
+                                      "snippet": str(r.get("snippet") or "").strip()})
+                    if len(found) >= limit:
+                        break
+                return found
+            try:
+                found = self._with_page(address.format(q=quote_plus(query)), results)
+            except NotFound as exc:
+                problems.append(f"{name}: {exc}")
+                continue
+            if found:
+                return found
+            problems.append(f"{name}: no results (it may want a robot check)")
+        log.info("browser search found nothing: %s", "; ".join(problems))
+        return []
 
     # ---- the browser ----------------------------------------------------------------------------------
     def _with_page(self, url: str, use):

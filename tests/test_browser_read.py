@@ -110,12 +110,16 @@ def test_the_browser_reads_text_the_page_makes_with_javascript(site):
     assert "/private-data" not in seen  # the page's own requests are checked too
 
 
-def test_the_browser_search_reads_the_results_page(site):
-    base, _ = site
+def test_the_browser_search_uses_the_first_page_with_results(site):
+    from jarvis_books.computer.browser_read import ENGINES
+    base, seen = site
     r = reader()
-    r.search_url = base + "/search?q={q}"
+    bing = ENGINES[-1][2]
+    r.engines = [("challenge", base + "/post?q={q}", ENGINES[0][2]), ("gone", base + "/gone?q={q}", bing),
+                 ("bing", base + "/search?q={q}", bing)]
     found = run_or_skip(lambda: r.search("sell a game on steam"))
     assert found == [{"title": "Steam", "url": "https://store.steampowered.com/", "snippet": "Sell your game"}]
+    assert [p.split("?")[0] for p in seen if not p.startswith("/private")] == ["/post", "/gone", "/search"]
 
 
 def test_a_missing_page_is_not_found(site):
