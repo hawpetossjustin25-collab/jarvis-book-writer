@@ -33,6 +33,7 @@ THREADS = 2
 MEMORY_LIMIT = "1GB"
 QUERY_ROWS = 200
 QUERY_SECONDS = 20
+MAX_PICTURE = 1024  # heatmap picture: squares across at most, and pixels across at most
 REPORTS = ("summary", "difficulty", "heatmap", "performance", "assets")
 ASSET_KINDS = {".glb": "model", ".gltf": "model", ".blend": "model", ".png": "picture", ".jpg": "picture",
                ".jpeg": "picture", ".webp": "picture", ".svg": "picture", ".ogg": "sound", ".wav": "sound",
@@ -302,7 +303,14 @@ class GameData:
         if not cells:
             return {**out, "cells": [], "picture": None}
         xs, zs, top = [c[0] for c in cells], [c[1] for c in cells], cells[0][2]
-        x0, z0, scale = min(xs), min(zs), 16
+        x0, z0 = min(xs), min(zs)
+        across = max(max(xs) - x0, max(zs) - z0) + 1
+        if across > MAX_PICTURE:
+            return {**out, "picture": None, "note": f"the places span {across} squares; ask again with a bigger cell "
+                    f"for a picture (at most {MAX_PICTURE} squares across)",
+                    "cells": [{"x_m": [c[0] * cell, (c[0] + 1) * cell], "z_m": [c[1] * cell, (c[1] + 1) * cell],
+                               "count": c[2]} for c in cells[:20]]}
+        scale = max(1, min(16, MAX_PICTURE // across))
         grid = {(c[0], c[1]): c[2] for c in cells}
         pixels = []
         for gz in range(z0, max(zs) + 1):
