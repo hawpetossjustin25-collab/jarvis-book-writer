@@ -121,10 +121,10 @@ class GameBuild:
 
     def _install_assets(self, name: str, progress: Callable[[float, str], None], at: float,
                         cancel: threading.Event) -> None:
-        """A first install (about 3 GB) can take longer than one OpenClaw turn, so Jarvis does it outside the turns."""
+        """A first install (about 3.5 GB) can take longer than one OpenClaw turn, so Jarvis does it outside the turns."""
         if self.assets is None or (self.assets.images_ready() and self.assets.models_ready()):
             return
-        self._say(f"'{name}': installing the free picture and 3D model makers first (about 3 GB, once).")
+        self._say(f"'{name}': installing the free picture and 3D model makers first (about 3.5 GB, once).")
         try:
             with cancelling(cancel):
                 self.assets.install(lambda f, t: progress(at, t), missing_only=True)

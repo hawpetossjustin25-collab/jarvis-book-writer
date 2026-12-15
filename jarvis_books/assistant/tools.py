@@ -630,7 +630,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
         if name == "openclaw_make_game":
             kit = self._studio().assets()
             install = ("" if kit.images_ready() and kit.models_ready() else
-                       ", installing the free picture and 3D model makers first (about 3 GB of downloads)")
+                       ", installing the free picture and 3D model makers first (about 3.5 GB of downloads)")
             return f"Have {STUDIO} make a new 3D game{install}: {truncate_words(args.get('idea', ''), 40)}"
         if name == "send_api":
             body = (args.get("body") or "").strip()

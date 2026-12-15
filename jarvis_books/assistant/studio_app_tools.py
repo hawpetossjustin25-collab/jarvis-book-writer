@@ -76,8 +76,8 @@ STUDIO_DECLARATIONS = [
           "and check it in Godot (the 'Send Art to Imagination' button).", {"force": B, "size": I}),
     _decl("assets_status", "Whether the free picture maker and 3D model maker (they run on this computer, no "
           "internet or tokens needed) are installed."),
-    _decl("assets_install", "Install the free picture maker (stable-diffusion.cpp with SDXS) and the picture-to-3D "
-          "maker (TripoSR) into Jarvis's folder: about 3 GB, downloaded once and checked."),
+    _decl("assets_install", "Install the free picture maker (SDXS) and the picture-to-3D maker (TripoSR) into "
+          "Jarvis's folder: about 3.5 GB, downloaded once and checked."),
     _decl("image_make", "Make a picture on this computer for the game. kind: texture (seamless 512x512 ground, wall, "
           "road or roof texture that tiles), sky (1024x512 panorama), heightmap (grayscale land shape), object (one "
           "thing on a white background, for model_from_image) or picture. path defaults to art/ai/<prompt>.png. "
@@ -186,7 +186,7 @@ class StudioAppTools:
             "krita_export": f"export the Krita picture {f('source')} to {f('out')}",
             "material_maker_export": f"render the material {f('source')} into textures in {f('out_dir')}",
             "send_art_to_game": "send all changed art into the game and check it",
-            "assets_install": "install the free picture and 3D model makers (about 3 GB)",
+            "assets_install": "install the free picture and 3D model makers (about 3.5 GB)",
             "image_make": f"make a {f('kind') or 'picture'} picture of {f('prompt')}",
             "model_from_image": f"turn the picture {f('image')} into a 3D model",
             "asset_make": f"make a 3D model of {f('prompt')}",
