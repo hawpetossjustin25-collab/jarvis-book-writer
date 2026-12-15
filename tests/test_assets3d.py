@@ -466,16 +466,36 @@ def test_worker_cuts_the_object_out_of_its_plain_background():
         worker.cut_out(np.full((10, 10, 3), 250, np.uint8))
 
 
+def link(target, link_path) -> None:
+    """Points link_path at the real tool. Windows accounts without symlink rights get a junction for a folder and a
+    hard link (or a copy, across drives) for a file, none of which need admin."""
+    target, link_path = Path(target), Path(link_path)
+    try:
+        os.symlink(target, link_path, target_is_directory=target.is_dir())
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        if target.is_dir():
+            import _winapi
+            _winapi.CreateJunction(str(target.resolve()), str(link_path))
+        else:
+            try:
+                os.link(target, link_path)
+            except OSError:
+                import shutil
+                shutil.copy2(target, link_path)
+
+
 def _real_kit(tmp_path, monkeypatch, detail: str = "normal") -> AssetKit:
     """The real tools; detail normal is the first kit's path (tests/test_asset_detail.py runs high)."""
     monkeypatch.setenv("JARVIS_ASSETS_PYTHON", REAL_PY)
     kit = AssetKit(tmp_path / "home", detail=lambda: detail)
     kit.root.mkdir(parents=True)
-    os.symlink(REAL_SDXS, kit.sdxs, target_is_directory=True) if REAL_SDXS else None
+    link(REAL_SDXS, kit.sdxs) if REAL_SDXS else None
     if REAL_TSR:
         (kit.root / "triposr").mkdir()
-        os.symlink(Path(REAL_TSR) / "src", kit.triposr_src)
-        os.symlink(Path(REAL_TSR) / "weights", kit.weights)
+        link(Path(REAL_TSR) / "src", kit.triposr_src)
+        link(Path(REAL_TSR) / "weights", kit.weights)
     return kit
 
 
@@ -569,3 +589,18 @@ def test_a_prompt_that_looks_like_an_option_is_still_the_prompt(tmp_path):
     kit.image("-style", tmp_path / "p.png")
     args = worker.parser().parse_args([str(a) for a in calls[0][2:]])
     assert args.prompt == "-style" and args.job == "image"
+
+
+def test_link_falls_back_to_a_hard_link_for_a_file_without_symlink_rights(tmp_path, monkeypatch):
+    target = tmp_path / "model.pth"
+    target.write_bytes(b"weights")
+
+    def refused(*a, **k):
+        raise OSError(1314, "A required privilege is not held by the client")
+    monkeypatch.setattr(os, "symlink", refused)
+    monkeypatch.setattr(sys, "platform", "win32")
+    link(target, tmp_path / "kit.pth")
+    assert (tmp_path / "kit.pth").read_bytes() == b"weights" and not (tmp_path / "kit.pth").is_symlink()
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(OSError):
+        link(target, tmp_path / "other.pth")

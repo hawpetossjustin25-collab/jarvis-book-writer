@@ -18,7 +18,7 @@ from jarvis_books.assets3d import pins, prompts
 from jarvis_books.assets3d.kit import DETAIL, KINDS, WORKER, AssetError, AssetKit, ai_made
 from jarvis_books.openclaw.games import STAGES
 from jarvis_books.studio_apps import StudioApps
-from tests.test_assets3d import GODOT, REAL_PY, REAL_SDXS, REAL_TSR, _godot_reads, _real_kit, needs_sd, needs_tsr, \
+from tests.test_assets3d import GODOT, REAL_PY, REAL_SDXS, REAL_TSR, _godot_reads, _real_kit, link, needs_sd, needs_tsr, \
     ready_kit
 
 np = pytest.importorskip("numpy")
@@ -407,7 +407,7 @@ def test_real_esrgan_makes_a_texture_4x_bigger_and_keeps_it_seamless(tmp_path):
 def test_real_high_detail_texture_is_2048_with_maps_from_the_best_of_3(tmp_path, monkeypatch):
     kit = _real_kit(tmp_path, monkeypatch)
     kit.upscaler.parent.mkdir(parents=True, exist_ok=True)
-    os.symlink(REAL_ESR, kit.upscaler)
+    link(REAL_ESR, kit.upscaler)
     out = kit.image("mossy cobblestone road", tmp_path / "road.png", "texture", seed=11,
                     details="rounded grey stones, dark mortar, moss in the cracks", detail="high")
     from PIL import Image
@@ -426,7 +426,7 @@ def test_real_high_detail_texture_is_2048_with_maps_from_the_best_of_3(tmp_path,
 def test_real_high_detail_building_is_outward_textured_and_within_its_face_budget(tmp_path, monkeypatch):
     kit = _real_kit(tmp_path, monkeypatch)
     kit.upscaler.parent.mkdir(parents=True, exist_ok=True)
-    os.symlink(REAL_ESR, kit.upscaler)
+    link(REAL_ESR, kit.upscaler)
     game = tmp_path / "Town"
     game.mkdir()
     (game / "project.godot").write_text("config_version=5\n")
