@@ -397,7 +397,7 @@ def install_event_log(project: Path) -> dict:
     if not godot.is_file():
         raise GameDataError(f"{project} isn't a Godot project (no project.godot)")
     src, dest = TEMPLATE_GAME / EVENT_LOG, project / EVENT_LOG
-    copied = not dest.is_file() or dest.read_bytes() != src.read_bytes()
+    copied = not dest.is_file()  # a recorder the game already has (maybe edited) is kept
     if copied:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
