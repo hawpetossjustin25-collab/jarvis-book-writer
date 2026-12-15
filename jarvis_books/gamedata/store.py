@@ -64,7 +64,16 @@ class GameDataError(Exception):
 def data_root(project: Path) -> Path:
     """notes/ of an InsanePrime workspace, else a .jarvis folder in the Godot project that Godot skips."""
     project = Path(project)
-    return project.parent / "notes" if (project.parent / PROJECT_FILE).is_file() else project / ".jarvis"
+    if (project.parent / PROJECT_FILE).is_file():
+        from jarvis_books.insaneprime.workspace import InsanePrimeError, notes_path  # it imports studio_apps -> us
+        try:
+            return notes_path(project.parent)  # refuses a notes folder linked outside the game
+        except InsanePrimeError as exc:
+            raise GameDataError(str(exc)) from None
+    own = project / ".jarvis"
+    if own.is_symlink() or (own.exists() and project.resolve() not in own.resolve().parents):
+        raise GameDataError(f"{own} links outside the game; Jarvis won't write game data there")
+    return own
 
 
 def _setting(text: str, key: str) -> str:
