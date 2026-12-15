@@ -350,14 +350,17 @@ turn. Tests: tests/test_openclaw_games.py (one real Godot check).
 ## Free pictures and 3D assets
 
 `jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into
-`JarvisBooks\assets3d` stable-diffusion.cpp (CPU build) + SDXS-512 for pictures and TripoSR (code, weights and DINO's
-config, all pinned with SHA-256 in `pins.py`) in its own venv with CPU PyTorch. `worker.py` runs in that venv
-(TripoSR -> Y-up .glb with vertex colours; heightmap + texture -> terrain .glb); it replaces torchmcubes with
+`JarvisBooks\assets3d` SDXS-512 DreamShaper (diffusers layout, in `assets3d\sdxs`) for pictures and TripoSR (code,
+weights and DINO's config), all pinned with SHA-256 in `pins.py`, in its own venv with CPU PyTorch and diffusers.
+`worker.py` runs in that venv (SDXS picture in one step, with every convolution wrapped round the edges for tiling
+textures and skies; TripoSR -> Y-up .glb with vertex colours; heightmap + texture -> terrain .glb); it replaces torchmcubes with
 scikit-image and rembg with a plain-background flood fill. Studio calls `assets_status` (Read), `assets_install`
 (System), `image_make`/`model_from_image`/`asset_make`/`terrain_make` (Change, take `game`); every made file is
 logged in `ai_assets.jsonl` in the Godot project for Valve's AI question. GameBuild's stage "assets" uses them by
-itself. `JARVIS_SD_CLI` / `JARVIS_ASSETS_PYTHON` point at other copies. Tests: tests/test_assets3d.py (real tests run
-with `JARVIS_SD_CLI`, `JARVIS_TEST_SDXS`, `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
+itself. `JARVIS_ASSETS_PYTHON` points at another Python with the packages. No downloaded .exe: on the laptop a Windows
+Application Control policy (WinError 4551) blocked stable-diffusion.cpp's unsigned sd-cli.exe, so the first kit's
+`sd\` and `models\` folders are removed by the next install. Tests: tests/test_assets3d.py (real tests run with
+`JARVIS_TEST_SDXS` (the SDXS folder), `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
 
 ## Steam
 
@@ -368,6 +371,17 @@ password). `steam_install` puts Valve's SteamCMD in `JarvisBooks\steamcmd` (Valv
 world) exports `exports/steam/windows/<Game>.exe`, writes `app_build_<AppID>.vdf` and runs
 `+run_app_build`, live on the beta branch only (Valve forbids setting the default branch live from a script).
 The Steamworks account, the $100 fee, store review and the Release button are Justin's. Tests: tests/test_steam.py.
+
+## Game data (DuckDB)
+
+`jarvis_books/gamedata/` (deep doc `docs/openclaw/duckdb-deep-doc.md`): one DuckDB file per game
+(`notes/game.duckdb`, or `<project>/.jarvis/` for a bare project) with play-test events and assets. Games record
+events through the `EventLog` autoload in the template (`addons/zubzero/event_log.gd`; `game_events_install` for old
+games); Jarvis's headless runs go to `notes/playtests/`, real play to Godot's `user://playtests/`. Calls:
+`game_data_refresh` (Safe), `game_report` (Read: summary, difficulty, heatmap + PNG, performance, assets),
+`game_data_query` (Read: one SELECT, read-only connection, file access off, row and time caps), `game_playtest`
+(Safe: headless at a fixed 60 fps). DuckDB: 2 threads, 1 GB, no extension downloads, one writer per file. Tests:
+tests/test_gamedata.py (the real Godot test needs Godot 4.8).
 
 ## Unfinished
 

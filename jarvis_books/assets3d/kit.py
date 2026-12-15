@@ -1,6 +1,6 @@
-"""The asset kit: installs the free picture maker and TripoSR into JarvisBooks\\assets3d, and makes pictures, 3D
-models and terrain for a game. Everything runs on the CPU with argument lists (no shell), and every download is
-checked against its pinned SHA-256 before it is used."""
+"""The asset kit: installs the free picture maker (SDXS) and TripoSR into JarvisBooks\\assets3d, and makes pictures,
+3D models and terrain for a game. Everything runs on the CPU in the kit's own Python, started with argument lists (no
+shell), and every download is checked against its pinned SHA-256 before it is used."""
 from __future__ import annotations
 
 import hashlib
@@ -28,15 +28,16 @@ AI_LOG = "ai_assets.jsonl"
 INSTALL_LOCK = threading.Lock()
 CHUNK = 1 << 20
 
-# kind -> (width, height, sd-cli flags, how the prompt is wrapped)
+# kind -> (width, height, which edges wrap round so the picture tiles, how the prompt is wrapped)
 KINDS = {
-    "texture": (512, 512, ["--circular"], "seamless tileable {p} texture, top-down, flat even lighting, game asset"),
-    "sky": (1024, 512, ["--circularx"], "panoramic sky, {p}, wide horizon, game skybox"),
-    "heightmap": (512, 512, [], "grayscale heightmap of {p}, top-down, smooth gradients, black is low, white is high"),
-    "object": (512, 512, [], "{p}, single object, centred, full view, three-quarter view, plain white background, "
-                             "3d game asset"),
-    "picture": (512, 512, [], "{p}"),
+    "texture": (512, 512, "xy", "seamless tileable {p} texture, top-down, flat even lighting, game asset"),
+    "sky": (1024, 512, "x", "panoramic sky, {p}, wide horizon, game skybox"),
+    "heightmap": (512, 512, "none", "grayscale heightmap of {p}, top-down, smooth gradients, black is low, white is high"),
+    "object": (512, 512, "none", "{p}, single object, centred, full view, three-quarter view, plain white background, "
+                                 "3d game asset"),
+    "picture": (512, 512, "none", "{p}"),
 }
+LEGACY = ("sd", "models")  # the first kit's stable-diffusion.cpp and model: Windows blocked its unsigned sd-cli.exe
 
 
 class AssetError(Exception):
@@ -85,15 +86,10 @@ class AssetKit:
         self.runner, self.fetch, self.python, self.windows = runner, fetch, python, windows
         self.threads = threads or max(1, os.cpu_count() or 1)
 
-    # ---- where things are (JARVIS_SD_CLI / JARVIS_ASSETS_PYTHON point at copies built elsewhere)
-    @property
-    def sd_cli(self) -> Path:
-        override = os.environ.get("JARVIS_SD_CLI")
-        return Path(override) if override else self.root / "sd" / ("sd-cli.exe" if self.windows else "sd-cli")
-
+    # ---- where things are (JARVIS_ASSETS_PYTHON points at a Python with the packages, set up elsewhere)
     @property
     def sdxs(self) -> Path:
-        return self.root / "models" / pins.SDXS.name
+        return self.root / "sdxs"
 
     @property
     def triposr_src(self) -> Path:
@@ -111,27 +107,29 @@ class AssetKit:
         venv = self.root / "venv"
         return venv / "Scripts" / "python.exe" if self.windows else venv / "bin" / "python"
 
-    def images_ready(self) -> bool:
-        return self.sd_cli.is_file() and self.sdxs.is_file()
-
-    def _installed(self) -> bool:
+    def _installed(self, part: str, version: str) -> bool:
         """The marker install() writes last: a stopped install (say, during pip) doesn't count as ready."""
+        if "JARVIS_ASSETS_PYTHON" in os.environ:
+            return self.venv_python.is_file()
         try:
             done = json.loads((self.root / "installed.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-        return done.get("triposr") == pins.TRIPOSR_COMMIT and done.get("torch") == pins.TORCH
+        return done.get(part) == version and done.get("torch") == pins.TORCH and self.venv_python.is_file()
+
+    def images_ready(self) -> bool:
+        return (self._installed("sdxs", pins.SDXS_REVISION)
+                and all((self.sdxs / p.name).is_file() for p in pins.SDXS_FILES))
 
     def models_ready(self) -> bool:
-        python_ok = "JARVIS_ASSETS_PYTHON" in os.environ or self._installed()
-        return (python_ok and self.venv_python.is_file() and (self.triposr_src / "tsr" / "system.py").is_file()
+        return (self._installed("triposr", pins.TRIPOSR_COMMIT) and (self.triposr_src / "tsr" / "system.py").is_file()
                 and all((self.weights / p.name).is_file() for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG)))
 
     def status(self) -> dict:
         return {"pictures": "ready" if self.images_ready() else "not installed (assets_install)",
                 "3d_models": "ready" if self.models_ready() else "not installed (assets_install)",
                 "folder": str(self.root),
-                "made_with": f"stable-diffusion.cpp {pins.SD_TAG} + SDXS-512 (pictures), "
+                "made_with": f"SDXS-512 {pins.SDXS_REVISION[:8]} with diffusers (pictures), "
                              f"TripoSR {pins.TRIPOSR_COMMIT[:8]} (3D models)"}
 
     # ---- install
@@ -169,7 +167,7 @@ class AssetKit:
         part.replace(dest)
 
     def install(self, progress: Callable[[float, str], None] = lambda f, t: None, missing_only: bool = False) -> dict:
-        """Downloads and checks everything (about 2.6 GB plus CPU PyTorch), then builds TripoSR's own Python.
+        """Downloads and checks everything (about 3.5 GB with CPU PyTorch), then builds the kit's own Python.
         One install at a time (a game build's and Justin's would write the same files); `missing_only` skips it
         when another install already finished it."""
         progress(0.01, "waiting for the other install of the picture and 3D makers")
@@ -186,23 +184,10 @@ class AssetKit:
     def _install(self, progress: Callable[[float, str], None]) -> dict:
         self.root.mkdir(parents=True, exist_ok=True)
         cache = self.root / "downloads"
-        build = pins.SD_BUILDS[self.windows]
-        self._download(build, cache / build.name, progress, 0.05)
-        sd_dir = self.root / "sd"
-        new = self.root / "sd.new"
-        shutil.rmtree(new, ignore_errors=True)
-        _safe_unzip(cache / build.name, new)
-        name = "sd-cli.exe" if self.windows else "sd-cli"
-        exe = next(new.rglob(name), None)
-        if exe is None:
-            shutil.rmtree(new, ignore_errors=True)
-            raise AssetError(f"the stable-diffusion.cpp download has no {name}")
-        shutil.rmtree(sd_dir, ignore_errors=True)
-        exe.parent.replace(sd_dir)
-        shutil.rmtree(new, ignore_errors=True)
-        if not self.windows:
-            (sd_dir / name).chmod(0o755)
-        self._download(pins.SDXS, self.sdxs, progress, 0.15)
+        for old in LEGACY:
+            shutil.rmtree(self.root / old, ignore_errors=True)
+        for i, pin in enumerate(pins.SDXS_FILES):
+            self._download(pin, self.sdxs / pin.name, progress, 0.05 + 0.3 * i / len(pins.SDXS_FILES))
         self._download(pins.TRIPOSR_CODE, cache / pins.TRIPOSR_CODE.name, progress, 0.4)
         code = self.root / "triposr" / "code.new"
         shutil.rmtree(code, ignore_errors=True)
@@ -214,18 +199,18 @@ class AssetKit:
         shutil.rmtree(code, ignore_errors=True)
         for i, pin in enumerate((*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG)):
             self._download(pin, self.weights / pin.name, progress, 0.45 + 0.1 * i)
-        progress(0.75, "Setting up TripoSR's own Python (CPU PyTorch)")
+        progress(0.75, "Setting up the picture and 3D makers' own Python (CPU PyTorch)")
         if "JARVIS_ASSETS_PYTHON" not in os.environ:
             venv = self.root / "venv"
             # every time: on a venv left by a stopped install it puts pip back, on a good one it changes nothing
-            self._run([self.python, "-m", "venv", str(venv)], 600, "making TripoSR's Python")
+            self._run([self.python, "-m", "venv", str(venv)], 600, "making the kit's Python")
             self._run([str(self.venv_python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
                        "--index-url", pins.TORCH_INDEX, pins.TORCH], PIP_TIMEOUT_S, "installing CPU PyTorch")
             self._run([str(self.venv_python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                       *pins.VENV_PACKAGES], PIP_TIMEOUT_S, "installing TripoSR's packages")
+                       *pins.VENV_PACKAGES], PIP_TIMEOUT_S, "installing the kit's packages")
         shutil.rmtree(cache, ignore_errors=True)
         (self.root / "installed.json").write_text(json.dumps({
-            "sd": pins.SD_TAG, "sdxs": pins.SDXS.sha256, "triposr": pins.TRIPOSR_COMMIT, "torch": pins.TORCH,
+            "sdxs": pins.SDXS_REVISION, "triposr": pins.TRIPOSR_COMMIT, "torch": pins.TORCH,
             "packages": list(pins.VENV_PACKAGES)}, indent=1), encoding="utf-8")
         progress(1.0, "Pictures and 3D models are ready")
         return {"installed": True, **self.status()}
@@ -250,20 +235,23 @@ class AssetKit:
             raise AssetError("say what the picture should show")
         if not self.images_ready():
             raise AssetError("the picture maker isn't installed yet (assets_install)")
-        w, h, flags, wrap = KINDS[kind]
+        w, h, tile, wrap = KINDS[kind]
         out = Path(out)
         out.parent.mkdir(parents=True, exist_ok=True)
         text = wrap.format(p=prompt.strip())
-        self._run([self.sd_cli, "-m", self.sdxs, "--cfg-scale", "1", "--steps", "1", "-t", self.threads,
-                   "-W", w, "-H", h, "--seed", int(seed), *flags, "-p", text, "-o", out],
-                  IMAGE_TIMEOUT_S, "making the picture")
+        made = self._worker(["image", "--model", self.sdxs, f"--prompt={text}", "--out", out, "--width", w,
+                             "--height", h, "--tile", tile, "--seed", int(seed), "--threads", self.threads],
+                            IMAGE_TIMEOUT_S, "making the picture")
         if not out.is_file():
             raise AssetError("the picture maker finished without saving a picture")
-        return {"ok": True, "picture": str(out), "kind": kind, "size": f"{w}x{h}", "prompt": text}
+        return {"ok": True, "picture": str(out), "kind": kind, "size": f"{w}x{h}", "prompt": text,
+                "seed": made.get("seed")}
 
-    def _worker(self, args: list, timeout: int, what: str) -> dict:
+    def _need_models(self) -> None:
         if not self.models_ready():
             raise AssetError("the 3D model maker isn't installed yet (assets_install)")
+
+    def _worker(self, args: list, timeout: int, what: str) -> dict:
         proc = self._run([self.venv_python, WORKER, *args], timeout, what, check=False)
         last = next((line for line in reversed((proc.stdout or "").splitlines()) if line.startswith("{")), "")
         try:
@@ -279,6 +267,7 @@ class AssetKit:
             raise AssetError(f"there's no picture at {image}")
         if not 0.05 <= float(height) <= 500:
             raise AssetError("height is in metres, from 0.05 to 500")
+        self._need_models()
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         return self._worker(["model", "--src", self.triposr_src, "--weights", self.weights, "--image", image,
                              "--out", out, "--height", float(height), "--resolution", int(resolution)],
@@ -289,6 +278,7 @@ class AssetKit:
         for p in (heightmap, texture):
             if not Path(p).is_file():
                 raise AssetError(f"there's no picture at {p}")
+        self._need_models()
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         return self._worker(["terrain", "--heightmap", heightmap, "--texture", texture, "--out", out,
                              "--size", float(size), "--height", float(height), "--tile", float(tile)],

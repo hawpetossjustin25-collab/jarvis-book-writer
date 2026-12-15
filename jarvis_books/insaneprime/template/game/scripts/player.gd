@@ -12,6 +12,9 @@ var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9
 
 func _physics_process(delta: float) -> void:
 	if global_position.y < fall_limit:
+		var events = get_node_or_null("/root/EventLog")  # Jarvis's play-test recorder, when the game has it
+		if events != null:
+			events.event("death", {"cause": "fell"})
 		global_position = spawn
 		velocity = Vector3.ZERO
 	if not is_on_floor():

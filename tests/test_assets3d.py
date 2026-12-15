@@ -1,5 +1,5 @@
-"""The free picture and 3D model maker: pinned, checked install; pictures with stable-diffusion.cpp; models and land
-through the worker; the studio calls Zubzero Studio uses; and, where the real tools are here, real pictures and
+"""The free picture and 3D model maker: pinned, checked install; pictures, models and land through the worker in the
+kit's own Python; the studio calls Zubzero Studio uses; and, where the real tools are here, real pictures and
 models that Godot 4.8 imports."""
 from __future__ import annotations
 
@@ -29,11 +29,11 @@ from jarvis_books.studio_apps.proc import cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
 ASSET_CALLS = ("image_make", "model_from_image", "asset_make", "terrain_make")
-# real tools for the slow tests: a working sd-cli, the SDXS file, TripoSR (src/ + weights/) and its Python
-REAL_SD, REAL_SDXS = os.environ.get("JARVIS_SD_CLI", ""), os.environ.get("JARVIS_TEST_SDXS", "")
+# real tools for the slow tests: SDXS's folder (diffusers layout), TripoSR (src/ + weights/) and the kit's Python
+REAL_SDXS = os.environ.get("JARVIS_TEST_SDXS", "")
 REAL_TSR, REAL_PY = os.environ.get("JARVIS_TEST_TRIPOSR", ""), os.environ.get("JARVIS_ASSETS_PYTHON", "")
-needs_sd = pytest.mark.skipif(not (Path(REAL_SD).is_file() and Path(REAL_SDXS).is_file()),
-                              reason="stable-diffusion.cpp and SDXS aren't here (JARVIS_SD_CLI, JARVIS_TEST_SDXS)")
+needs_sd = pytest.mark.skipif(not (Path(REAL_PY).is_file() and Path(REAL_SDXS, "model_index.json").is_file()),
+                              reason="SDXS and the kit's Python aren't here (JARVIS_TEST_SDXS, JARVIS_ASSETS_PYTHON)")
 needs_py = pytest.mark.skipif(not Path(REAL_PY).is_file(), reason="the asset Python isn't here (JARVIS_ASSETS_PYTHON)")
 needs_tsr = pytest.mark.skipif(not (Path(REAL_PY).is_file() and Path(REAL_TSR, "weights", "model.ckpt").is_file()),
                                reason="TripoSR isn't here (JARVIS_TEST_TRIPOSR, JARVIS_ASSETS_PYTHON)")
@@ -57,21 +57,18 @@ def downloads(monkeypatch):
     """Small stand-ins for every pinned download, with their real SHA-256s, served by a fake fetch."""
     top = f"TripoSR-{pins.TRIPOSR_COMMIT}/"
     files = {
-        "sd": _zip({"sd-cli.exe": b"exe", "sd-cli": b"#!/bin/sh\n", "stable-diffusion.dll": b"dll"}),
-        "sdxs": b"weights" * 10,
+        "unet": b"weights" * 10, "index": b'{"_class_name": "StableDiffusionPipeline"}',
         "tsr": _zip({top + "tsr/system.py": "class TSR: pass\n", top + "LICENSE": "MIT", top + "run.py": "x",
                      top + "examples/big.png": "x"}),
         "ckpt": b"ckpt" * 5, "yaml": b"cond_image_size: 512\n", "dino": b"{}",
     }
-    for windows in (True, False):
-        monkeypatch.setitem(pins.SD_BUILDS, windows, _pin("sd.zip", files["sd"]))
-    monkeypatch.setattr(pins, "SDXS", _pin("sdxs.safetensors", files["sdxs"]))
+    monkeypatch.setattr(pins, "SDXS_FILES", (_pin("unet/diffusion_pytorch_model.safetensors", files["unet"]),
+                                             _pin("model_index.json", files["index"])))
     monkeypatch.setattr(pins, "TRIPOSR_CODE", _pin("triposr.zip", files["tsr"]))
     monkeypatch.setattr(pins, "TRIPOSR_WEIGHTS", (_pin("model.ckpt", files["ckpt"]), _pin("config.yaml", files["yaml"])))
     monkeypatch.setattr(pins, "DINO_CONFIG", _pin("dino-vitb16.json", files["dino"]))
-    for var in ("JARVIS_SD_CLI", "JARVIS_ASSETS_PYTHON"):
-        monkeypatch.delenv(var, raising=False)
-    by_url = {p.url: data for p, data in [(pins.SD_BUILDS[True], files["sd"]), (pins.SDXS, files["sdxs"]),
+    monkeypatch.delenv("JARVIS_ASSETS_PYTHON", raising=False)
+    by_url = {p.url: data for p, data in [(pins.SDXS_FILES[0], files["unet"]), (pins.SDXS_FILES[1], files["index"]),
                                           (pins.TRIPOSR_CODE, files["tsr"]), (pins.TRIPOSR_WEIGHTS[0], files["ckpt"]),
                                           (pins.TRIPOSR_WEIGHTS[1], files["yaml"]), (pins.DINO_CONFIG, files["dino"])]}
     fetched = []
@@ -105,18 +102,23 @@ def test_install_downloads_checks_unpacks_and_builds_triposrs_python(tmp_path, d
     calls, said = [], []
     kit = AssetKit(tmp_path, runner=pip_runner(calls, windows), fetch=fetch, windows=windows)
     assert kit.status()["pictures"].startswith("not installed")
+    for old in ("sd/sd-cli.exe", "models/sdxs.safetensors"):  # the first kit's picture maker, blocked by Windows
+        (kit.root / old).parent.mkdir(parents=True, exist_ok=True)
+        (kit.root / old).write_bytes(b"old")
     out = kit.install(lambda f, t: said.append(t))
     assert out["installed"] and kit.images_ready() and kit.models_ready()
-    assert kit.sd_cli.is_file() and (kit.root / "sd" / "stable-diffusion.dll").is_file()
+    assert (kit.sdxs / "unet" / "diffusion_pytorch_model.safetensors").is_file() and (kit.sdxs / "model_index.json").is_file()
+    assert not (kit.root / "sd").exists() and not (kit.root / "models").exists()
     assert sorted(p.name for p in kit.triposr_src.rglob("*") if p.is_file()) == ["LICENSE", "system.py"]
-    assert not (kit.root / "downloads").exists() and json.loads((kit.root / "installed.json").read_text())["sd"]
+    marker = json.loads((kit.root / "installed.json").read_text())
+    assert not (kit.root / "downloads").exists() and marker["sdxs"] == pins.SDXS_REVISION and "sd" not in marker
     pip = [c for c in calls if "pip" in c]
     assert pip[0][-3:] == ["--index-url", pins.TORCH_INDEX, pins.TORCH]
     assert pip[1][-len(pins.VENV_PACKAGES):] == list(pins.VENV_PACKAGES)
     assert all(isinstance(c, list) for c in calls) and "Pictures and 3D models are ready" in said[-1]
     assert len(fetched) == 6
     kit.install()  # files already there with the right SHA-256 are kept, only the unpacked archives come again
-    assert fetched.count(pins.SDXS.url) == 1 and fetched.count(pins.TRIPOSR_WEIGHTS[0].url) == 1
+    assert fetched.count(pins.SDXS_FILES[0].url) == 1 and fetched.count(pins.TRIPOSR_WEIGHTS[0].url) == 1
 
 
 def test_a_download_that_doesnt_match_its_pin_is_thrown_away(tmp_path, downloads):
@@ -124,22 +126,23 @@ def test_a_download_that_doesnt_match_its_pin_is_thrown_away(tmp_path, downloads
 
     def tampered(url, dest, tick):
         digest = fetch(url, dest, tick)
-        if url == pins.SDXS.url:
+        if url == pins.SDXS_FILES[0].url:
             Path(dest).write_bytes(b"something else")
             return hashlib.sha256(b"something else").hexdigest()
         return digest
     kit = AssetKit(tmp_path, runner=pip_runner([]), fetch=tampered)
     with pytest.raises(AssetError, match="didn't match its pinned SHA-256"):
         kit.install()
-    assert not kit.sdxs.exists() and not list((kit.root / "models").glob("*.part")) and not kit.images_ready()
+    assert not (kit.sdxs / pins.SDXS_FILES[0].name).exists() and not list(kit.root.rglob("*.part"))
+    assert not kit.images_ready()
 
 
 def test_an_archive_with_a_file_outside_its_folder_is_refused(tmp_path, downloads, monkeypatch):
     fetch, _ = downloads
-    evil = _zip({"../../evil.txt": b"x", "sd-cli.exe": b"exe", "sd-cli": b"x"})
-    for windows in (True, False):
-        monkeypatch.setitem(pins.SD_BUILDS, windows, _pin("sd.zip", evil))
-    serve = lambda url, dest, tick: (Path(dest).write_bytes(evil), hashlib.sha256(evil).hexdigest())[1]
+    evil = _zip({"../../evil.txt": b"x", f"TripoSR-{pins.TRIPOSR_COMMIT}/tsr/system.py": b"x"})
+    monkeypatch.setattr(pins, "TRIPOSR_CODE", _pin("triposr.zip", evil))
+    serve = lambda url, dest, tick: (fetch(url, dest, tick) if url != pins.TRIPOSR_CODE.url else
+                                     (Path(dest).write_bytes(evil), hashlib.sha256(evil).hexdigest())[1])
     with pytest.raises(AssetError, match="outside its folder"):
         AssetKit(tmp_path / "home", runner=pip_runner([]), fetch=serve).install()
     assert not (tmp_path / "evil.txt").exists()
@@ -155,12 +158,12 @@ def test_an_install_stopped_while_installing_packages_isnt_ready(tmp_path, downl
             return subprocess.CompletedProcess(cmd, 1, "", "network went away")
         return good(cmd, **kw)
     kit = AssetKit(tmp_path, runner=pip_fails, fetch=fetch)
-    with pytest.raises(AssetError, match="installing TripoSR's packages failed"):
+    with pytest.raises(AssetError, match="installing the kit's packages failed"):
         kit.install()
-    assert kit.venv_python.is_file() and kit.images_ready() and not kit.models_ready()
-    assert kit.status()["3d_models"].startswith("not installed")
+    assert kit.venv_python.is_file() and not kit.images_ready() and not kit.models_ready()
+    assert kit.status()["3d_models"].startswith("not installed") and kit.status()["pictures"].startswith("not installed")
     AssetKit(tmp_path, runner=good, fetch=fetch).install()
-    assert kit.models_ready()
+    assert kit.images_ready() and kit.models_ready()
 
 
 def test_stopping_the_install_stops_the_download_at_once(tmp_path, downloads):
@@ -171,16 +174,16 @@ def test_stopping_the_install_stops_the_download_at_once(tmp_path, downloads):
         fetched.append(url)
         Path(dest).write_bytes(b"part")
         for _ in range(1000):
-            if url == pins.SDXS.url and len(fetched) == 2:
-                stop.set()  # Justin presses Stop while the model downloads
+            if url == pins.SDXS_FILES[0].url:
+                stop.set()  # Justin presses Stop while the picture model downloads
             tick(1 << 20)
         raise AssertionError("the download went on after Stop")
-    kit = AssetKit(tmp_path, runner=pip_runner([]), fetch=lambda u, d, t: fetch(u, d, t) if u != pins.SDXS.url
+    kit = AssetKit(tmp_path, runner=pip_runner([]), fetch=lambda u, d, t: fetch(u, d, t) if u != pins.SDXS_FILES[0].url
                    else big(u, d, t))
-    with cancelling(stop), pytest.raises(Cancelled, match="sdxs"):
+    with cancelling(stop), pytest.raises(Cancelled, match="diffusion_pytorch_model"):
         kit.install()
-    assert fetched == [pins.SD_BUILDS[sys.platform.startswith("win")].url, pins.SDXS.url]
-    assert not list(kit.root.rglob("*.part")) and not kit.sdxs.exists()
+    assert fetched == [pins.SDXS_FILES[0].url]
+    assert not list(kit.root.rglob("*.part")) and not (kit.sdxs / pins.SDXS_FILES[0].name).exists()
 
 
 def test_a_game_build_waits_for_justins_install_and_doesnt_install_twice(tmp_path, downloads):
@@ -204,7 +207,7 @@ def test_a_game_build_waits_for_justins_install_and_doesnt_install_twice(tmp_pat
     go.set()
     manual.join(10), game.join(10)
     assert out["installed"] and second.models_ready()
-    assert len(fetched) == len(pins.TRIPOSR_WEIGHTS) + 4  # one install's downloads only
+    assert len(fetched) == len(pins.SDXS_FILES) + len(pins.TRIPOSR_WEIGHTS) + 2  # one install's downloads only
 
 
 def test_a_venv_left_without_pip_by_a_stopped_install_is_repaired_by_the_next(tmp_path, downloads):
@@ -237,40 +240,41 @@ def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):
     assert not list((tmp_path / "assets3d").rglob("*.part"))
 
 
-# ---- making things with a fake sd-cli and worker
+# ---- making things with a fake worker
 def ready_kit(tmp_path, calls, worker_out=None, fail=None):
     def run(cmd, **kw):
         calls.append(cmd)
         if fail:
             return subprocess.CompletedProcess(cmd, 1, "", fail)
-        if cmd[0].endswith(("sd-cli", "sd-cli.exe")):
-            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"\x89PNG")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
         out = cmd[cmd.index("--out") + 1]
-        Path(out).write_bytes(b"glTF")
-        result = worker_out if worker_out is not None else {"ok": True, "out": out, "faces": 1200}
+        if cmd[2] == "image":
+            Path(out).write_bytes(b"\x89PNG")
+            result = {"ok": True, "out": out, "seed": 7}
+        else:
+            Path(out).write_bytes(b"glTF")
+            result = worker_out if worker_out is not None else {"ok": True, "out": out, "faces": 1200}
         return subprocess.CompletedProcess(cmd, 0 if result.get("ok") else 1, "loading\n" + json.dumps(result), "")
-    assert not ({"JARVIS_SD_CLI", "JARVIS_ASSETS_PYTHON"} & set(os.environ)), "a fake kit would overwrite real tools"
+    assert "JARVIS_ASSETS_PYTHON" not in os.environ, "a fake kit would overwrite the real Python"
     kit = AssetKit(tmp_path / "home", runner=run, threads=2)
-    for p in (kit.sd_cli, kit.sdxs, kit.venv_python, kit.triposr_src / "tsr" / "system.py",
+    for p in (kit.venv_python, kit.triposr_src / "tsr" / "system.py", *(kit.sdxs / p.name for p in pins.SDXS_FILES),
               *(kit.weights / p.name for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG))):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("")
-    (kit.root / "installed.json").write_text(json.dumps({"triposr": pins.TRIPOSR_COMMIT, "torch": pins.TORCH}))
+    (kit.root / "installed.json").write_text(json.dumps({"sdxs": pins.SDXS_REVISION, "triposr": pins.TRIPOSR_COMMIT,
+                                                         "torch": pins.TORCH}))
     return kit
 
 
 @pytest.fixture(autouse=True)
 def _no_overrides(monkeypatch):
-    """Fake kits write their own sd-cli and Python; only the real tests point the kit at the real ones."""
-    for var in ("JARVIS_SD_CLI", "JARVIS_ASSETS_PYTHON"):
-        monkeypatch.delenv(var, raising=False)
+    """Fake kits write their own Python; only the real tests point the kit at the real one."""
+    monkeypatch.delenv("JARVIS_ASSETS_PYTHON", raising=False)
 
 
 def test_fake_kits_never_touch_the_real_tools_named_by_the_environment(tmp_path, monkeypatch):
-    real = tmp_path / "real-sd-cli"
+    real = tmp_path / "real-python"
     real.write_bytes(b"the real program")
-    monkeypatch.setenv("JARVIS_SD_CLI", str(real))
+    monkeypatch.setenv("JARVIS_ASSETS_PYTHON", str(real))
     with pytest.raises(AssertionError):
         ready_kit(tmp_path, [])
     assert real.read_bytes() == b"the real program"
@@ -283,11 +287,15 @@ def test_each_kind_of_picture_gets_its_size_tiling_and_prompt(tmp_path):
     sky = kit.image("sunset with clouds", tmp_path / "s.png", "sky")
     kit.image("a red barn", tmp_path / "o.png", "object")
     t, s, o = calls
-    assert t[t.index("-W") + 1:t.index("-W") + 4] == ["512", "-H", "512"] and "--circular" in t
-    assert s[s.index("-W") + 1] == "1024" and "--circularx" in s and "--circular" not in s
-    assert "plain white background" in o[o.index("-p") + 1] and "--circular" not in o
-    assert t[t.index("--seed") + 1] == "7" and t[t.index("-t") + 1] == "2" and t[t.index("--steps") + 1] == "1"
+    arg = lambda cmd, flag: cmd[cmd.index(flag) + 1]
+    prompt = lambda cmd: next(a.split("=", 1)[1] for a in cmd if a.startswith("--prompt="))
+    assert t[:3] == [str(kit.venv_python), str(WORKER), "image"] and arg(t, "--model") == str(kit.sdxs)
+    assert (arg(t, "--width"), arg(t, "--height"), arg(t, "--tile")) == ("512", "512", "xy")
+    assert (arg(s, "--width"), arg(s, "--height"), arg(s, "--tile")) == ("1024", "512", "x")
+    assert "plain white background" in prompt(o) and arg(o, "--tile") == "none"
+    assert arg(t, "--seed") == "7" and arg(t, "--threads") == "2" and arg(s, "--seed") == "-1"
     assert tex["prompt"].startswith("seamless tileable cobblestone road") and sky["size"] == "1024x512"
+    assert tex["seed"] == 7 and all(isinstance(c, list) and all(isinstance(a, str) for a in c) for c in calls)
     assert set(KINDS) == {"texture", "sky", "heightmap", "object", "picture"}
 
 
@@ -298,7 +306,7 @@ def test_pictures_explain_what_is_wrong(tmp_path):
         kit.image("x", tmp_path / "a.png", "poster")
     with pytest.raises(AssetError, match="say what the picture"):
         kit.image("  ", tmp_path / "a.png")
-    kit.sdxs.unlink()
+    (kit.sdxs / pins.SDXS_FILES[-1].name).unlink()
     with pytest.raises(AssetError, match="isn't installed yet"):
         kit.image("grass", tmp_path / "a.png")
     broken = ready_kit(tmp_path / "b", [], fail="error: out of memory")
@@ -361,8 +369,8 @@ def test_terrain_make_makes_its_own_heightmap_and_ground_texture(tmp_path, game)
     out = studio.call("terrain_make", {"game": str(game), "prompt": "green hills with a river valley"})
     assert out["ok"] and out["out"] == "res://models/terrain.glb"
     assert out["heightmap"] == "res://art/ai/terrain_height.png" and out["texture"] == "res://art/ai/terrain_ground.png"
-    sd = [c for c in calls if c[0].endswith(("sd-cli", "sd-cli.exe"))]
-    assert "grayscale heightmap" in sd[0][sd[0].index("-p") + 1] and "--circular" in sd[1]
+    sd = [c for c in calls if c[2] == "image"]
+    assert "grayscale heightmap" in next(a for a in sd[0] if a.startswith("--prompt=")) and sd[1][sd[1].index("--tile") + 1] == "xy"
     assert [e["made"] for e in ai_made(game)] == ["heightmap", "texture", "terrain"]
     assert studio.call("terrain_make", {"game": str(game)}) == {
         "ok": False, "error": "say what the land looks like (prompt), or give a heightmap and a texture"}
@@ -439,11 +447,10 @@ def test_worker_cuts_the_object_out_of_its_plain_background():
 
 
 def _real_kit(tmp_path, monkeypatch) -> AssetKit:
-    monkeypatch.setenv("JARVIS_SD_CLI", REAL_SD)
     monkeypatch.setenv("JARVIS_ASSETS_PYTHON", REAL_PY)
     kit = AssetKit(tmp_path / "home")
-    (kit.root / "models").mkdir(parents=True)
-    os.symlink(REAL_SDXS, kit.sdxs) if REAL_SDXS else None
+    kit.root.mkdir(parents=True)
+    os.symlink(REAL_SDXS, kit.sdxs, target_is_directory=True) if REAL_SDXS else None
     if REAL_TSR:
         (kit.root / "triposr").mkdir()
         os.symlink(Path(REAL_TSR) / "src", kit.triposr_src)
@@ -486,3 +493,58 @@ def test_real_building_from_words_is_a_coloured_3d_model_godot_imports(tmp_path,
     if GODOT:
         seen = _godot_reads(game, ["res://models/a_small_medieval_stone_house_with_a_red.glb"])
         assert re.search(r"MESH \S+ \([\d.]+, 6(\.0)?, [\d.]+\) true false", seen), seen
+
+
+@needs_py
+def test_seamless_convolutions_wrap_round_the_edges_they_are_told_to():
+    """A wrapped convolution of a shifted picture is the shifted convolution: no edge, so no seam."""
+    script = ("import sys, torch; sys.path.insert(0, sys.argv[1]); import worker\n"
+              "torch.manual_seed(0)\n"
+              "net = torch.nn.Sequential(torch.nn.Conv2d(3, 4, 3, padding=1), torch.nn.Conv2d(4, 2, 3, padding=1))\n"
+              "x = torch.rand(1, 3, 16, 24)\n"
+              "plain = net(x)\n"
+              "assert worker.seamless(net, x=True, y=False) == 2\n"
+              "roll_x = torch.allclose(net(x.roll(5, 3)), net(x).roll(5, 3), atol=1e-5)\n"
+              "roll_y = torch.allclose(net(x.roll(5, 2)), net(x).roll(5, 2), atol=1e-5)\n"
+              "inner = torch.allclose(net(x)[..., 2:-2, 2:-2], plain[..., 2:-2, 2:-2], atol=1e-5)\n"
+              "print(roll_x, roll_y, inner)\n")
+    out = subprocess.run([REAL_PY, "-c", script, str(WORKER.parent)], capture_output=True, text=True, timeout=300)
+    assert out.stdout.split() == ["True", "False", "True"], out.stderr[-2000:]
+
+
+def _edge_jump(path: Path, axis: int) -> tuple[float, float]:
+    """How much the picture changes across its wrap-round edge, and between neighbouring rows/columns inside."""
+    np = pytest.importorskip("numpy")
+    from PIL import Image
+    a = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
+    a = a if axis == 1 else a.transpose(1, 0, 2)
+    inside = np.abs(np.diff(a, axis=1)).mean()
+    return float(np.abs(a[:, 0] - a[:, -1]).mean()), float(inside)
+
+
+@needs_sd
+def test_real_pictures_are_drawn_and_textures_tile_without_seams(tmp_path, monkeypatch):
+    kit = _real_kit(tmp_path, monkeypatch)
+    tex = kit.image("mossy cobblestone road", tmp_path / "road.png", "texture", seed=7)
+    sky = kit.image("sunset with soft clouds", tmp_path / "sky.png", "sky", seed=7)
+    assert tex["seed"] == 7 and tex["size"] == "512x512" and sky["size"] == "1024x512"
+    from PIL import Image
+    assert Image.open(tmp_path / "road.png").size == (512, 512) and Image.open(tmp_path / "sky.png").size == (1024, 512)
+    for axis in (0, 1):
+        edge, inside = _edge_jump(tmp_path / "road.png", axis)
+        assert edge < 2 * inside, (axis, edge, inside)
+    edge, inside = _edge_jump(tmp_path / "sky.png", 1)
+    assert edge < 2 * inside, (edge, inside)
+
+
+def test_a_prompt_that_looks_like_an_option_is_still_the_prompt(tmp_path):
+    """argparse would read "-style" as an option; "--prompt=-style" keeps it the prompt."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("asset_worker", WORKER)
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    calls = []
+    kit = ready_kit(tmp_path, calls)
+    kit.image("-style", tmp_path / "p.png")
+    args = worker.parser().parse_args([str(a) for a in calls[0][2:]])
+    assert args.prompt == "-style" and args.job == "image"

@@ -553,6 +553,19 @@ image_make | [make|draw|generate] a picture of {prompt:text}
 model_from_image | turn the picture {image:text} into a 3d model
 asset_make | make a 3d [model|asset] of {prompt:text}
 terrain_make | make [the|some] land [with|of|that looks like] {prompt:text}
+game_data_refresh | [refresh|update] the game data [for {game:title}|]
+game_data_refresh | read the play-tests into the game data
+game_report | [how|what] did the play-tests [go|show] [for {game:title}|] | {"kind": "summary"}
+game_report | which level is [too hard|the hardest] [in {game:title}|] | {"kind": "difficulty"}
+game_report | where do players [die|keep dying] [in {game:title}|] | {"kind": "heatmap", "event": "death"}
+game_report | [make|show] a [death|] heatmap [of|for] the level {level:text} | {"kind": "heatmap"}
+game_report | [is|how fast is] the game [running smoothly|lagging] | {"kind": "performance"}
+game_report | which [models|assets|files] are [unused|too big] [in {game:title}|] | {"kind": "assets"}
+game_data_query | ask the game data: {sql:instructions}
+game_data_query | run this query on the game data: {sql:instructions}
+game_events_install | add the play-test recorder to [the game|{game:title}]
+game_playtest | play-test [the game|{game:title}] for {seconds:n} seconds
+game_playtest | [run|do] a [quick|] play-test [of the game|]
 finished_books | which [of my|] books can [become|be made into|be turned into] [a game|games]
 finished_books | [list|show] [my|the] finished books
 book_to_game | [turn|make] [my book|the book|] {title:text} into a game

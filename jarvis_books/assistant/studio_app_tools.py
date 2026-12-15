@@ -81,8 +81,8 @@ STUDIO_DECLARATIONS = [
           "old kit is kept if anything is wrong).", {"zip": S, "sha256": S}, ["zip", "sha256"]),
     _decl("assets_status", "Whether the free picture maker and 3D model maker (they run on this computer, no "
           "internet or tokens needed) are installed."),
-    _decl("assets_install", "Install the free picture maker (stable-diffusion.cpp with SDXS) and the picture-to-3D "
-          "maker (TripoSR) into Jarvis's folder: about 3 GB, downloaded once and checked."),
+    _decl("assets_install", "Install the free picture maker (SDXS) and the picture-to-3D maker (TripoSR) into "
+          "Jarvis's folder: about 3.5 GB, downloaded once and checked."),
     _decl("image_make", "Make a picture on this computer for the game. kind: texture (seamless 512x512 ground, wall, "
           "road or roof texture that tiles), sky (1024x512 panorama), heightmap (grayscale land shape), object (one "
           "thing on a white background, for model_from_image) or picture. path defaults to art/ai/<prompt>.png. "
@@ -97,6 +97,26 @@ STUDIO_DECLARATIONS = [
           "texture, both made from prompt unless heightmap/texture are given. size is the width in metres, "
           "height the tallest hill.", {"prompt": S, "out": S, "size": N, "height": N, "heightmap": S,
                                        "texture": S}),
+    _decl("game_data_refresh", "Read the game's play-test event files and its assets into its game data (a DuckDB "
+          "file in Jarvis's notes; the game's own files aren't changed). game_report and game_data_query do this "
+          "by themselves."),
+    _decl("game_report", "Numbers about the game from its play-tests and assets (DuckDB on this computer, no "
+          "tokens). kind: summary; difficulty (per level: play-tests, deaths, wins, minutes, hardest first); "
+          "heatmap (where an event happens, counted in cell-metre squares of the map, plus a PNG picture; event "
+          "defaults to death, level to all); performance (frames per second per level from real play, slowest "
+          "first); assets (biggest files, most faces, unused files, AI-made files).",
+          {"kind": S, "event": S, "level": S, "cell": N}),
+    _decl("game_data_query", "Ask the game data one read-only SQL SELECT (DuckDB). Tables: events(session, t, "
+          "event, level, x, y, z, fps, ms, headless, data JSON, source), assets(path, kind, bytes, faces, used, "
+          "ai_made, made, prompt, tool), sources(path, size, mtime, rows, bad). Returns at most limit rows (200).",
+          {"sql": S, "limit": I}, ["sql"]),
+    _decl("game_events_install", "Add Jarvis's play-test recorder to the game: the EventLog autoload "
+          "(res://addons/zubzero/event_log.gd) that writes deaths, wins, pickups, the player's position and frames "
+          "per second as JSON lines. New games already have it; the game's scripts call EventLog.event(\"death\") "
+          "and so on."),
+    _decl("game_playtest", "Play-test the game headless: run it for seconds of game time (60 frames a second, no "
+          "window, no input) with its EventLog recording, then read what happened: events by kind, deaths and "
+          "where, where the player ended, and script errors.", {"seconds": I}),
     _decl("finished_books", "List the author's books that can be turned into games (from the Jarvis Books folder)."),
     _decl("book_to_game", "Turn a book into a real game: read it chapter by chapter, find its characters, places, "
           "items and events, design the game, and build the playable world. step: read, design, build or all.",
@@ -113,11 +133,12 @@ for _d in STUDIO_DECLARATIONS:
         _d["parameters"]["properties"]["game"] = GAME
 # quick reads answer at once; everything else (anything that starts Godot or Blender for long, or waits for a yes,
 # whose yes may come from the window's button) runs as a background job so the window never waits for an app
-QUICK = {n for n in CALLS if level_of(n) in (READ, SAFE)} - {"godot_run_tests"}
+QUICK = {n for n in CALLS if level_of(n) in (READ, SAFE)} - {"godot_run_tests", "game_playtest", "game_data_refresh"}
 BOOK_TITLE = ("book_to_game", "book_rights")  # Worldcraft reads the book folder, not the open Jarvis book
 STUDIO_WORDS = ("godot", "blender", "krita", "material maker", "game studio", "scene", "gdscript", "model", "mesh",
                 "picture", "image", "terrain", "land", "city", "building", "asset", "sky",
-                "texture", "material", "3d", "art", "export", "game", "level", "book into a game", "book to a game")
+                "texture", "material", "3d", "art", "export", "game", "level", "book into a game", "book to a game",
+                "play-test", "playtest", "heatmap", "balance", "difficulty", "game data", "duckdb")
 
 
 APP_LOCK = threading.Lock()
@@ -193,11 +214,14 @@ class StudioAppTools:
             "send_art_to_game": "send all changed art into the game and check it",
             "horde3d_check": f"check the model {f('model') or 'test box'} with Horde3D",
             "horde3d_install": f"install the Horde3D kit from {f('zip')}",
-            "assets_install": "install the free picture and 3D model makers (about 3 GB)",
+            "assets_install": "install the free picture and 3D model makers (about 3.5 GB)",
             "image_make": f"make a {f('kind') or 'picture'} picture of {f('prompt')}",
             "model_from_image": f"turn the picture {f('image')} into a 3D model",
             "asset_make": f"make a 3D model of {f('prompt')}",
             "terrain_make": f"make the land{(': ' + f('prompt')) if args.get('prompt') else ''}",
+            "game_data_refresh": "read the game's play-tests and assets into its game data",
+            "game_events_install": "add Jarvis's play-test recorder (EventLog) to the game",
+            "game_playtest": f"play-test the game headless for {args.get('seconds') or 30} s of game time",
             "book_to_game": f"turn the book '{f('title')}' into a game ({f('step') or 'all'})",
             "book_rights": f"mark the rights of '{f('title')}' as {f('status')}",
         }.get(name, f"{name.replace('_', ' ')}") + (f" (game: {f('game')})" if args.get("game") else "")

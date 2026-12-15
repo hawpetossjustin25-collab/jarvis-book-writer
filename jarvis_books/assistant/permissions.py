@@ -124,6 +124,8 @@ TOOL_LEVELS = MappingProxyType({
     "horde3d_check": SAFE, "horde3d_install": SYSTEM,
     "assets_status": READ, "image_make": CHANGE, "model_from_image": CHANGE, "asset_make": CHANGE,
     "terrain_make": CHANGE, "assets_install": SYSTEM,
+    "game_report": READ, "game_data_query": READ, "game_data_refresh": SAFE, "game_playtest": SAFE,
+    "game_events_install": CHANGE,
     "scout_github": READ, "scout_finds": READ, "find_parts": READ, "read_part": READ, "scout_watch": SAFE,
     "sports_games": READ, "sports_bankroll": READ, "sports_tickets": READ, "sports_explain_odds": READ,
     "kalshi_candidates": READ, "kalshi_learner_status": READ, "kalshi_scan": SAFE,

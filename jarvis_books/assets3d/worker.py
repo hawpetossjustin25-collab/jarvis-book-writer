@@ -1,5 +1,7 @@
 """Runs inside the asset kit's own Python (JarvisBooks\\assets3d\\venv), never imported by Jarvis itself.
 
+  python worker.py image   --model DIR --prompt TEXT --out OUT.png [--width N] [--height N] [--tile xy|x|none]
+                           [--seed N] [--threads N]
   python worker.py model   --src DIR --weights DIR --image IN.png --out OUT.glb [--height M] [--resolution N]
   python worker.py terrain --heightmap H.png --texture T.png --out OUT.glb [--size M] [--height M] [--tile N]
 
@@ -9,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import sys
 import types
 
@@ -57,6 +60,48 @@ def standing(vertices, height: float):
     v[:, 1] -= v[:, 1].min()
     tall = v[:, 1].max()
     return v * (height / tall) if tall > 0 else v
+
+
+def seamless(model, x: bool = True, y: bool = True) -> int:
+    """Makes every padded convolution in `model` wrap round its left/right (x) and top/bottom (y) edges, so the
+    picture it draws tiles without seams. Returns how many convolutions were changed."""
+    import torch
+    import torch.nn.functional as F
+    changed = 0
+    for conv in model.modules():
+        if not isinstance(conv, torch.nn.Conv2d) or conv.padding == (0, 0) or isinstance(conv.padding, str):
+            continue
+        ph, pw = conv.padding
+        conv.padding = (0, 0)
+
+        def forward(inp, conv=conv, ph=ph, pw=pw):
+            inp = F.pad(inp, (pw, pw, 0, 0), mode="circular" if x else "constant")
+            inp = F.pad(inp, (0, 0, ph, ph), mode="circular" if y else "constant")
+            return conv._conv_forward(inp, conv.weight, conv.bias)
+        conv.forward = forward
+        changed += 1
+    return changed
+
+
+def make_image(a) -> dict:
+    """SDXS draws in one step, with no guidance (it was distilled that way)."""
+    os.environ["HF_HUB_OFFLINE"] = "1"  # everything is in --model; never reach for the internet
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    import torch
+    from diffusers import StableDiffusionPipeline
+    torch.set_num_threads(max(1, a.threads))
+    pipe = StableDiffusionPipeline.from_pretrained(a.model, torch_dtype=torch.float32, safety_checker=None,
+                                                   requires_safety_checker=False, local_files_only=True)
+    pipe.set_progress_bar_config(disable=True)
+    if a.tile != "none":
+        for part in (pipe.unet, pipe.vae):
+            seamless(part, x=True, y=a.tile == "xy")
+    seed = a.seed if a.seed >= 0 else random.randrange(2 ** 31)
+    with torch.no_grad():
+        picture = pipe(a.prompt, num_inference_steps=1, guidance_scale=0.0, width=a.width, height=a.height,
+                       generator=torch.Generator().manual_seed(seed)).images[0]
+    picture.save(a.out)
+    return {"ok": True, "out": a.out, "seed": seed, "size": list(picture.size)}
 
 
 def _offline_triposr(src: str, weights: str) -> None:
@@ -130,6 +175,15 @@ def make_terrain(a) -> dict:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="job", required=True)
+    i = sub.add_parser("image")
+    i.add_argument("--model", required=True)
+    i.add_argument("--prompt", required=True)
+    i.add_argument("--out", required=True)
+    i.add_argument("--width", type=int, default=512)
+    i.add_argument("--height", type=int, default=512)
+    i.add_argument("--tile", choices=("xy", "x", "none"), default="none")
+    i.add_argument("--seed", type=int, default=-1)
+    i.add_argument("--threads", type=int, default=max(1, os.cpu_count() or 1))
     m = sub.add_parser("model")
     m.add_argument("--src", required=True)
     m.add_argument("--weights", required=True)
@@ -151,7 +205,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     a = parser().parse_args(argv)
     try:
-        result = make_model(a) if a.job == "model" else make_terrain(a)
+        result = {"image": make_image, "model": make_model, "terrain": make_terrain}[a.job](a)
     except Exception as exc:  # the caller reads the reason from the JSON line
         result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     print(json.dumps(result), flush=True)
