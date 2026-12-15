@@ -74,6 +74,11 @@ STUDIO_DECLARATIONS = [
           ["source", "out_dir"]),
     _decl("send_art_to_game", "Send all changed art from Blender, Material Maker, Krita and Inkscape into the game "
           "and check it in Godot (the 'Send Art to Imagination' button).", {"force": B, "size": I}),
+    _decl("horde3d_check", "Check a .glb model with the official Horde3D engine (an extra check next to Godot): it "
+          "converts and draws the model and says whether it loaded, was drawn lit (not black or missing) and has "
+          "the right size, with a screenshot. Leave model out to draw Horde3D's own test box.", {"model": S}),
+    _decl("horde3d_install", "Install the Horde3D model-checker kit from its zip after checking its SHA-256 (the "
+          "old kit is kept if anything is wrong).", {"zip": S, "sha256": S}, ["zip", "sha256"]),
     _decl("assets_status", "Whether the free picture maker and 3D model maker (they run on this computer, no "
           "internet or tokens needed) are installed."),
     _decl("assets_install", "Install the free picture maker (SDXS) and the picture-to-3D maker (TripoSR) into "
@@ -207,6 +212,8 @@ class StudioAppTools:
             "krita_export": f"export the Krita picture {f('source')} to {f('out')}",
             "material_maker_export": f"render the material {f('source')} into textures in {f('out_dir')}",
             "send_art_to_game": "send all changed art into the game and check it",
+            "horde3d_check": f"check the model {f('model') or 'test box'} with Horde3D",
+            "horde3d_install": f"install the Horde3D kit from {f('zip')}",
             "assets_install": "install the free picture and 3D model makers (about 3.5 GB)",
             "image_make": f"make a {f('kind') or 'picture'} picture of {f('prompt')}",
             "model_from_image": f"turn the picture {f('image')} into a 3D model",

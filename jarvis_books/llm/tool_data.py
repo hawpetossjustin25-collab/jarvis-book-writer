@@ -49,7 +49,9 @@ URLS = ["https://example.com/report.pdf", "https://news.ycombinator.com", "https
 PATHS = ["C:\\Users\\hawpe\\Desktop\\report.docx", "notes.txt", "C:\\Users\\hawpe\\Documents\\budget.xlsx",
          "todo.md", "D:\\Backups", "C:\\Users\\hawpe\\Downloads\\setup.exe", "my_script.py",
          "C:\\Projects\\jarvis\\main.py", "Desktop\\photos", "Documents\\Taxes", "draft_v2.txt", "Downloads",
-         "Desktop", "Documents", "C:\\Temp\\log.txt", "invoice_2026.pdf"]
+         "Desktop", "Documents", "C:\\Temp\\log.txt", "invoice_2026.pdf", "Desktop\\My Notes.txt",
+         "C:\\Users\\hawpe\\Documents\\InsanePrime Games\\Snail Race\\models\\stone house.glb",
+         "models/red barn.glb", "Documents\\Tax Forms 2026\\w2 scan.pdf"]
 FOLDERS = ["Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "C:\\Projects", "D:\\Backups",
            "Documents\\Taxes", "Desktop\\Work"]
 NAMES = ["Taxes 2026", "Old Drafts", "Photos", "Work Stuff", "Game Saves", "Recipes", "Scripts", "Invoices"]
