@@ -32,11 +32,16 @@ class Job:
 
 JobListener = Callable[[Job], None]
 
+# An upgrade build takes hours (drafts, then the full test suite per try, one at a time under upgrade._TEST_RUN_LOCK),
+# so builds wait in their own one-at-a-time line instead of taking the slots a game build or a chapter needs.
+UPGRADE_KINDS = frozenset({"upgrade"})
+
 
 class JobManager:
     def __init__(self, library: Library, workers: int = 2):
         self.library = library
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="jarvis-job")
+        self._suite_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-suite-job")
         self._jobs: dict[str, Job] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._futures: dict[str, Future] = {}
@@ -100,7 +105,8 @@ class JobManager:
             job.result = result
             self._update(job, status="done", progress=1.0, message=job.message or "done")
 
-        self._futures[job.id] = self._pool.submit(run)
+        pool = self._suite_pool if kind in UPGRADE_KINDS else self._pool
+        self._futures[job.id] = pool.submit(run)
         return job
 
     def cancel(self, job_id: str) -> bool:
@@ -130,3 +136,4 @@ class JobManager:
         for event in self._cancel.values():
             event.set()
         self._pool.shutdown(wait=wait, cancel_futures=True)
+        self._suite_pool.shutdown(wait=wait, cancel_futures=True)

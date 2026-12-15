@@ -476,7 +476,7 @@ class Studio:
         """Other background work using the computer: the researcher, or a self-upgrade between turns."""
         if self.research_clock.working:
             return True
-        upgrades = sum(j.kind == "upgrade" for j in self.jobs.active())
+        upgrades = sum(j.kind == "upgrade" and j.status == "running" for j in self.jobs.active())  # queued ones wait
         if not upgrades:
             return False
         if self.lab_clock.attempts != self._turn_seen:

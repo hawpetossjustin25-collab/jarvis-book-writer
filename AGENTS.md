@@ -127,6 +127,11 @@ the game. `insaneprime_check` is Outside world because Godot's import runs proje
 
 ## Tell Jarvis queue and plan gate
 
+Background jobs (`jobs.py` `JobManager`) share 2 slots, except upgrade builds (`UPGRADE_KINDS`):
+they take turns in their own line, so they never hold up a game build or a chapter.
+Tests: tests/test_jobs.py.
+
+
 All of Jarvis's bigger jobs (books, upgrades, research, computer jobs) go through one persistent queue: the
 InsanePrime engine (`insaneprime/work.py`) on a `Desk` rooted at `JarvisBooks` (state in `JarvisBooks\jarvis`),
 tools `jarvis_tell/queue/work/checkpoint/work_plan/work_review` (`assistant/work_tools.py`) and the Tell Jarvis

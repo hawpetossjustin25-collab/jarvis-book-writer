@@ -36,3 +36,61 @@ def test_a_closed_database_while_the_app_is_running_is_still_an_error(tmp_path):
     db.close()
     with pytest.raises(sqlite3.ProgrammingError):
         jobs.submit("upgrade", "build", lambda progress, cancel: None)
+
+
+def _hold(started: threading.Event, release: threading.Event):
+    def fn(progress, cancel):
+        started.set()
+        release.wait(10)
+        return "done"
+    return fn
+
+
+def test_upgrades_never_hold_up_a_game_build_and_take_turns(tmp_path):
+    jobs = JobManager(Library(Database(tmp_path / "library.db")), workers=2)
+    release = threading.Event()
+    first, second = threading.Event(), threading.Event()
+    try:
+        upgrade = jobs.submit("upgrade", "Building app upgrade #1", _hold(first, release))
+        queued = jobs.submit("upgrade", "Building app upgrade #2", _hold(second, release))
+        assert first.wait(5)
+        game = jobs.submit("openclaw", "Zubzero Studio makes the game Ball", lambda progress, cancel: "built")
+        selftest = jobs.submit("selftest", "Testing the whole app", lambda progress, cancel: "tested")
+        assert jobs.wait(game.id, timeout=5).status == "done"
+        assert jobs.wait(selftest.id, timeout=5).status == "done"  # doesn't wait for a whole build
+        assert not second.is_set() and queued.status == "queued"
+        release.set()
+        for j in (upgrade, queued):
+            assert jobs.wait(j.id, timeout=10).status == "done"
+    finally:
+        release.set()
+        jobs.shutdown(wait=True)
+
+
+def test_other_jobs_still_share_the_normal_slots(tmp_path):
+    jobs = JobManager(Library(Database(tmp_path / "library.db")), workers=2)
+    release = threading.Event()
+    a, b = threading.Event(), threading.Event()
+    try:
+        jobs.submit("write", "chapter 1", _hold(a, release))
+        jobs.submit("research", "topic", _hold(b, release))
+        assert a.wait(5) and b.wait(5)
+        third = jobs.submit("openclaw", "game", lambda progress, cancel: "built")
+        assert third.status == "queued"  # both normal slots are taken
+        release.set()
+        assert jobs.wait(third.id, timeout=10).status == "done"
+    finally:
+        release.set()
+        jobs.shutdown(wait=True)
+
+
+def test_shutdown_cancels_test_suite_jobs_still_waiting_their_turn(tmp_path):
+    jobs = JobManager(Library(Database(tmp_path / "library.db")), workers=2)
+    release, started, never = threading.Event(), threading.Event(), threading.Event()
+    running = jobs.submit("upgrade", "Building app upgrade #1", _hold(started, release))
+    waiting = jobs.submit("upgrade", "Building app upgrade #2", _hold(never, release))
+    assert started.wait(5)
+    jobs.shutdown(wait=False)
+    release.set()
+    jobs.wait(running.id, timeout=10)
+    assert not never.is_set() and waiting.status == "queued"
