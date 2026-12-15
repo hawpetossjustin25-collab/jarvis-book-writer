@@ -680,10 +680,10 @@ def test_a_kit_with_h3dkit_runs_its_programs_inside_python(tmp_path):
                                                         "ColladaConv"]
 
 
-@pytest.mark.parametrize("machine", ["ARM64", "aarch64", "x86"])
-def test_a_python_that_cannot_load_the_x64_library_runs_the_programs(tmp_path, monkeypatch, machine):
+@pytest.mark.parametrize("build", ["win-arm64", "linux-aarch64", "win32"])
+def test_a_python_that_cannot_load_the_x64_library_runs_the_programs(tmp_path, monkeypatch, build):
     (tmp_path / horde3d.LIB).write_text("x")
-    monkeypatch.setattr(horde3d.platform, "machine", lambda: machine)
+    monkeypatch.setattr(horde3d.sysconfig, "get_platform", lambda: build)
     assert horde3d.program(tmp_path, "h3dcheck") == [str(tmp_path / f"h3dcheck{EXE}")]
 
 

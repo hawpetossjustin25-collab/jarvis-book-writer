@@ -8,12 +8,12 @@ import hashlib
 import json
 import math
 import os
-import platform
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import sysconfig
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,7 +76,7 @@ def python_exe() -> str:
 
 def _x64_python() -> bool:
     """The kits are built for x64; an ARM64 or 32-bit Python can't load h3dkit, but Windows still runs x64 programs."""
-    return struct.calcsize("P") == 8 and platform.machine().lower() in ("amd64", "x86_64")
+    return sysconfig.get_platform().endswith(("-amd64", "-x86_64"))  # this Python's own build, not the CPU
 
 
 def program(kit: Path, name: str) -> list[str]:
