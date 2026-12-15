@@ -41,8 +41,10 @@ HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
 # what goes there is up to Justin (or Devin, working for him)
 # git's subcommand is the first word after git and its own options (-C dir, -c key=value, --flag), so a commit message
 # that says "push" isn't an upload
-_GIT_UPLOAD = re.compile(r"\bgit(\.exe)?(\s+(-[cC]\s+(\"[^\"]*\"|'[^']*'|\S+)|--?\S+))*"
-                         r"\s+(push|remote\s+(add|set-url))\b|"
+# (only spaces and tabs between them: a new line is a new command)
+_GIT_UPLOAD = re.compile(r"\bgit(\.exe)?([ \t]+((-[cC]|--(git-dir|work-tree|namespace|config-env|super-prefix))"
+                         r"[ \t]+(\"[^\"]*\"|'[^']*'|\S+)|--?\S+))*"
+                         r"[ \t]+(push|remote[ \t]+(add|set-url))\b|"
                          r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
                          r"release\s+(create|upload)|gist\s+create|api\b)")
 _GITHUB_HOSTS = re.compile(r"^https?://([^/]+\.)?(github\.com|githubusercontent\.com)(:\d+)?(/|$)", re.I)
