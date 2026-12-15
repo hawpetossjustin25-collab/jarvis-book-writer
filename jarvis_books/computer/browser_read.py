@@ -230,16 +230,24 @@ class BrowserReader:
                                                       viewport={"width": 1280, "height": 900})
                         page = context.new_page()
                         page.set_default_timeout(self.load_timeout_ms)
-                        response = page.goto(url, wait_until="domcontentloaded")
+                        answers = []  # the page's own status codes, kept for when the browser shows its error page
+                        page.on("response", lambda r: answers.append(r.status)
+                                if r.request.is_navigation_request() and r.frame == page.main_frame else None)
+                        try:
+                            response = page.goto(url, wait_until="domcontentloaded")
+                        except PlaywrightError:
+                            if not answers or answers[-1] < 400:
+                                raise
+                            response = None  # Chromium showed its own error page (ERR_HTTP_RESPONSE_CODE_FAILURE)
                         try:
                             page.wait_for_load_state("networkidle", timeout=self.settle_ms)
                         except PlaywrightError:
                             pass  # pages that keep loading (ads, live updates) are read as they are
-                        if response is not None and response.status in (404, 410):
+                        status = response.status if response is not None else answers[-1]
+                        if status in (404, 410):
                             raise NotFound(f"not found: {url}")
-                        if response is not None and response.status >= 400:
-                            host = urlparse(url).hostname
-                            raise BrowserError(f"{host} answered {response.status} in the browser too")
+                        if status >= 400:
+                            raise BrowserError(f"{urlparse(url).hostname} answered {status} in the browser too")
                         return use(page)
                     finally:
                         browser.close()
