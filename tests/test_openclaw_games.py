@@ -403,6 +403,8 @@ def test_a_plan_is_capped_cleaned_and_refused_when_it_isnt_an_object():
     assert all(a["height"] == 2.0 for a in objects)  # "tall" isn't a number
     assert [w for w, c, _ in jobs if c == "image_make"] == ["x" * 40] and jobs[0][2]["prompt"] == "mossy bricks"
     assert asset_jobs({"objects": [{"prompt": "rock", "height": 1e9}]})[0][2]["height"] == 500.0
+    assert asset_jobs({"objects": 3, "textures": "road", "sky": {"prompt": "dusk"}}) == [
+        ("the sky", "image_make", {"prompt": "dusk", "details": "", "style": "", "kind": "sky", "path": "art/ai/sky.png"})]
     for bad in ([], "plan", None):
         with pytest.raises(ValueError):
             asset_jobs(bad)

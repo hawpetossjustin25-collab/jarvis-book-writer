@@ -150,7 +150,8 @@ def asset_jobs(plan) -> list[tuple[str, str, dict]]:
         jobs.append(("the sky", "image_make", {"prompt": _text(sky, "prompt"), "details": _text(sky, "details"),
                                                 "style": style, "kind": "sky", "path": "art/ai/sky.png"}))
     for kind, call, most in (("textures", "image_make", MAX_TEXTURES), ("objects", "asset_make", MAX_OBJECTS)):
-        items = [i for i in plan.get(kind) or [] if isinstance(i, dict) and _text(i, "prompt")]
+        listed = plan.get(kind)
+        items = [i for i in (listed if isinstance(listed, list) else []) if isinstance(i, dict) and _text(i, "prompt")]
         names = set()
         for item in items[:most]:
             name = slug(_text(item, "name") or _text(item, "prompt"))
