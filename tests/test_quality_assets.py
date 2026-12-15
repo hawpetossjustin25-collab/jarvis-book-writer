@@ -318,9 +318,11 @@ def test_assets_past_the_scan_limit_keep_their_failures_and_follow_ups(tmp_path,
 
 
 def test_apps_that_are_not_installed_are_blocked_never_passed(tmp_path, monkeypatch):
-    for v in ("JARVIS_GODOT", "JARVIS_BLENDER", "JARVIS_KRITA", "JARVIS_MATERIAL_MAKER", "JARVIS_HORDE3D"):
+    for v in ("JARVIS_GODOT", "JARVIS_BLENDER", "JARVIS_KRITA", "JARVIS_MATERIAL_MAKER", "JARVIS_HORDE3D",
+              "INSANEPRIME_HORDE3D"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # a Horde3D kit really installed on this Windows computer
     q = engine(tmp_path, [], adapters=Adapters(home=tmp_path))
     r = q.run("apps")
     assert r["counts"] == {"BLOCKED": 6} and not r["complete"]
