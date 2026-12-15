@@ -76,7 +76,8 @@ def python_exe() -> str:
 
 def _x64_python() -> bool:
     """The kits are built for x64; an ARM64 or 32-bit Python can't load h3dkit, but Windows still runs x64 programs."""
-    return sysconfig.get_platform().endswith(("-amd64", "-x86_64"))  # this Python's own build, not the CPU
+    # This Python's own build and pointer size, not the CPU (an emulated x64 Python on ARM64 can load it).
+    return struct.calcsize("P") == 8 and sysconfig.get_platform().endswith(("-amd64", "-x86_64"))
 
 
 def program(kit: Path, name: str) -> list[str]:

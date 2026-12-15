@@ -687,6 +687,13 @@ def test_a_python_that_cannot_load_the_x64_library_runs_the_programs(tmp_path, m
     assert horde3d.program(tmp_path, "h3dcheck") == [str(tmp_path / f"h3dcheck{EXE}")]
 
 
+def test_a_32_bit_python_on_an_x64_build_runs_the_programs(tmp_path, monkeypatch):
+    (tmp_path / horde3d.LIB).write_text("x")
+    monkeypatch.setattr(horde3d.sysconfig, "get_platform", lambda: "linux-x86_64")
+    monkeypatch.setattr(horde3d.struct, "calcsize", lambda fmt: 4)
+    assert horde3d.program(tmp_path, "h3dcheck") == [str(tmp_path / f"h3dcheck{EXE}")]
+
+
 def test_pythonw_hands_the_kit_to_its_console_python(tmp_path, monkeypatch):
     (tmp_path / "python.exe").write_text("x")
     monkeypatch.setattr(sys, "executable", str(tmp_path / "pythonw.exe"))
