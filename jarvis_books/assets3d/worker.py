@@ -213,9 +213,9 @@ def welded(vertices, faces):
 def decimate(vertices, faces, target: int):
     """The shape cut to at most `target` faces (quadric simplification), for a game's frame rate."""
     import numpy as np
-    import fast_simplification
     if target <= 0 or len(faces) <= target:
         return np.asarray(vertices), np.asarray(faces)
+    import fast_simplification  # only here: a kit from before the detail tools doesn't have it
     v, f = welded(vertices, faces)
     v, f = v.astype(np.float32), f.astype(np.int32)
     aim = int(target)

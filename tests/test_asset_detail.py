@@ -454,3 +454,12 @@ def test_real_packages_cut_a_mesh_to_its_face_budget(tmp_path):
                   "print(len(f), len(f2), worker.signed_volume(v2, f2) > 0)\n")
     before, after, outward = out.split()
     assert int(before) > 20000 and 1500 <= int(after) <= 2000 and outward == "True"
+
+
+def test_a_model_kept_at_full_size_needs_no_simplifier(worker, monkeypatch):
+    """detail=normal on a kit from before the detail tools: no fast_simplification, and none needed."""
+    monkeypatch.setitem(sys.modules, "fast_simplification", None)
+    v, f = np.eye(3), np.array([[0, 1, 2]])
+    v2, f2 = worker.decimate(v, f, 0)
+    assert (v2 == v).all() and (f2 == f).all()
+    assert worker.decimate(v, f, 5)[1].shape == (1, 3)
