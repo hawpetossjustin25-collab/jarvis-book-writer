@@ -15,9 +15,9 @@ import socketserver
 import sys
 import threading
 from typing import Callable, Optional
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urlparse, urlsplit
 
-from jarvis_books.computer.web import BROWSER_UA, NotFound, _bing_target, _public, public_address
+from jarvis_books.computer.web import BROWSER_UA, NotFound, _bing_target, _public, public_addresses
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class _Relay(socketserver.BaseRequestHandler):
             host, _, port = target.rpartition(":")
             host = host.strip("[]")
         else:
-            u = urlparse(target)
+            u = urlsplit(target)
             if u.scheme != "http" or not u.hostname:
                 return self._refuse(client, 400)
             host, port = u.hostname, str(u.port or 80)
@@ -67,11 +67,19 @@ class _Relay(socketserver.BaseRequestHandler):
                     not in ("proxy-connection", "connection", "keep-alive")]
             head = "\r\n".join([f"{method} {path} {version}", *kept, "Connection: close"]).encode("latin-1")
         try:
-            address = self.server.resolve(host)
-            upstream = socket.create_connection((address, int(port)), timeout=IDLE_S)
-        except (ValueError, NotFound, OSError) as exc:
+            addresses = self.server.resolve(host)
+        except (ValueError, NotFound) as exc:
             log.info("browser gate refused %s: %s", host, exc)
             return self._refuse(client, 403)
+        upstream = None
+        for address in addresses:  # the first may be unreachable here (an IPv6 address on an IPv4-only network)
+            try:
+                upstream = socket.create_connection((address, int(port)), timeout=IDLE_S)
+                break
+            except OSError as exc:
+                log.info("browser gate couldn't reach %s at %s: %s", host, address, exc)
+        if upstream is None:
+            return self._refuse(client, 502)
         with upstream:
             if method == "CONNECT":
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -110,7 +118,7 @@ class Gate(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, resolve: Callable[[str], str] = public_address):
+    def __init__(self, resolve: Callable[[str], list[str]] = public_addresses):
         super().__init__(("127.0.0.1", 0), _Relay)
         self.resolve = resolve
         threading.Thread(target=self.serve_forever, daemon=True, name="browser-gate").start()
@@ -130,7 +138,7 @@ class BrowserReader:
 
     def __init__(self, check_address: Callable[[str], str] = _public, launch: Optional[dict] = None,
                  load_timeout_ms: int = LOAD_TIMEOUT_MS, settle_ms: int = SETTLE_MS,
-                 resolve: Callable[[str], str] = public_address):
+                 resolve: Callable[[str], list[str]] = public_addresses):
         self.check = check_address
         self.resolve = resolve
         # Edge is signed by Microsoft and already installed, so Smart App Control allows it and nothing is downloaded

@@ -1,6 +1,7 @@
 """The real browser Jarvis opens pages in when a site turns plain requests away (Playwright; Edge on Windows)."""
 from __future__ import annotations
 
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -21,7 +22,8 @@ RESULTS = b"""<html><body><ol><li class="b_algo"><h2><a href="https://store.stea
 WITH_HOP = (b'<html><body><p>' + b"A page with a picture. " * 12 + b'</p><img src="/hop">'
             b'<script>fetch("/hop").catch(() => {});</script></body></html>')
 
-JS_NAV = b'<html><body>checking your browser<script>setTimeout(() => location.href = "/moved", 300)</script></body></html>'
+JS_NAV = (b'<html><body>checking your browser'
+          b'<script>setTimeout(() => location.href = "/moved", 300)</script></body></html>')
 
 
 @pytest.fixture
@@ -32,6 +34,14 @@ def site():
         def do_GET(self):
             seen.append(self.path)
             path = self.path.split("?")[0]
+            if self.path == "/kept;v=2?x=1":
+                body = b"<html><body>" + b"path parameters arrived. " * 10 + b"</body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/moved":
                 self.send_response(301)
                 self.send_header("Location", "/post")
@@ -69,10 +79,11 @@ def only_the_test_site(url):
 
 
 def only_the_test_host(host):
-    """Stands in for the gate's internet check: 127.0.0.1 counts as the internet here."""
+    """Stands in for the gate's internet check: 127.0.0.1 counts as the internet here. Its first address is one
+    nothing answers on, like an IPv6 address on a network without IPv6."""
     if host != "127.0.0.1":
         raise ValueError(f"{host} is on this computer, not the internet")
-    return host
+    return ["127.0.0.2" if sys.platform != "win32" else "0.0.0.1", "127.0.0.1"]
 
 
 def reader():
@@ -181,3 +192,9 @@ def test_a_page_that_moves_itself_with_javascript_is_read_where_it_lands(site):
         page.wait_for_url("**/post", timeout=10000), r._text(page, 15000))[1]))
     assert out["url"] == base + "/post" and out["text"].startswith("Selling my first game on Steam")
     assert seen[:3] == ["/js-nav", "/moved", "/post"]
+
+
+def test_path_parameters_reach_the_site(site):
+    base, seen = site
+    out = run_or_skip(lambda: reader().read(base + "/kept;v=2?x=1"))
+    assert out["text"].startswith("path parameters arrived.") and "/kept;v=2?x=1" in seen
