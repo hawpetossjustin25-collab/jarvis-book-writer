@@ -427,8 +427,8 @@ def test_asset_calls_are_declared_gated_and_take_a_game():
 def test_every_game_is_3d_and_zubzero_makes_land_city_and_assets_by_itself():
     assert "Every game is a 3D game" in STAGES[0].prompt
     assets = next(s for s in STAGES if s.key == "assets")
-    for call in ("terrain_make", "asset_make", "image_make", "assets_status", "kind=sky", "kind=texture", "city"):
-        assert call in assets.prompt
+    for words in ("design/assets.json", '"terrain"', '"sky"', '"textures"', '"objects"', "city"):
+        assert words in assets.prompt  # the plan Jarvis makes with terrain_make, image_make and asset_make
     assert [s.key for s in STAGES].index("assets") < [s.key for s in STAGES].index("models")
     assert "PanoramaSkyMaterial" in STAGES[-1].prompt and "Camera3D" in STAGES[-1].prompt
 
