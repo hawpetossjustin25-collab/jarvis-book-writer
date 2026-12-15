@@ -384,7 +384,9 @@ class GameData:
             last = _rows(con.execute("select t, level, x, y, z from events where source = ? and x is not null "
                                      "order by t desc limit 1", [key]))
             bad = con.execute("select coalesce(max(bad), 0) from sources where path = ?", [key]).fetchone()[0]
-        return {"events": kinds, "deaths": deaths, "last_position": last[0] if last else None,
+            levels = [r[0] for r in con.execute("select distinct level from events where source = ? and level <> '' "
+                                                "order by level", [key]).fetchall()]
+        return {"events": kinds, "levels": levels, "deaths": deaths, "last_position": last[0] if last else None,
                 "bad_lines": int(bad)}
 
 
@@ -436,8 +438,13 @@ def playtest(godot, data: GameData, seconds: int = 30) -> dict:
     proc = godot._run(["--fixed-fps", "60", "--quit-after", str(seconds * 60), "--", f"--events={out.as_posix()}"],
                       seconds * 10 + 120)
     errors = godot._errors(f"{proc.stdout}\n{proc.stderr}")
+    if proc.returncode != 0:
+        errors.append(f"Godot ended with exit code {proc.returncode}")
     if not out.is_file():
         return {"ok": False, "error": "the game wrote no play-test events (did the main scene start?)",
                 "errors": errors, "output": (proc.stdout + proc.stderr)[-1500:]}
     data.refresh()
-    return {"ok": not errors, "seconds": seconds, "file": str(out), **data.run_summary(out), "errors": errors}
+    summary = data.run_summary(out)
+    if not summary["levels"]:
+        errors.append("the main scene didn't start (no event came from a scene)")
+    return {"ok": not errors, "seconds": seconds, "file": str(out), **summary, "errors": errors}
