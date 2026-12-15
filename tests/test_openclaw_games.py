@@ -2,6 +2,7 @@
 fix rounds, and starting it from Jarvis's tools, the laptop chat and Telegram."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -14,10 +15,12 @@ from jarvis_books.assistant.permissions import SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.insaneprime.workspace import StudioHub, open_workspace
 from jarvis_books.jobs import JobManager
-from jarvis_books.openclaw.games import MAX_FIXES, STAGES, GameBuild, game_name, is_new_game
+from jarvis_books.openclaw.games import MAX_FIXES, MAX_OBJECTS, STAGES, GameBuild, asset_jobs, game_name, \
+    is_new_game
 from jarvis_books.openclaw.manager import OpenClawError
 from jarvis_books.studio_apps.api import StudioApps
 from jarvis_books.studio_apps.locate import find_app
+from jarvis_books.writer.pipeline import Cancelled
 from jarvis_books.telegram_relay import OPENCLAW as RELAY_OPENCLAW, TelegramRelay
 from test_telegram import msg, paired, wait_until
 
@@ -330,3 +333,128 @@ def test_the_yes_for_a_game_says_when_it_also_installs_the_picture_and_3d_makers
     asked = box.describe("openclaw_make_game", {"idea": "snails racing through a city"})
     assert "new 3D game" in asked and "snails racing through a city" in asked
     assert ("installing the free picture and 3D model makers first" in asked) is not ready
+
+
+# ---- Jarvis makes the assets in Zubzero's plan, outside OpenClaw's turns
+PLAN = {"style": "stylized hand-painted",
+        "terrain": {"prompt": "rolling hills", "ground": "short grass", "size": 120, "height": 15},
+        "sky": {"prompt": "sunny sky with clouds"},
+        "textures": [{"name": "Road", "prompt": "cobblestone road", "details": "grey stones"}],
+        "objects": [{"name": "crate", "prompt": "wooden crate", "details": "iron corners", "height": 1.2},
+                    {"name": "ball", "prompt": "blue ball", "height": 0.8}]}
+
+
+class FakeStudio:
+    def __init__(self, fail=(), on_call=None):
+        self.calls, self.fail, self.on_call = [], set(fail), on_call
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        if self.on_call is not None:
+            self.on_call(name, args)
+        what = args.get("name") or args.get("kind") or name
+        if what in self.fail:
+            return {"ok": False, "error": f"{what} broke"}
+        if name == "asset_make":
+            return {"ok": True, "model": f"res://models/{args['name']}.glb", "picture": "res://art/ai/x.png"}
+        if name == "terrain_make":
+            return {"ok": True, "out": "res://models/terrain.glb", "texture": "res://art/ai/terrain_ground.png"}
+        return {"ok": True, "picture": "res://" + args["path"],
+                "maps": {"normal": "res://" + args["path"][:-4] + "_normal.png"} if args["kind"] == "texture" else {}}
+
+
+def planning_openclaw(plan=PLAN):
+    def on_ask(text, n):
+        if "Stage 2," in text and plan is not None:
+            (openclaw.hub.last_project.root / "design" / "assets.json").write_text(
+                plan if isinstance(plan, str) else json.dumps(plan))
+    openclaw = ScriptedOpenClaw(on_ask)
+    return openclaw
+
+
+def build_with(hub, studio, kit, openclaw, cancel=None):
+    said, progress = [], []
+    openclaw.hub = hub
+    hub.check_game = lambda project: {"ok": True}
+    out = GameBuild(openclaw, hub, said.append, assets=kit, studio=studio).run(
+        "a ball rolls to a crate", "Ball", lambda f, t: progress.append(t), cancel or threading.Event())
+    return out, said, progress
+
+
+def test_the_plan_becomes_studio_calls_land_first_with_one_style():
+    jobs = asset_jobs(PLAN)
+    assert [(w, c) for w, c, _ in jobs] == [("the land", "terrain_make"), ("the sky", "image_make"),
+                                            ("road", "image_make"), ("crate", "asset_make"), ("ball", "asset_make")]
+    assert all(a["style"] == "stylized hand-painted" for _, _, a in jobs)
+    assert jobs[0][2] == {"prompt": "rolling hills", "ground": "short grass", "style": "stylized hand-painted",
+                          "size": 120.0, "height": 15.0}
+    assert jobs[2][2]["path"] == "art/ai/road.png" and jobs[2][2]["kind"] == "texture"
+    assert jobs[3][2] == {"prompt": "wooden crate", "details": "iron corners", "style": "stylized hand-painted",
+                          "name": "crate", "height": 1.2}
+
+
+def test_a_plan_is_capped_cleaned_and_refused_when_it_isnt_an_object():
+    many = {"objects": [{"name": "tree", "prompt": f"tree {i}", "height": "tall"} for i in range(12)]
+            + [{"name": "no subject"}, "junk"], "terrain": None, "sky": {"details": "no subject"},
+            "textures": [{"prompt": "  mossy\n bricks  ", "name": "x" * 99}]}
+    jobs = asset_jobs(many)
+    objects = [a for _, c, a in jobs if c == "asset_make"]
+    assert len(objects) == MAX_OBJECTS and len({a["name"] for a in objects}) == MAX_OBJECTS
+    assert all(a["height"] == 2.0 for a in objects)  # "tall" isn't a number
+    assert [w for w, c, _ in jobs if c == "image_make"] == ["x" * 40] and jobs[0][2]["prompt"] == "mossy bricks"
+    assert asset_jobs({"objects": [{"prompt": "rock", "height": 1e9}]})[0][2]["height"] == 500.0
+    for bad in ([], "plan", None):
+        with pytest.raises(ValueError):
+            asset_jobs(bad)
+
+
+def test_jarvis_makes_the_plans_assets_after_zubzeros_turn_and_tells_it_what_was_made(hub):
+    studio, kit = FakeStudio(fail={"ball"}), FakeKit(ready=True)
+    openclaw = planning_openclaw()
+    out, said, progress = build_with(hub, studio, kit, openclaw)
+    assert out["ok"] and len(openclaw.asked) == len(STAGES)
+    assert [c for c, _ in studio.calls] == ["terrain_make", "image_make", "image_make", "asset_make", "asset_make"]
+    assert all(a["game"] == str(hub.last_project.game_dir) for _, a in studio.calls)
+    assert "Making asset 4/5: crate" in progress
+    stage3 = openclaw.asked[2][0]
+    assert "- the land: res://models/terrain.glb, res://art/ai/terrain_ground.png" in stage3
+    assert "- road: res://art/ai/road.png, res://art/ai/road_normal.png" in stage3
+    assert "- crate: res://models/crate.glb" in stage3 and "- ball: NOT made (ball broke)" in stage3
+    assert any("4 of 5 assets made" in s and "other 1 in Blender" in s for s in said)
+
+
+@pytest.mark.parametrize("plan, why", [(None, "couldn't be read"), ("{not json", "couldn't be read"),
+                                       ({"objects": []}, "lists no assets")])
+def test_without_a_usable_plan_zubzero_makes_everything_in_blender(hub, plan, why):
+    studio = FakeStudio()
+    openclaw = planning_openclaw(plan)
+    out, said, _ = build_with(hub, studio, FakeKit(ready=True), openclaw)
+    assert out["ok"] and studio.calls == []
+    assert why in openclaw.asked[2][0] and "make everything in Blender" in openclaw.asked[2][0]
+
+
+def test_without_the_makers_nothing_is_made_and_blender_does_it_all(hub):
+    studio = FakeStudio()
+    openclaw = planning_openclaw()
+    build_with(hub, studio, FakeKit(ready=False, fails=AssetError("offline")), openclaw)
+    assert studio.calls == [] and "aren't installed" in openclaw.asked[2][0]
+
+
+def test_stop_while_making_assets_ends_the_build(hub):
+    cancel = threading.Event()
+    studio = FakeStudio(on_call=lambda name, args: cancel.set() if name == "image_make" else None)
+    openclaw = planning_openclaw()
+    with pytest.raises(Cancelled):
+        build_with(hub, studio, FakeKit(ready=True), openclaw, cancel)
+    assert len(studio.calls) == 2 and len(openclaw.asked) == 2
+
+
+def test_a_crash_in_one_maker_is_one_failed_asset(hub):
+    def boom(name, args):
+        if name == "terrain_make":
+            raise RuntimeError("worker died")
+    studio = FakeStudio(on_call=boom)
+    openclaw = planning_openclaw()
+    out, _, _ = build_with(hub, studio, FakeKit(ready=True), openclaw)
+    assert out["ok"] and len(studio.calls) == 5
+    assert "- the land: NOT made (RuntimeError: worker died)" in openclaw.asked[2][0]

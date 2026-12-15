@@ -3,6 +3,7 @@ never held to one turn's time limit, Justin hears after every stage, and Jarvis 
 headless Godot and hands any failure back to OpenClaw until it opens."""
 from __future__ import annotations
 
+import json
 import re
 import threading
 from dataclasses import dataclass
@@ -12,10 +13,14 @@ from jarvis_books.assets3d.kit import AssetError, AssetKit
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.insaneprime.workspace import InsanePrimeError, StudioHub, check_name, log_activity
 from jarvis_books.openclaw.manager import OpenClawError
+from jarvis_books.studio_apps.api import slug
 from jarvis_books.studio_apps.proc import cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
 MAX_FIXES = 5
+MAX_OBJECTS = 8
+MAX_TEXTURES = 6
+PLAN = "design/assets.json"
 SAY_CHARS = 700
 NEW_GAME = re.compile(r"\b(make|build|create|design)\s+(?:me\s+|us\s+)?(?:a|an)\s+(?:new\s+)?"
                       r"(?:[\w'\-]+\s+){0,6}?(?:video\s*)?game\b(?!['’])"
@@ -71,24 +76,27 @@ STAGES = (
           "design/brief.md with insaneprime_propose_change then insaneprime_apply_change (game='{name}'). Answer "
           "with the design in at most 6 lines."),
     Stage("assets", "the land, city and assets",
-          "Stage 2, the land, city and assets, made on this computer with the free picture and 3D makers "
-          "(game='{name}'; Jarvis installed them before this stage: if assets_status says they still aren't ready, "
-          "make these in Blender in stage 3 instead and say so). Make the land with "
-          "terrain_make (a prompt like 'green hills with a river valley') unless the game is set indoors or in "
-          "space; a sky picture with image_make kind=sky; with asset_make, every building, prop, vehicle, tree and "
-          "character from the design (at most 8, height in metres; for a city, 3 to 5 different buildings to repeat "
-          "along the streets); and with image_make kind=texture, the seamless textures for roads, walls and floors. "
-          "Before each one, write its asset brief: prompt is the subject in a few words, details its shape, "
-          "materials, small parts and colours (comma-separated, most important first, under about 40 words), and "
-          "style one look you pick for the whole game and give to every call. Give terrain_make the land's shape as "
-          "prompt and what covers the ground as ground. Leave out \"high detail\", \"4k\" and words the kind "
-          "already says (seamless, tileable, game asset, white background). Leave detail out: Jarvis's setting "
-          "picks it. Answer with the files you made, and the normal maps."),
+          "Stage 2, the land, city and assets: write the asset plan, and Jarvis then makes every asset in it on this "
+          "computer with the free picture and 3D makers, outside your turns (each 3D model takes minutes). Save it as "
+          "design/assets.json with insaneprime_propose_change then insaneprime_apply_change (game='{name}'), one "
+          "JSON object: {{\"style\": one look for the whole game, \"terrain\": {{\"prompt\": the land's shape, "
+          "\"ground\": what covers the ground, \"size\": metres across, \"height\": metres from lowest to highest}}, "
+          "\"sky\": {{\"prompt\": ..., \"details\": ...}}, \"textures\": [{{\"name\": ..., \"prompt\": ..., "
+          "\"details\": ...}}], \"objects\": [{{\"name\": ..., \"prompt\": ..., \"details\": ..., \"height\": "
+          "metres}}]}}. Leave terrain out (null) if the game is set indoors or in space. objects are every building, "
+          "prop, vehicle, tree and character from the design (at most " + str(MAX_OBJECTS) + "; for a city, 3 to 5 "
+          "different buildings to repeat along the streets); textures are the seamless ones for roads, walls and "
+          "floors (at most " + str(MAX_TEXTURES) + "). Each is an asset brief: prompt is the subject in a few words, "
+          "details its shape, materials, small parts and colours (comma-separated, most important first, under "
+          "about 40 words). Leave out \"high detail\", \"4k\" and words the kind already says (seamless, tileable, "
+          "game asset, white background). Leave detail out: Jarvis's setting picks it. Answer with the plan in at "
+          "most 8 lines."),
     Stage("models", "the 3D models",
-          "Stage 3, the 3D models: in Blender (blender_add_object or blender_run_code, game='{name}') make only "
-          "what stage 2 couldn't: exact shapes like walls, floors, platforms, roads, pickups and the city's street "
-          "layout. Save each as ../assets/source/blender/<object>.blend and export it with blender_export to "
-          "models/<object>.glb. Answer with the list of .glb files."),
+          "Stage 3, the 3D models. What Jarvis made from design/assets.json (with normal maps beside the textures):\n"
+          "{made}\n\nIn Blender (blender_add_object or blender_run_code, game='{name}') make what's still missing: "
+          "anything above that wasn't made, and exact shapes like walls, floors, platforms, roads, pickups and the "
+          "city's street layout. Save each as ../assets/source/blender/<object>.blend and export it with "
+          "blender_export to models/<object>.glb. Answer with the list of .glb files."),
     Stage("art", "colours and pictures",
           "Stage 4, colours and pictures: give the Blender models their colours and materials (the textures from "
           "stage 2 for roads, walls and floors, with their _normal.png maps as normal maps) and export them again, and make any other texture or menu picture "
@@ -110,6 +118,54 @@ FIX = ("Jarvis opened '{name}' in headless Godot and it failed:\n{errors}\n\nFix
        "(game='{name}'), check the scripts again, and answer with what you changed.")
 
 
+def _text(item: dict, key: str) -> str:
+    value = item.get(key)
+    return " ".join(value.split())[:400] if isinstance(value, str) else ""
+
+
+def _number(item: dict, key: str, default: float, low: float, high: float) -> float:
+    try:
+        value = float(item.get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return min(max(value, low), high) if value == value else default
+
+
+def asset_jobs(plan) -> list[tuple[str, str, dict]]:
+    """Zubzero's design/assets.json as the studio calls that make it: (what, call, arguments), land first, at most
+    MAX_TEXTURES textures and MAX_OBJECTS objects. Entries without a subject are left out; a plan that isn't a JSON
+    object is refused."""
+    if not isinstance(plan, dict):
+        raise ValueError("it isn't one JSON object")
+    style = _text(plan, "style")
+    jobs = []
+    land = plan.get("terrain")
+    if isinstance(land, dict) and (_text(land, "prompt") or _text(land, "ground")):
+        args = {"prompt": _text(land, "prompt") or _text(land, "ground"), "ground": _text(land, "ground"),
+                "style": style, "size": _number(land, "size", 200.0, 10.0, 4000.0),
+                "height": _number(land, "height", 20.0, 0.0, 1000.0)}
+        jobs.append(("the land", "terrain_make", args))
+    sky = plan.get("sky")
+    if isinstance(sky, dict) and _text(sky, "prompt"):
+        jobs.append(("the sky", "image_make", {"prompt": _text(sky, "prompt"), "details": _text(sky, "details"),
+                                                "style": style, "kind": "sky", "path": "art/ai/sky.png"}))
+    for kind, call, most in (("textures", "image_make", MAX_TEXTURES), ("objects", "asset_make", MAX_OBJECTS)):
+        items = [i for i in plan.get(kind) or [] if isinstance(i, dict) and _text(i, "prompt")]
+        names = set()
+        for item in items[:most]:
+            name = slug(_text(item, "name") or _text(item, "prompt"))
+            while name in names:
+                name += "_2"
+            names.add(name)
+            args = {"prompt": _text(item, "prompt"), "details": _text(item, "details"), "style": style}
+            if kind == "textures":
+                args.update(kind="texture", path=f"art/ai/{name}.png")
+            else:
+                args.update(name=name, height=_number(item, "height", 2.0, 0.05, 500.0))
+            jobs.append((name, call, args))
+    return jobs
+
+
 def _saved(root) -> dict:
     """Every game file and when it last changed, leaving out notes/ (Jarvis's log) and Godot's .godot cache."""
     return {p: p.stat().st_mtime_ns for p in root.rglob("*")
@@ -123,9 +179,10 @@ def _short(text: str) -> str:
 
 class GameBuild:
     def __init__(self, openclaw, hub: StudioHub, notify: Optional[Callable[[str], object]] = None,
-                 max_fixes: int = MAX_FIXES, assets: Optional[AssetKit] = None):
+                 max_fixes: int = MAX_FIXES, assets: Optional[AssetKit] = None, studio=None):
         self.openclaw, self.hub, self.notify, self.max_fixes = openclaw, hub, notify, max_fixes
         self.assets = assets  # the free picture and 3D makers, installed here before the asset stage needs them
+        self.studio = studio  # StudioApps: makes the assets in Zubzero's plan
 
     def _install_assets(self, name: str, progress: Callable[[float, str], None], at: float,
                         cancel: threading.Event) -> None:
@@ -139,6 +196,48 @@ class GameBuild:
         except (AssetError, OSError) as exc:  # OSError: a full disk while unpacking, say
             self._say(f"'{name}': the picture and 3D model makers didn't install ({exc}); {STUDIO} makes the "
                       "assets in Blender instead.")
+
+    def _make_assets(self, project, name: str, progress: Callable[[float, str], None], at: float,
+                     cancel: threading.Event) -> str:
+        """Makes every asset in Zubzero's plan, one studio call each and outside OpenClaw's turns (a model takes
+        minutes on the laptop, more than a turn's time limit allows for a whole game). Returns what was made and what
+        wasn't, for the next stage."""
+        if self.studio is None or self.assets is None or not self.assets.ready():
+            return "nothing: the free picture and 3D makers aren't installed, so make everything in Blender."
+        try:
+            jobs = asset_jobs(json.loads((project.root / PLAN).read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:  # JSONDecodeError is a ValueError
+            self._say(f"'{name}': {STUDIO}'s asset plan ({PLAN}) couldn't be read ({exc}); it makes the assets in "
+                      "Blender instead.")
+            return f"nothing: {PLAN} couldn't be read ({exc}), so make everything in Blender."
+        if not jobs:
+            return f"nothing: {PLAN} lists no assets, so make everything in Blender."
+        self._say(f"'{name}': making {len(jobs)} assets from {STUDIO}'s plan on this computer; each 3D model takes "
+                  "several minutes.")
+        lines, failed = [], 0
+        with cancelling(cancel):
+            for n, (what, call, args) in enumerate(jobs, 1):
+                if cancel.is_set():
+                    raise Cancelled(f"stopped while making the assets ({n - 1}/{len(jobs)} made)")
+                progress(at, f"Making asset {n}/{len(jobs)}: {what}")
+                try:
+                    out = self.studio.call(call, {"game": str(project.game_dir), **args})
+                except Exception as exc:  # one asset's failure (a crash in a maker) mustn't end the whole game
+                    out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                if cancel.is_set():
+                    raise Cancelled(f"stopped while making the assets ({n - 1}/{len(jobs)} made)")
+                if out.get("ok") is False or out.get("error"):
+                    failed += 1
+                    lines.append(f"- {what}: NOT made ({str(out.get('error'))[:200]})")
+                    continue
+                files = [out.get(k) for k in ("out", "model", "picture", "texture") if isinstance(out.get(k), str)]
+                files += list((out.get("maps") or {}).values())
+                note = f" ({out['note']})" if out.get("note") else ""
+                lines.append(f"- {what}: {', '.join(dict.fromkeys(files))}{note}")
+        log_activity(project.root, "assets_made", failed == 0, f"{len(jobs) - failed}/{len(jobs)} made")
+        self._say(f"'{name}': {len(jobs) - failed} of {len(jobs)} assets made"
+                  + (f"; {STUDIO} makes the other {failed} in Blender." if failed else "."))
+        return "\n".join(lines)
 
     def _say(self, text: str) -> None:
         if self.notify is not None:
@@ -154,7 +253,7 @@ class GameBuild:
         project = self.hub.create(name, idea)
         session = f"game-{project.id}"
         total = len(STAGES) + 1
-        fill = {"name": name, "idea": idea, "root": project.root, "game": project.game_dir}
+        fill = {"name": name, "idea": idea, "root": project.root, "game": project.game_dir, "made": ""}
         self._say(f"Making the game '{name}' in {project.root}: {total} stages, and I'll tell you after each one.")
         answers: dict[str, str] = {}
         before = _saved(project.root)
@@ -175,6 +274,8 @@ class GameBuild:
             answers[stage.key] = answer
             log_activity(project.root, f"openclaw_{stage.key}", True, answer[:500])
             self._say(f"'{name}' stage {i}/{total}, {stage.title}, is done.\n{_short(answer)}")
+            if stage.key == "assets":
+                fill["made"] = self._make_assets(project, name, progress, i / (total + 1), cancel)
         if _saved(project.root) == before:
             log_activity(project.root, "openclaw_build", False, "no files saved")
             self._say(f"'{name}' wasn't made: {STUDIO} finished the stages without saving any game files, so it's "
