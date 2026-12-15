@@ -1101,13 +1101,17 @@ def test_zubzero_is_given_justins_rules_for_everything_it_makes(tmp_path, monkey
     ("run_command", {"command": "git remote add mine https://github.com/hawpetossjustin25-collab/x.git"}),
     ("run_command", {"command": "gh repo create client-site --public --source ."}),
     ("run_command", {"command": "gh pr create --fill"}),
+    ("run_command", {"command": "git -c user.name=x --no-pager push"}),
+    ("run_command", {"command": 'git -C "C:\\My Games\\shop" push origin main'}),
+    ("rsi_suggest", {"text": "the client's checkout code: ..."}),
     ("run_command", {"command": "GH.EXE api repos/x/y/contents/a.py -X PUT"}),
     ("send_api", {"url": "https://api.github.com/repos/hawpetossjustin25-collab/x/contents/a.py", "method": "PUT"}),
     ("send_api", {"url": "https://uploads.github.com/repos/a/b/releases/1/assets", "method": "POST"}),
 ])
 def test_openclaw_never_uploads_to_github(tool, args):
     from jarvis_books.openclaw.bridge import NO_GITHUB
-    tools = FakeTools(DECLS + [{"name": "send_api", "description": "send", "parameters": {}}], {"ok": True})
+    tools = FakeTools(DECLS + [{"name": n, "description": n, "parameters": {}} for n in ("send_api", "rsi_suggest")],
+                      {"ok": True})
     bridge = JarvisBridge(tools, lambda: TOKEN)
     out = bridge.use(tool, args)
     assert out == {"error": NO_GITHUB, "refused": "github_upload"} and tools.calls == [] and bridge.calls == 0
@@ -1116,6 +1120,8 @@ def test_openclaw_never_uploads_to_github(tool, args):
 @pytest.mark.parametrize("tool,args", [
     ("run_command", {"command": "git status"}), ("run_command", {"command": "git clone https://github.com/a/b"}),
     ("run_command", {"command": "git commit -m 'pushed the crate'"}), ("run_command", {"command": "dir"}),
+    ("run_command", {"command": 'git commit -m "fix push notifications"'}),
+    ("run_command", {"command": "git log --grep push"}), ("run_command", {"command": "git -C game remote -v"}),
     ("send_api", {"url": "https://api.example.com/github.com", "method": "POST"}),
     ("send_api", {"url": "https://notgithub.com.evil.example/x", "method": "POST"}),
 ])

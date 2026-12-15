@@ -39,10 +39,14 @@ FIND_LIMIT, FIND_MAX = 8, 20
 HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
 # Justin: client work and other people's code are never pushed to his GitHub, so OpenClaw uploads nothing to GitHub;
 # what goes there is up to Justin (or Devin, working for him)
-_GIT_UPLOAD = re.compile(r"\bgit(\.exe)?\b[^;&|\n]*\b(push|remote\s+(add|set-url))\b|"
+# git's subcommand is the first word after git and its own options (-C dir, -c key=value, --flag), so a commit message
+# that says "push" isn't an upload
+_GIT_UPLOAD = re.compile(r"\bgit(\.exe)?(\s+(-[cC]\s+(\"[^\"]*\"|'[^']*'|\S+)|--?\S+))*"
+                         r"\s+(push|remote\s+(add|set-url))\b|"
                          r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
                          r"release\s+(create|upload)|gist\s+create|api\b)")
 _GITHUB_HOSTS = re.compile(r"^https?://([^/]+\.)?(github\.com|githubusercontent\.com)(:\d+)?(/|$)", re.I)
+GITHUB_TOOLS = {"rsi_suggest"}  # files an issue in Justin's Jarvis repository
 NO_GITHUB = ("OpenClaw doesn't upload to GitHub: Justin's rule is that client work and other people's code never go "
              "to his GitHub. Keep the work on this computer and tell Justin it's ready; he decides where it goes.")
 
@@ -52,6 +56,8 @@ def github_upload(tool: str, arguments: dict) -> bool:
     write to GitHub's API)."""
     if tool == "run_command":
         return bool(_GIT_UPLOAD.search(str(arguments.get("command") or "").lower()))
+    if tool in GITHUB_TOOLS:
+        return True
     if tool == "send_api":
         return bool(_GITHUB_HOSTS.match(str(arguments.get("url") or "").strip()))
     return False
