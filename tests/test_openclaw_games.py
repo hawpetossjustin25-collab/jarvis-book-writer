@@ -460,3 +460,12 @@ def test_a_crash_in_one_maker_is_one_failed_asset(hub):
     out, _, _ = build_with(hub, studio, FakeKit(ready=True), openclaw)
     assert out["ok"] and len(studio.calls) == 5
     assert "- the land: NOT made (RuntimeError: worker died)" in openclaw.asked[2][0]
+
+
+def test_a_texture_and_an_object_with_one_name_get_their_own_files():
+    jobs = asset_jobs({"textures": [{"name": "road", "prompt": "cobbles"}, {"name": "sky", "prompt": "tiles"}],
+                       "objects": [{"name": "road", "prompt": "road sign"}, {"name": "road_normal", "prompt": "cone"},
+                                   {"name": "terrain_ground", "prompt": "rock"}]})
+    files = [a.get("path") or f"art/ai/{a['name']}.png" for _, _, a in jobs]
+    assert files == ["art/ai/road.png", "art/ai/sky_2.png", "art/ai/road_2.png", "art/ai/road_normal_2.png",
+                     "art/ai/terrain_ground_2.png"]

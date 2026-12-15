@@ -149,15 +149,16 @@ def asset_jobs(plan) -> list[tuple[str, str, dict]]:
     if isinstance(sky, dict) and _text(sky, "prompt"):
         jobs.append(("the sky", "image_make", {"prompt": _text(sky, "prompt"), "details": _text(sky, "details"),
                                                 "style": style, "kind": "sky", "path": "art/ai/sky.png"}))
+    # one file name each across textures and objects, kept off the sky, the land's pictures and every map
+    taken = {"sky", "terrain", "terrain_height", "terrain_ground"}
     for kind, call, most in (("textures", "image_make", MAX_TEXTURES), ("objects", "asset_make", MAX_OBJECTS)):
         listed = plan.get(kind)
         items = [i for i in (listed if isinstance(listed, list) else []) if isinstance(i, dict) and _text(i, "prompt")]
-        names = set()
         for item in items[:most]:
             name = slug(_text(item, "name") or _text(item, "prompt"))
-            while name in names:
+            while {name, f"{name}_normal", f"{name}_rough"} & taken:
                 name += "_2"
-            names.add(name)
+            taken |= {name, f"{name}_normal", f"{name}_rough"}
             args = {"prompt": _text(item, "prompt"), "details": _text(item, "details"), "style": style}
             if kind == "textures":
                 args.update(kind="texture", path=f"art/ai/{name}.png")
