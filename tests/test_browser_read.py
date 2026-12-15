@@ -32,7 +32,8 @@ def site():
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            seen.append(self.path)
+            if self.path != "/favicon.ico":  # Edge asks for one on its own
+                seen.append(self.path)
             path = self.path.split("?")[0]
             if self.path == "/kept;v=2?x=1":
                 body = b"<html><body>" + b"path parameters arrived. " * 10 + b"</body></html>"
