@@ -1,7 +1,10 @@
 """Zubzero Studio's game data: real DuckDB over play-test events and assets, the read-only questions, the EventLog
 recorder in new and old games, the tools Zubzero calls, and a real headless Godot play-test."""
 import json
+import os
+import shutil
 import struct
+import subprocess
 import sys
 import threading
 import zlib
@@ -225,7 +228,7 @@ def test_a_select_that_runs_too_long_is_stopped(data):
 # ---- where it lives
 def test_a_workspace_keeps_game_data_in_its_notes_and_a_bare_project_in_a_hidden_folder(tmp_path):
     ws = create_workspace("Moon Base", tmp_path)
-    assert data_root(ws.game_dir) == ws.root / "notes"
+    assert data_root(ws.game_dir) == (ws.root / "notes").resolve()
     bare = project(tmp_path / "bare")
     gd = GameData(bare, user_dir=tmp_path / "u")
     gd.refresh()
@@ -334,3 +337,92 @@ def test_real_headless_play_test_records_a_fall_and_where_it_happened(tmp_path):
     assert r["deaths"][0]["x"] == 33.0 and r["deaths"][0]["y"] < -20
     h = GameData(ws.game_dir).report("heatmap")
     assert h["cells"][0]["x_m"] == [30.0, 40.0] and Path(h["picture"]).is_file()
+
+
+# ---- review fixes
+def _link(link: Path, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this account can't make directory links")
+
+
+def test_a_notes_folder_linked_outside_the_game_is_refused(tmp_path):
+    ws = create_workspace("Moon Base", tmp_path / "games")
+    shutil.rmtree(ws.root / "notes")
+    _link(ws.root / "notes", tmp_path / "elsewhere")
+    with pytest.raises(GameDataError, match="outside the game"):
+        GameData(ws.game_dir)
+    bare = project(tmp_path / "bare")
+    _link(bare / ".jarvis", tmp_path / "other")
+    with pytest.raises(GameDataError, match="links outside the game"):
+        GameData(bare)
+    assert not any((tmp_path / "elsewhere").iterdir()) and not any((tmp_path / "other").iterdir())
+
+
+def test_a_heatmap_too_spread_out_for_a_picture_asks_for_a_bigger_cell(data):
+    lines(data.playtests / "far.jsonl", run("a", "cave", deaths=1, at=(0.0, 0.0)) + run("b", "cave", deaths=1,
+                                                                                         at=(1000.0, 1000.0)))
+    h = data.report("heatmap", cell=0.5)
+    assert h["picture"] is None and "bigger cell" in h["note"] and h["count"] == 2 and len(h["cells"]) == 2
+    wide = data.report("heatmap", cell=10)  # 101 squares across -> 10 pixels each
+    png = Path(wide["picture"]).read_bytes()
+    assert struct.unpack(">II", png[16:24]) == (101 * 10, 101 * 10)
+
+
+def test_install_keeps_a_recorder_the_game_already_changed(tmp_path):
+    game = project(tmp_path)
+    install_event_log(game)
+    mine = (game / EVENT_LOG).read_text(encoding="utf-8") + "\n# my own tweak\n"
+    (game / EVENT_LOG).write_text(mine, encoding="utf-8")
+    assert install_event_log(game)["script_updated"] is False
+    assert (game / EVENT_LOG).read_text(encoding="utf-8") == mine
+
+
+def test_moving_a_game_does_not_count_its_play_tests_twice(tmp_path):
+    ws = create_workspace("Moon Base", tmp_path / "a")
+    lines(ws.root / "notes" / "playtests" / "p.jsonl", run("p", "base", deaths=3))
+    assert GameData(ws.game_dir, user_dir=tmp_path / "u").refresh()["events"] == 5
+    moved = tmp_path / "b" / "Moon Base"
+    moved.parent.mkdir()
+    shutil.move(str(ws.root), str(moved))
+    again = GameData(moved / "game", user_dir=tmp_path / "u").refresh()
+    assert (again["files_read"], again["events"]) == (0, 5)
+
+
+class FakeGodot:
+    """Stands in for GodotControl._run: writes the events a run would write, ends with `code`."""
+    _errors = staticmethod(GodotControl._errors)
+
+    def __init__(self, rows, code=0):
+        self.rows, self.code = rows, code
+
+    def _run(self, args, timeout=None):
+        events = [a.split("=", 1)[1] for a in args if a.startswith("--events=")]
+        if events:
+            lines(Path(events[0]), self.rows)
+            return subprocess.CompletedProcess(args, self.code, "", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+
+def test_a_play_test_whose_scene_never_starts_or_godot_fails_is_not_ok(data):
+    install_event_log(data.project)
+    good = run("s", "main", deaths=1)
+    assert playtest(FakeGodot(good), data, 2)["ok"] is True
+    failed = playtest(FakeGodot(good, code=1), data, 2)
+    assert failed["ok"] is False and "exit code 1" in failed["errors"][-1]
+    no_scene = playtest(FakeGodot([{"session": "x", "t": 0, "event": "start", "level": ""},
+                                   {"session": "x", "t": 2, "event": "end", "level": ""}]), data, 2)
+    assert no_scene["ok"] is False and "main scene didn't start" in no_scene["errors"][-1]
+    assert no_scene["levels"] == []
+
+
+@needs_godot
+def test_real_headless_godot_without_events_records_nothing(tmp_path):
+    ws = create_workspace("Quiet Check", tmp_path / "games")
+    env = {**os.environ, "XDG_DATA_HOME": str(tmp_path / "share"), "APPDATA": str(tmp_path / "share")}
+    for args in (["--import"], ["--quit-after", "30"]):
+        subprocess.run([GODOT, "--headless", "--path", str(ws.game_dir), *args], env=env, capture_output=True,
+                       timeout=300, check=False)
+    assert not list((tmp_path / "share").rglob("*.jsonl"))
