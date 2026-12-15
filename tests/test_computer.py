@@ -794,3 +794,14 @@ def test_the_app_reads_blocked_pages_in_edge(tmp_path):
         assert studio.web.browser.launch == ({"channel": "msedge"} if sys.platform == "win32" else {})
     finally:
         studio.close()
+
+
+def test_a_rate_limit_page_that_isnt_github_is_tried_in_the_browser():
+    browser = FakeBrowser()
+    w = Web(Session({"reddit.com": Resp(403, b"<html>rate limit exceeded</html>"),
+                     "api.github.com": Resp(403, b'{"message": "API rate limit exceeded"}')}),
+            check_address=lambda u: u)
+    w.browser = browser
+    assert w.read_page(REDDIT)["browser"]
+    with pytest.raises(NotFound, match="GitHub's hourly limit"):
+        w._get("https://api.github.com/search/repositories")

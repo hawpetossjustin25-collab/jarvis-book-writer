@@ -291,7 +291,8 @@ class Web:
             raise NotFound(f"couldn't reach {urlparse(url).hostname} (is the internet on?)") from exc
         if resp.status_code == 404:
             raise NotFound(f"not found: {url}")
-        if resp.status_code == 403 and "rate limit" in resp.text.lower():
+        if (resp.status_code == 403 and (urlparse(url).hostname or "").endswith("github.com")
+                and "rate limit" in resp.text.lower()):
             raise NotFound("GitHub's hourly limit for searches is used up; try again later")
         if resp.status_code in REFUSED:
             raise Refused(f"{urlparse(url).hostname} answered {resp.status_code}")
