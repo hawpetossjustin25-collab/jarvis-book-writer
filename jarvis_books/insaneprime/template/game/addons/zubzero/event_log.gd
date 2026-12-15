@@ -64,7 +64,10 @@ func _level_name() -> String:
 	if level != "":
 		return level
 	var scene := get_tree().current_scene
-	return scene.scene_file_path.get_file().get_basename() if scene != null else ""
+	if scene == null:
+		return ""
+	var file := scene.scene_file_path.get_file().get_basename()
+	return file if file != "" else String(scene.name)  # a scene built in code has no file
 
 
 func _exit_tree() -> void:

@@ -426,3 +426,22 @@ def test_real_headless_godot_without_events_records_nothing(tmp_path):
         subprocess.run([GODOT, "--headless", "--path", str(ws.game_dir), *args], env=env, capture_output=True,
                        timeout=300, check=False)
     assert not list((tmp_path / "share").rglob("*.jsonl"))
+
+
+@needs_godot
+def test_real_play_test_of_a_scene_built_in_code_names_it_by_its_node(tmp_path):
+    ws = create_workspace("Code Arena", tmp_path / "games")
+    (ws.game_dir / "scripts/boot.gd").write_text(
+        "extends Node\n\nfunc _ready() -> void:\n\t_swap.call_deferred()\n\n"
+        "func _swap() -> void:\n\tvar arena := Node3D.new()\n\tarena.name = \"Arena\"\n"
+        "\tget_tree().root.add_child(arena)\n\tvar old := get_tree().current_scene\n"
+        "\tget_tree().current_scene = arena\n\told.queue_free()\n", encoding="utf-8")
+    (ws.game_dir / "scenes/boot.tscn").write_text(
+        '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://scripts/boot.gd" id="1"]\n\n'
+        '[node name="Boot" type="Node"]\nscript = ExtResource("1")\n', encoding="utf-8")
+    godot = ws.game_dir / "project.godot"
+    godot.write_text(godot.read_text(encoding="utf-8").replace("res://scenes/main.tscn", "res://scenes/boot.tscn"),
+                     encoding="utf-8")
+    r = StudioApps().call("game_playtest", {"game": str(ws.game_dir), "seconds": 3})
+    assert r["ok"], r
+    assert r["levels"] == ["Arena", "boot"]  # boot.tscn first, then the scene it built
