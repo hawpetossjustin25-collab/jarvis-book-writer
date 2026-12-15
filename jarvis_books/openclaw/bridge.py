@@ -40,13 +40,12 @@ HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
 # Justin: client work and other people's code are never pushed to his GitHub, so OpenClaw uploads nothing to GitHub;
 # what goes there is up to Justin (or Devin, working for him)
 # git's subcommand is the first word after git and its own options (-C dir, -c key=value, --flag), so a commit message
-# that says "push" isn't an upload
-# (only spaces and tabs between them: a new line is a new command)
-_GIT_UPLOAD = re.compile(r"\bgit(\.exe)?([ \t]+((-[cC]|--(git-dir|work-tree|namespace|config-env|super-prefix))"
-                         r"[ \t]+(\"[^\"]*\"|'[^']*'|\S+)|--?\S+))*"
-                         r"[ \t]+(push|remote[ \t]+(add|set-url))\b|"
-                         r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
-                         r"release\s+(create|upload)|gist\s+create|api\b)")
+# that says "push" isn't an upload; words are read one at a time (no regex backtracking on long commands)
+_GIT_VALUE_OPTIONS = {"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
+_GIT_EXE = re.compile(r"(^|[\\/])git(\.exe)?$", re.I)
+_SHELL_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s;&|]+|[;&|\n]")
+_GH_UPLOAD = re.compile(r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
+                        r"release\s+(create|upload)|gist\s+create|api\b)")
 _GITHUB_HOSTS = re.compile(r"^https?://([^/]+\.)?(github\.com|githubusercontent\.com)(:\d+)?(/|$)", re.I)
 GITHUB_TOOLS = {"rsi_suggest"}  # files an issue in Justin's Jarvis repository
 NO_GITHUB = ("OpenClaw doesn't upload to GitHub: Justin's rule is that client work and other people's code never go "
@@ -57,12 +56,30 @@ def github_upload(tool: str, arguments: dict) -> bool:
     """True when the call would send code or changes to GitHub (a git push, a gh repo/PR/release/api call, or a
     write to GitHub's API)."""
     if tool == "run_command":
-        return bool(_GIT_UPLOAD.search(str(arguments.get("command") or "").lower()))
+        command = str(arguments.get("command") or "")
+        return _git_upload(command) or bool(_GH_UPLOAD.search(command.lower()))
     if tool in GITHUB_TOOLS:
         return True
     if tool == "send_api":
         return bool(_GITHUB_HOSTS.match(str(arguments.get("url") or "").strip()))
     return False
+
+
+def _git_upload(command: str) -> bool:
+    """True when a git in the command runs push or remote add/set-url."""
+    words = _SHELL_WORD.findall(command)
+    for i, word in enumerate(words):
+        if not _GIT_EXE.search(word.strip("\"'")):
+            continue
+        j = i + 1
+        while j < len(words) and words[j].startswith("-"):
+            j += 2 if words[j] in _GIT_VALUE_OPTIONS else 1
+        sub = words[j:j + 2]
+        if sub[:1] == ["push"] or (sub[:1] == ["remote"] and sub[1:] in (["add"], ["set-url"])):
+            return True
+    return False
+
+
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 # The feature areas Jarvis's overview shows; the tools in none of them are the core book, voice, memory, settings

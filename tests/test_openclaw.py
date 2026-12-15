@@ -1132,3 +1132,12 @@ def test_other_commands_still_go_through_jarvis(tool, args):
     tools = FakeTools(DECLS + [{"name": "send_api", "description": "send", "parameters": {}}], {"ok": True})
     out = JarvisBridge(tools, lambda: TOKEN).use(tool, args)
     assert out == {"ok": True} and len(tools.calls) == 1
+
+
+def test_a_long_git_command_is_judged_quickly():
+    import time
+    from jarvis_books.openclaw.bridge import github_upload
+    started = time.monotonic()
+    assert not github_upload("run_command", {"command": "git " + "-c " * 5000 + "x"})
+    assert github_upload("run_command", {"command": "git " + "--no-pager " * 5000 + "push"})
+    assert time.monotonic() - started < 1
