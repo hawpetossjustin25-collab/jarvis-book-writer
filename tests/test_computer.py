@@ -694,3 +694,103 @@ def test_github_search_reports_licence_topics_and_archived():
 
 def _j(data) -> bytes:
     return json.dumps(data).encode()
+
+
+# ---- sites that turn plain requests away: a real browser opens them
+class FakeBrowser:
+    def __init__(self, pages=None, results=None, fails=None):
+        self.pages, self.results, self.fails, self.read_urls, self.searched = pages or {}, results or [], fails, [], []
+
+    def read(self, url, max_chars=15000):
+        self.read_urls.append(url)
+        if self.fails:
+            raise self.fails
+        return {"url": url, "title": "From the browser", "text": self.pages.get(url, "real text " * 40)[:max_chars],
+                "more": False, "browser": True}
+
+    def search(self, query, limit=8):
+        self.searched.append(query)
+        if self.fails:
+            raise self.fails
+        return self.results[:limit]
+
+
+REDDIT = "https://www.reddit.com/r/gamedev/comments/abc/selling_my_first_game_on_steam/"
+
+
+def test_a_page_that_answers_403_is_read_in_a_real_browser():
+    browser = FakeBrowser({REDDIT: "How I sold my first game on Steam " * 20})
+    w = Web(Session({"reddit.com": Resp(403, b"<html><body>Blocked</body></html>")}), check_address=lambda u: u)
+    w.browser = browser
+    out = w.read_page(REDDIT)
+    assert out["browser"] and out["text"].startswith("How I sold my first game") and browser.read_urls == [REDDIT]
+
+
+def test_reddit_json_is_read_as_its_page_in_the_browser():
+    browser = FakeBrowser()
+    w = Web(Session({"reddit.com": Resp(403, b"Blocked")}), check_address=lambda u: u)
+    w.browser = browser
+    w.read_page("https://www.reddit.com/r/gamedev/top/.json?t=week")
+    assert browser.read_urls == ["https://www.reddit.com/r/gamedev/top/?t=week"]
+
+
+def test_a_javascript_check_page_is_read_in_the_browser_but_a_short_real_page_stays():
+    check = b'<html><head><title>Reddit</title></head><body><script>solve()</script><form></form></body></html>'
+    browser = FakeBrowser()
+    w = Web(Session({"reddit.com": lambda: Resp(200, check, {"Content-Type": "text/html"}, url=REDDIT)}),
+            check_address=lambda u: u)
+    w.browser = browser
+    assert w.read_page(REDDIT)["browser"] and browser.read_urls == [REDDIT]
+
+    w.browser = FakeBrowser(fails=NotFound("the browser couldn't open it"))
+    out = w.read_page(REDDIT)
+    assert out["title"] == "Reddit" and "browser" not in out and "_html" not in out
+
+    w = Web(Session({"x.org": Resp(200, b'{"ok": true}', {"Content-Type": "application/json"})}),
+            check_address=lambda u: u)
+    w.browser = browser
+    assert w.read_page("https://x.org/a.json")["text"] == '{"ok": true}' and browser.read_urls == [REDDIT]
+
+
+def test_when_the_browser_fails_too_both_reasons_are_given():
+    from jarvis_books.computer.web import Refused
+    w = Web(Session({"reddit.com": Resp(403, b"Blocked")}), check_address=lambda u: u)
+    with pytest.raises(Refused, match="answered 403"):
+        w.read_page(REDDIT)
+    w.browser = FakeBrowser(fails=NotFound("Edge isn't installed"))
+    with pytest.raises(NotFound, match="answered 403 and a real browser couldn't open it either .Edge isn't installed"):
+        w.read_page(REDDIT)
+
+
+def test_when_the_engines_limit_searches_the_browser_searches_before_groq():
+    session = Session({"duckduckgo": Resp(202, b"anomaly"), "bing.com/search": Resp(body=FIRST_WORD_ONLY),
+                       "reddit.com": Resp(403, b"Blocked")})
+    w = Web(session, check_address=lambda u: u)
+    w.browser = FakeBrowser(results=[{"title": "Selling my first game on Steam", "url": REDDIT,
+                                      "snippet": "steam game sales reddit"},
+                                     {"title": "Cooking pasta", "url": "https://food.example/pasta", "snippet": ""}])
+    w.ai_search = lambda q, n: pytest.fail("Groq is only asked when the browser finds nothing")
+    out = w.search("selling a game on steam reddit")
+    assert out["engine"] == "browser" and [r["url"] for r in out["results"]] == [REDDIT]
+    found = w.research("selling a game on steam reddit", 1)
+    assert [s["url"] for s in found["sources"]] == [REDDIT] and found["sources"][0]["text"].startswith("real text")
+
+
+def test_a_broken_browser_search_still_falls_back_to_groq():
+    session = Session({"duckduckgo": Resp(202, b"anomaly"), "bing.com/search": Resp(body=b"")})
+    w = Web(session, check_address=lambda u: u)
+    w.browser = FakeBrowser(fails=RuntimeError("Edge crashed"))
+    w.ai_search = lambda q, n: [{"title": "Steam game sales", "url": "https://s.org/steam", "snippet": ""}]
+    assert w.search("steam game sales")["engine"] == "groq"
+
+
+def test_the_app_reads_blocked_pages_in_edge(tmp_path):
+    from fakes import FakeGemini
+    from jarvis_books.computer.browser_read import BrowserReader
+    from jarvis_books.studio import Studio
+    studio = Studio(home=tmp_path / "home", mirror=tmp_path / "mirror", client=FakeGemini())
+    try:
+        assert isinstance(studio.web.browser, BrowserReader)
+        assert studio.web.browser.launch == ({"channel": "msedge"} if sys.platform == "win32" else {})
+    finally:
+        studio.close()

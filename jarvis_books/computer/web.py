@@ -37,6 +37,11 @@ ROBOT_REST_S = 15 * 60  # after DuckDuckGo asks for a robot check (or Bing sends
 KEEP_FREE_BYTES = 2 * 1024 ** 3
 API_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 REDIRECTS = (301, 302, 303, 307, 308)
+REFUSED = (401, 403, 429, 503)  # a site turning a plain request away (Reddit, Cloudflare checks, rate limits)
+
+
+class Refused(NotFound):
+    """The site answered, but turned the request away; a real browser often still gets the page."""
 
 
 class _Text(HTMLParser):
@@ -274,6 +279,8 @@ class Web:
         self._bing_rest_until = 0.0  # Bing, once it answers a suspected robot with first-word-only junk
         # A search that doesn't run from this computer (Groq's search tool), for when the free engines block it.
         self.ai_search: Optional[Callable[[str, int], list[dict]]] = None
+        # A real browser (BrowserReader) for pages and searches that turn plain requests away.
+        self.browser = None
 
     def _get(self, url: str, **kw) -> requests.Response:
         try:
@@ -286,6 +293,8 @@ class Web:
             raise NotFound(f"not found: {url}")
         if resp.status_code == 403 and "rate limit" in resp.text.lower():
             raise NotFound("GitHub's hourly limit for searches is used up; try again later")
+        if resp.status_code in REFUSED:
+            raise Refused(f"{urlparse(url).hostname} answered {resp.status_code}")
         if resp.status_code >= 400:
             raise NotFound(f"{urlparse(url).hostname} answered {resp.status_code}")
         return resp
@@ -354,7 +363,7 @@ class Web:
     # ---- the web ------------------------------------------------------------------------------
     def search(self, query: str, limit: int = 8) -> dict:
         """DuckDuckGo first; when it answers with a robot check (or nothing), Bing; when Bing sends only junk,
-        the AI search (Groq's, from its own servers); Wikipedia last."""
+        Bing in a real browser, then the AI search (Groq's, from its own servers); Wikipedia last."""
         first_error = None
         blocked = self.clock() < self._ddg_rest_until
         try:
@@ -378,6 +387,15 @@ class Web:
             junk = bool(found) and not results if junk in (None, True) else False
         if junk:  # Bing does this to a suspected robot (results for the first word only); give it a rest
             self._bing_rest_until = self.clock() + ROBOT_REST_S
+        if not results and self.browser is not None:
+            try:
+                found = self.browser.search(query, limit)
+            except Exception as exc:
+                log.info("the browser search failed: %s", exc)
+                found = []
+            results = [r for r in found if _relevant(query, r)][:limit]
+            if results:
+                engine = "browser"
         if not results and self.ai_search is not None:
             try:
                 found = self.ai_search(query, limit)
@@ -448,16 +466,46 @@ class Web:
         return results
 
     def read_page(self, url: str, max_chars: int = MAX_TEXT) -> dict:
+        """The page's text. When the site turns the plain request away, or sends only a JavaScript check, the
+        page is opened in a real browser instead."""
+        try:
+            out = self._read_plain(url, max_chars)
+        except Refused as exc:
+            if self.browser is None:
+                raise
+            return self._read_in_browser(url, max_chars, exc)
+        if self.browser is not None and out.pop("_html", False) and len(out.get("text", "").strip()) < THIN_PAGE:
+            try:
+                return self._read_in_browser(url, max_chars, None)
+            except NotFound:
+                return out  # the thin page is all there is
+        out.pop("_html", None)
+        return out
+
+    def _read_in_browser(self, url: str, max_chars: int, refused: Optional[Refused]) -> dict:
+        u = urlparse(url)
+        if (u.hostname or "").endswith("reddit.com") and u.path.endswith(".json"):
+            url = url.replace(u.path, u.path[:-len(".json")] or "/", 1)  # Reddit's JSON needs its paid API
+        try:
+            return self.browser.read(url, max_chars)
+        except NotFound as exc:
+            if refused is None:
+                raise
+            raise NotFound(f"{refused} and a real browser couldn't open it either ({exc})") from exc
+
+    def _read_plain(self, url: str, max_chars: int) -> dict:
         resp = self._get(url, stream=True)
         data = resp.raw.read(MAX_PAGE_BYTES + 1, decode_content=True) if hasattr(resp, "raw") and resp.raw else resp.content
         kind = resp.headers.get("Content-Type", "")
         text = data[:MAX_PAGE_BYTES].decode(resp.encoding or "utf-8", errors="replace")
         title = ""
-        if "html" in kind or text.lstrip().lower().startswith(("<!doctype html", "<html")):
+        is_html = "html" in kind or text.lstrip().lower().startswith(("<!doctype html", "<html"))
+        if is_html:
             title, text = page_text(text)
         elif not ("text" in kind or "json" in kind or "xml" in kind):
             return {"url": resp.url, "type": kind, "note": "this isn't a web page; use download_file to save it"}
-        return {"url": resp.url, "title": title, "text": text[:max_chars], "more": len(text) > max_chars}
+        return {"url": resp.url, "title": title, "text": text[:max_chars], "more": len(text) > max_chars,
+                "_html": is_html}
 
     def scrape(self, url: str, max_chars: int = MAX_TEXT) -> dict:
         """Read a public page and return its structure: title, links, headings, tables, list items and text."""
