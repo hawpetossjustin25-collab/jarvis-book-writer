@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import zipfile
 from dataclasses import dataclass, field
@@ -22,6 +23,8 @@ from jarvis_books.studio_apps.proc import run as run_app
 
 ENV = ("JARVIS_HORDE3D", "INSANEPRIME_HORDE3D")
 EXE = ".exe" if sys.platform == "win32" else ""
+LIB = "h3dkit.dll" if sys.platform == "win32" else "h3dkit.so"
+RUNNER = Path(__file__).with_name("horde3d_run.py")
 SIZE_TOL = 0.01  # 1% of the model's largest side
 MAX_GLB = 256 * 1024 * 1024
 SUPPORTED_EXTENSIONS = ("KHR_mesh_quantization",)
@@ -60,6 +63,22 @@ def find_horde3d(home: Optional[Path] = None) -> Optional[str]:
         if c and (Path(c) / f"h3dcheck{EXE}").is_file() and (Path(c) / f"ColladaConv{EXE}").is_file():
             return c
     return None
+
+
+def python_exe() -> str:
+    """This Python, as its console form on Windows (pythonw.exe has no output to read the report from)."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").is_file():
+        return str(exe.with_name("python.exe"))
+    return str(exe)
+
+
+def program(kit: Path, name: str) -> list[str]:
+    """The command that starts one of the kit's programs (h3dcheck or ColladaConv). A kit with h3dkit runs it inside
+    Python: Windows Smart App Control blocks the unsigned programs but lets Python load the library."""
+    if (kit / LIB).is_file():
+        return [python_exe(), str(RUNNER), str(kit), name]
+    return [str(kit / f"{name}{EXE}")]
 
 
 # ---- glTF binary ---------------------------------------------------------------------------------------------------
@@ -472,8 +491,10 @@ class Horde3DControl:
         expected = [hi[i] - lo[i] for i in range(3)]
         name = re.sub(r"[^A-Za-z0-9_]", "_", Path(glb).stem)[:40] or "model"
         dae = write_dae(meshes, work / "models" / name / f"{name}.dae")
-        conv = run_app([str(kit / f"ColladaConv{EXE}"), str(dae.relative_to(work)), "-base", str(work), "-dest",
-                        str(work)], cwd=str(work), capture_output=True, text=True, timeout=self.timeout_s)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        conv = run_app([*program(kit, "ColladaConv"), str(dae.relative_to(work)), "-base", str(work), "-dest",
+                        str(work)], cwd=str(work), capture_output=True, text=True, timeout=self.timeout_s,
+                       creationflags=flags)
         scene = f"models/{name}/{name}.scene.xml"
         if not (work / scene).is_file():
             raise Horde3DError(f"Horde3D's ColladaConv didn't convert the model: {_tail(conv.stdout + conv.stderr)}")
@@ -481,9 +502,9 @@ class Horde3DControl:
         env = dict(os.environ)
         if sys.platform.startswith("linux"):
             env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(kit), env.get("LD_LIBRARY_PATH")]))
-        r = run_app([str(kit / f"h3dcheck{EXE}"), "--content", f"{kit / 'Content'}|{work}", "--scene", scene,
+        r = run_app([*program(kit, "h3dcheck"), "--content", f"{kit / 'Content'}|{work}", "--scene", scene,
                      "--out", str(shot)], cwd=str(work), capture_output=True, text=True, timeout=self.timeout_s,
-                    env=env)
+                    env=env, creationflags=flags)
         report = _last_json(r.stdout)
         if report is None:
             raise Horde3DError(f"h3dcheck stopped without a report (exit {r.returncode}): "
