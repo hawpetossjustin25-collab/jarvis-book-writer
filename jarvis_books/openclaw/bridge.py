@@ -43,7 +43,8 @@ HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
 # that says "push" isn't an upload; words are read one at a time (no regex backtracking on long commands)
 _GIT_VALUE_OPTIONS = {"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
 _GIT_EXE = re.compile(r"(^|[\\/])git(\.exe)?$", re.I)
-_SHELL_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s;&|]+|[;&|\n]")
+# grouping ( ) { } and `...` start a new command too, as in (git push) or $(git push)
+_SHELL_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s;&|(){}`]+|[;&|\n(){}`]")
 _GH_UPLOAD = re.compile(r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
                         r"release\s+(create|upload)|gist\s+create|api\b)")
 _GITHUB_HOSTS = re.compile(r"^https?://([^/]+\.)?(github\.com|githubusercontent\.com)(:\d+)?(/|$)", re.I)

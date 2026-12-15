@@ -1104,6 +1104,8 @@ def test_zubzero_is_given_justins_rules_for_everything_it_makes(tmp_path, monkey
     ("run_command", {"command": "git -c user.name=x --no-pager push"}),
     ("run_command", {"command": 'git -C "C:\\My Games\\shop" push origin main'}),
     ("rsi_suggest", {"text": "the client's checkout code: ..."}),
+    ("run_command", {"command": "(git push origin main)"}), ("run_command", {"command": "{ git push; }"}),
+    ("run_command", {"command": "echo $(git push) `git remote add x y`"}),
     ("run_command", {"command": "git --git-dir C:/shop/.git --work-tree C:/shop push"}),
     ("run_command", {"command": "git --namespace x push origin main"}),
     ("run_command", {"command": "GH.EXE api repos/x/y/contents/a.py -X PUT"}),
