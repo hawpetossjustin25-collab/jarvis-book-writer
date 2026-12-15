@@ -475,3 +475,15 @@ def test_a_texture_made_again_without_maps_leaves_no_old_bumps_for_the_land(tmp_
     assert not (tmp_path / "ground_normal.png").exists() and not (tmp_path / "ground_rough.png").exists()
     kit.terrain(hm, tex, tmp_path / "land.glb")
     assert "--normal" not in calls[-1]
+
+
+def test_terrain_make_with_a_heightmap_only_needs_the_ground_words(tmp_path, game):
+    calls = []
+    studio = StudioApps(kit=ready_kit(tmp_path, calls))
+    (game / "hills.png").write_bytes(b"\x89PNG")
+    out = studio.call("terrain_make", {"game": str(game), "heightmap": "hills.png", "ground": "dry cracked mud"})
+    assert out["ok"] and [c[2] for c in calls] == ["image", "terrain"]
+    assert next(a for a in calls[0] if a.startswith("--prompt=")).endswith("dry cracked mud")
+    for args in ({"heightmap": "hills.png"}, {"ground": "dry cracked mud"}):
+        with pytest.raises(Exception):
+            StudioApps(kit=ready_kit(tmp_path, [])).call("terrain_make", {"game": str(game), **args})

@@ -276,8 +276,11 @@ class StudioApps:
                      detail: str = "") -> dict:
         """Land as one textured mesh: a heightmap of the land's shape (`prompt`) and a seamless ground texture of
         what covers it (`ground`, else the prompt), each made unless given."""
-        if not (heightmap and texture) and not (prompt or "").strip():
-            raise StudioError("say what the land looks like (prompt), or give a heightmap and a texture")
+        prompt, ground = (prompt or "").strip(), (ground or "").strip()
+        if not heightmap and not prompt:
+            raise StudioError("say what shape the land is (prompt), or give a heightmap")
+        if not texture and not (ground or prompt):
+            raise StudioError("say what covers the ground (ground or prompt), or give a texture")
         dest = self.path(out or "models/terrain.glb")
         stem = slug(Path(dest).stem)
         if not heightmap:
