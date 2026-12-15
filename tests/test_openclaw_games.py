@@ -500,3 +500,18 @@ def test_plan_from_reads_a_json_block_or_bare_json_and_nothing_else():
     assert plan_from('Plan:\n```json\n{"sky": {"prompt": "dusk"}}\n```\nDone {maybe}') == {"sky": {"prompt": "dusk"}}
     assert plan_from('ok {"objects": []} ok') == {"objects": []}
     assert plan_from("no plan here") is None and plan_from("{broken") is None and plan_from("") is None
+
+
+def test_without_the_makers_the_plan_is_still_saved_for_blender(hub):
+    openclaw = planning_openclaw()
+    build_with(hub, FakeStudio(), FakeKit(ready=False, fails=AssetError("offline")), openclaw)
+    assert json.loads((hub.last_project.root / "design" / "assets.json").read_text()) == PLAN
+    assert "make everything in design/assets.json in Blender" in openclaw.asked[2][0]
+
+
+def test_a_saved_plan_alone_isnt_a_made_game(hub):
+    openclaw = planning_openclaw()
+    openclaw.saves = False
+    out, said, _ = build_with(hub, FakeStudio(), FakeKit(ready=False, fails=AssetError("offline")), openclaw)
+    assert not out["ok"] and out["error"] == "Zubzero Studio saved no game files"
+    assert (hub.last_project.root / "design" / "assets.json").is_file() and "without saving any game files" in said[-1]

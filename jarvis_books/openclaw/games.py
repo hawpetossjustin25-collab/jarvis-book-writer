@@ -181,9 +181,11 @@ def plan_from(answer: str):
 
 
 def _saved(root) -> dict:
-    """Every game file and when it last changed, leaving out notes/ (Jarvis's log) and Godot's .godot cache."""
+    """Every game file and when it last changed, leaving out notes/ (Jarvis's log), Godot's .godot cache and the asset
+    plan (Jarvis saves that, so it isn't game output)."""
     return {p: p.stat().st_mtime_ns for p in root.rglob("*")
-            if p.is_file() and not {"notes", ".godot"} & set(p.relative_to(root).parts)}
+            if p.is_file() and not {"notes", ".godot"} & set(p.relative_to(root).parts)
+            and p.relative_to(root).as_posix() != PLAN}
 
 
 def _short(text: str) -> str:
@@ -216,10 +218,6 @@ class GameBuild:
         """Makes every asset in Zubzero's plan, one studio call each and outside OpenClaw's turns (a model takes
         minutes on the laptop, more than a turn's time limit allows for a whole game). Returns what was made and what
         wasn't, for the next stage."""
-        # pictures are enough to start: an older kit without the detail tools still makes normal-detail assets, and
-        # each call says what it lacks
-        if self.studio is None or self.assets is None or not self.assets.images_ready():
-            return "nothing: the free picture and 3D makers aren't installed, so make everything in Blender."
         plan, file = plan_from(answer), project.root / PLAN
         try:
             if plan is None:  # Zubzero saved it with a tool after all
@@ -229,9 +227,16 @@ class GameBuild:
                 file.write_text(json.dumps(plan, indent=1), encoding="utf-8")
             jobs = asset_jobs(plan)
         except (OSError, ValueError) as exc:  # JSONDecodeError is a ValueError
+            if self.studio is None or self.assets is None or not self.assets.images_ready():
+                return "nothing: the free picture and 3D makers aren't installed, so make everything in Blender."
             self._say(f"'{name}': {STUDIO}'s asset plan ({PLAN}) couldn't be read ({exc}); it makes the assets in "
                       "Blender instead.")
             return f"nothing: {PLAN} couldn't be read ({exc}), so make everything in Blender."
+        # pictures are enough to start: an older kit without the detail tools still makes normal-detail assets, and
+        # each call says what it lacks
+        if self.studio is None or self.assets is None or not self.assets.images_ready():
+            return (f"nothing: the free picture and 3D makers aren't installed, so make everything in {PLAN} in "
+                    "Blender.")
         if not jobs:
             return f"nothing: {PLAN} lists no assets, so make everything in Blender."
         self._say(f"'{name}': making {len(jobs)} assets from {STUDIO}'s plan on this computer; each 3D model takes "
