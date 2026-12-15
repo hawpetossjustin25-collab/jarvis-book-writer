@@ -39,11 +39,12 @@ FIND_LIMIT, FIND_MAX = 8, 20
 HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
 # Justin: client work and other people's code are never pushed to his GitHub, so OpenClaw uploads nothing to GitHub;
 # what goes there is up to Justin (or Devin, working for him)
-# git's subcommand is the first word after git and its own options (-C dir, -c key=value, --flag), so a commit message
-# that says "push" isn't an upload; words are read one at a time (no regex backtracking on long commands)
-_GIT_VALUE_OPTIONS = {"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
+# any "push" (or "remote ... add/set-url") word after git in the same command counts, whatever options sit between,
+# so option values can't hide it; a commit message that mentions push is one quoted word and doesn't count. Words are
+# read one at a time (no regex backtracking on long commands)
 _GIT_EXE = re.compile(r"(^|[\\/])git(\.exe)?$", re.I)
 # grouping ( ) { } and `...` start a new command too, as in (git push) or $(git push)
+_SEPARATORS = set(";&|\n(){}`")
 _SHELL_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s;&|(){}`]+|[;&|\n(){}`]")
 _GH_UPLOAD = re.compile(r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
                         r"release\s+(create|upload)|gist\s+create|api\b)")
@@ -68,16 +69,18 @@ def github_upload(tool: str, arguments: dict) -> bool:
 
 def _git_upload(command: str) -> bool:
     """True when a git in the command runs push or remote add/set-url."""
-    words = _SHELL_WORD.findall(command)
-    for i, word in enumerate(words):
-        if not _GIT_EXE.search(word.strip("\"'")):
+    git = remote = False
+    for raw in _SHELL_WORD.findall(command):
+        if raw in _SEPARATORS:
+            git = remote = False
             continue
-        j = i + 1
-        while j < len(words) and words[j].startswith("-"):
-            j += 2 if words[j] in _GIT_VALUE_OPTIONS else 1
-        sub = words[j:j + 2]
-        if sub[:1] == ["push"] or (sub[:1] == ["remote"] and sub[1:] in (["add"], ["set-url"])):
+        word = raw.strip("\"'").lower()
+        if _GIT_EXE.search(word):
+            git, remote = True, False
+        elif git and (word == "push" or (remote and word in ("add", "set-url"))):
             return True
+        elif git and word == "remote":
+            remote = True
     return False
 
 

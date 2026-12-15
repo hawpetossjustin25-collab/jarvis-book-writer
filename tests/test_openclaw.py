@@ -1104,6 +1104,9 @@ def test_zubzero_is_given_justins_rules_for_everything_it_makes(tmp_path, monkey
     ("run_command", {"command": "git -c user.name=x --no-pager push"}),
     ("run_command", {"command": 'git -C "C:\\My Games\\shop" push origin main'}),
     ("rsi_suggest", {"text": "the client's checkout code: ..."}),
+    ("run_command", {"command": "git -c 'core.editor=code --wait' push"}),
+    ("run_command", {"command": "git -C my\\ games push"}), ("run_command", {"command": 'git "push" origin'}),
+    ("run_command", {"command": "git --exec-path /x remote -v add mine https://github.com/a/b"}),
     ("run_command", {"command": "(git push origin main)"}), ("run_command", {"command": "{ git push; }"}),
     ("run_command", {"command": "echo $(git push) `git remote add x y`"}),
     ("run_command", {"command": "git --git-dir C:/shop/.git --work-tree C:/shop push"}),
@@ -1126,7 +1129,7 @@ def test_openclaw_never_uploads_to_github(tool, args):
     ("run_command", {"command": "git commit -m 'pushed the crate'"}), ("run_command", {"command": "dir"}),
     ("run_command", {"command": 'git commit -m "fix push notifications"'}),
     ("run_command", {"command": "git --version\nPush-Location C:/games\nPop-Location"}),
-    ("run_command", {"command": "git log --grep push"}), ("run_command", {"command": "git -C game remote -v"}),
+    ("run_command", {"command": 'git log --grep "push notifications"'}), ("run_command", {"command": "git -C game remote -v"}),
     ("send_api", {"url": "https://api.example.com/github.com", "method": "POST"}),
     ("send_api", {"url": "https://notgithub.com.evil.example/x", "method": "POST"}),
 ])
