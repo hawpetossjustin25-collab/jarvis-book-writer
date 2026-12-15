@@ -21,6 +21,8 @@ RESULTS = b"""<html><body><ol><li class="b_algo"><h2><a href="https://store.stea
 WITH_HOP = (b'<html><body><p>' + b"A page with a picture. " * 12 + b'</p><img src="/hop">'
             b'<script>fetch("/hop").catch(() => {});</script></body></html>')
 
+JS_NAV = b'<html><body>checking your browser<script>setTimeout(() => location.href = "/moved", 300)</script></body></html>'
+
 
 @pytest.fixture
 def site():
@@ -43,7 +45,7 @@ def site():
                 self.end_headers()
                 return
             body, status = {"/post": (PAGE, 200), "/search": (RESULTS, 200), "/limited": (b"Too many requests", 429),
-                            "/with-hop": (WITH_HOP, 200)}.get(path, (b"", 404))
+                            "/with-hop": (WITH_HOP, 200), "/js-nav": (JS_NAV, 200)}.get(path, (b"", 404))
             self.send_response(status)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -66,8 +68,15 @@ def only_the_test_site(url):
     return url
 
 
+def only_the_test_host(host):
+    """Stands in for the gate's internet check: 127.0.0.1 counts as the internet here."""
+    if host != "127.0.0.1":
+        raise ValueError(f"{host} is on this computer, not the internet")
+    return host
+
+
 def reader():
-    r = BrowserReader(check_address=only_the_test_site, settle_ms=2000)
+    r = BrowserReader(check_address=only_the_test_site, settle_ms=2000, resolve=only_the_test_host)
     if r.unavailable():
         pytest.skip(r.unavailable())
     return r
@@ -105,12 +114,30 @@ def test_a_missing_page_is_not_found(site):
 
 
 def test_addresses_off_the_internet_are_refused_before_a_browser_starts():
-    r = BrowserReader(check_address=only_the_test_site)
     with pytest.raises(ValueError):
-        r.read("http://localhost/private")
-    hosts = {}
-    assert r._allowed("data:image/png;base64,AA", hosts) and not r._allowed("file:///c:/x", hosts)
-    assert not r._allowed("http://private.example/x", hosts) and hosts == {"private.example": False}
+        BrowserReader(check_address=only_the_test_site).read("http://localhost/private")
+
+
+def test_the_gate_connects_only_to_addresses_it_approves(site):
+    import socket
+    from jarvis_books.computer.browser_read import Gate
+    base, seen = site
+    port = base.rsplit(":", 1)[1]
+    gate = Gate(only_the_test_host)
+    try:
+        for target, status in ((f"127.0.0.1:{port}", b"200"), (f"localhost:{port}", b"403")):
+            with socket.create_connection(("127.0.0.1", gate.server_address[1]), timeout=5) as s:
+                s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+                assert s.recv(100).split(b" ")[1] == status
+        with socket.create_connection(("127.0.0.1", gate.server_address[1]), timeout=5) as s:
+            s.sendall(f"GET http://127.0.0.1:{port}/post HTTP/1.1\r\nHost: x\r\nProxy-Connection: keep-alive\r\n\r\n"
+                      .encode())
+            reply = b""
+            while chunk := s.recv(65536):
+                reply += chunk
+        assert reply.startswith(b"HTTP/1.0 200") and b"r/gamedev" in reply and seen[-1] == "/post"
+    finally:
+        gate.close()
 
 
 def test_without_playwright_it_says_so(monkeypatch):
@@ -145,3 +172,12 @@ def test_an_error_page_in_the_browser_is_not_a_read(site):
     base, _ = site
     with pytest.raises(BrowserError, match="answered 429 in the browser too"):
         run_or_skip(lambda: reader().read(base + "/limited"))
+
+
+def test_a_page_that_moves_itself_with_javascript_is_read_where_it_lands(site):
+    base, seen = site
+    r = reader()
+    out = run_or_skip(lambda: r._with_page(base + "/js-nav", lambda page: (
+        page.wait_for_url("**/post", timeout=10000), r._text(page, 15000))[1]))
+    assert out["url"] == base + "/post" and out["text"].startswith("Selling my first game on Steam")
+    assert seen[:3] == ["/js-nav", "/moved", "/post"]

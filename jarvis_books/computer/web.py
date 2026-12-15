@@ -187,15 +187,21 @@ def _public(url: str) -> str:
     u = urlparse(url.strip())
     if u.scheme not in ("http", "https") or not u.hostname:
         raise ValueError("only http and https web addresses work")
+    public_address(u.hostname)
+    return url.strip()
+
+
+def public_address(host: str) -> str:
+    """The host's internet address; ValueError when any of its addresses is this computer or the home network."""
     try:
-        infos = socket.getaddrinfo(u.hostname, None)
+        infos = socket.getaddrinfo(host, None)
     except socket.gaierror as exc:
-        raise NotFound(f"couldn't find {u.hostname} (no internet, or the address is wrong)") from exc
+        raise NotFound(f"couldn't find {host} (no internet, or the address is wrong)") from exc
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            raise ValueError(f"{u.hostname} is on this computer or the home network, not the internet")
-    return url.strip()
+            raise ValueError(f"{host} is on this computer or the home network, not the internet")
+    return infos[0][4][0]
 
 
 _STOP = set("what which when where who whom whose why how does did do is are was were the a an of in on at to for "

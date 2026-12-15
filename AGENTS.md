@@ -402,8 +402,8 @@ tests/test_gamedata.py (the real Godot test needs Godot 4.8).
   browser_search tool (GroqSearch in llm/groq.py) and rests Bing after junk. Notes on the laptop still need checking.
 - Sites that turn plain requests away (Reddit's 403 and JavaScript check, rate limits 401/403/429/503, or an HTML
   page with almost no text) are opened in a real hidden browser: `computer/browser_read.py` `BrowserReader`
-  (Playwright driving the installed Edge on Windows, no download, so Smart App Control allows it; every request the
-  page makes must pass `_public`). `Web.read_page` (and so `research_web` and Zubzero's reads) falls back to it, and
+  (Playwright driving the installed Edge on Windows, no download, so Smart App Control allows it; the browser's only
+  way out is `Gate`, a 127.0.0.1 proxy that connects only to `public_address` hosts, redirects and frames included). `Web.read_page` (and so `research_web` and Zubzero's reads) falls back to it, and
   `Web.search` tries Bing in that browser before Groq. Reddit `.json` links are read as their pages. One browser at a
   time. Tests: tests/test_browser_read.py (real browser, skips without one), tests/test_computer.py.
 - Character voices stage 3 is done and checked on the laptop with real Gemini speech (recast, swap, samples),
