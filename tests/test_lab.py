@@ -213,6 +213,8 @@ def test_studio_wires_rsi_mode_its_tools_and_the_idle_check(tmp_path):
         studio.tools._t_brain_lab_switch(True)
         go, done = threading.Event(), threading.Event()
         studio.jobs.submit("upgrade", "Building app upgrade #1", lambda progress, cancel: go.wait(5) and done.set())
+        later = studio.jobs.submit("upgrade", "Building app upgrade #2", lambda progress, cancel: None)
+        assert later.status == "queued"  # builds take turns, so only the running one has to park for the lab
         assert not studio._lab_busy()
         assert studio._lab_defer() and studio.upgrader.hold()  # the lab asks for the first turn
         studio.upgrader.resting = 1  # the upgrade parks after its try
