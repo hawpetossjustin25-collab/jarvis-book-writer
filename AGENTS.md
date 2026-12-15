@@ -127,8 +127,8 @@ the game. `insaneprime_check` is Outside world because Godot's import runs proje
 
 ## Tell Jarvis queue and plan gate
 
-Background jobs (`jobs.py` `JobManager`) share 2 slots, except upgrades and whole-app tests (`TEST_SUITE_KINDS`):
-they run the full suite one at a time in their own line, so they never hold up a game build or a chapter.
+Background jobs (`jobs.py` `JobManager`) share 2 slots, except upgrade builds (`UPGRADE_KINDS`):
+they take turns in their own line, so they never hold up a game build or a chapter.
 Tests: tests/test_jobs.py.
 
 

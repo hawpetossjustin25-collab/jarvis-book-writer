@@ -46,22 +46,21 @@ def _hold(started: threading.Event, release: threading.Event):
     return fn
 
 
-def test_upgrades_running_their_tests_never_hold_up_a_game_build(tmp_path):
+def test_upgrades_never_hold_up_a_game_build_and_take_turns(tmp_path):
     jobs = JobManager(Library(Database(tmp_path / "library.db")), workers=2)
     release = threading.Event()
-    first, second, third = threading.Event(), threading.Event(), threading.Event()
+    first, second = threading.Event(), threading.Event()
     try:
         upgrade = jobs.submit("upgrade", "Building app upgrade #1", _hold(first, release))
         queued = jobs.submit("upgrade", "Building app upgrade #2", _hold(second, release))
-        selftest = jobs.submit("selftest", "Testing the whole app", _hold(third, release))
         assert first.wait(5)
         game = jobs.submit("openclaw", "Zubzero Studio makes the game Ball", lambda progress, cancel: "built")
+        selftest = jobs.submit("selftest", "Testing the whole app", lambda progress, cancel: "tested")
         assert jobs.wait(game.id, timeout=5).status == "done"
-        # The test-suite jobs take turns: only the first has started.
-        assert not second.is_set() and not third.is_set()
-        assert queued.status == "queued" and selftest.status == "queued"
+        assert jobs.wait(selftest.id, timeout=5).status == "done"  # doesn't wait for a whole build
+        assert not second.is_set() and queued.status == "queued"
         release.set()
-        for j in (upgrade, queued, selftest):
+        for j in (upgrade, queued):
             assert jobs.wait(j.id, timeout=10).status == "done"
     finally:
         release.set()

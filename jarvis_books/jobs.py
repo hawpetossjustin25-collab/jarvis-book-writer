@@ -32,9 +32,9 @@ class Job:
 
 JobListener = Callable[[Job], None]
 
-# Upgrades and whole-app tests run the full test suite for an hour or more, one at a time (upgrade._TEST_RUN_LOCK),
-# so they wait in their own one-at-a-time line instead of taking the slots a game build or a chapter needs.
-TEST_SUITE_KINDS = frozenset({"upgrade", "selftest"})
+# An upgrade build takes hours (drafts, then the full test suite per try, one at a time under upgrade._TEST_RUN_LOCK),
+# so builds wait in their own one-at-a-time line instead of taking the slots a game build or a chapter needs.
+UPGRADE_KINDS = frozenset({"upgrade"})
 
 
 class JobManager:
@@ -105,7 +105,7 @@ class JobManager:
             job.result = result
             self._update(job, status="done", progress=1.0, message=job.message or "done")
 
-        pool = self._suite_pool if kind in TEST_SUITE_KINDS else self._pool
+        pool = self._suite_pool if kind in UPGRADE_KINDS else self._pool
         self._futures[job.id] = pool.submit(run)
         return job
 
