@@ -314,6 +314,9 @@ class AssetKit:
             result["tries"] = [{"seed": s, "score": sc} for s, sc in zip(made["seeds"], made.get("scores", []))]
         if made.get("maps"):
             result["maps"] = {k: str(v) for k, v in made["maps"].items()}
+        else:  # maps from an earlier picture here would put its bumps on this one (terrain picks them up)
+            for suffix in ("_normal.png", "_rough.png"):
+                out.with_name(out.stem + suffix).unlink(missing_ok=True)
         return result
 
     def _need_models(self) -> None:
