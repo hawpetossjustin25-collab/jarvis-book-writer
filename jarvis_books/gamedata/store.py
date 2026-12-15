@@ -164,8 +164,25 @@ class GameData:
         self.playtests = self.root / "playtests"
         self.user_dir = Path(user_dir) if user_dir else godot_user_dir(self.project)
 
-    def event_dirs(self) -> list[Path]:
-        return [self.playtests] + ([self.user_dir / "playtests"] if self.user_dir else [])
+    def event_dirs(self) -> dict[str, Path]:
+        return {"notes": self.playtests, **({"user": self.user_dir / "playtests"} if self.user_dir else {})}
+
+    def source_key(self, path: Path) -> str:
+        """A play-test file's name in the data, relative to its folder, so moving the game doesn't read it twice."""
+        path = Path(path).resolve()
+        for label, folder in self.event_dirs().items():
+            if folder.resolve() in path.parents:
+                return f"{label}/{path.relative_to(folder.resolve()).as_posix()}"
+        raise GameDataError(f"{path} isn't in the game's play-test folders")
+
+    def _event_files(self) -> list[tuple[str, Path]]:
+        found: dict[str, Path] = {}
+        for label, folder in self.event_dirs().items():
+            if folder.is_dir():
+                for p in folder.rglob("*.jsonl"):
+                    if p.is_file():
+                        found.setdefault(f"{label}/{p.relative_to(folder).as_posix()}", p)
+        return sorted(found.items())
 
     def _lock(self) -> threading.Lock:
         with _LOCKS_GUARD:
@@ -197,21 +214,18 @@ class GameData:
 
     def _ingest(self, con) -> tuple[int, int, int]:
         known = {r[0]: (r[1], r[2]) for r in con.execute("select path, size, mtime from sources").fetchall()}
-        files = sorted({p.resolve() for d in self.event_dirs() if d.is_dir() for p in d.rglob("*.jsonl")
-                        if p.is_file()})
         read = added = bad = 0
-        for p in files:
+        for key, p in self._event_files():
             st = p.stat()
-            key = str(p)
             if known.get(key) == (st.st_size, st.st_mtime):
                 continue
             con.execute("begin transaction")
             try:
                 con.execute("delete from events where source = ?", [key])
-                con.execute(INGEST, [key, p.stem, key])
+                con.execute(INGEST, [key, p.stem, str(p)])
                 rows = con.execute("select count(*) from events where source = ?", [key]).fetchone()[0]
                 lines = con.execute("select count(*) from read_ndjson_objects(?, ignore_errors = true)",
-                                    [key]).fetchone()[0]
+                                    [str(p)]).fetchone()[0]
                 con.execute("insert or replace into sources values (?, ?, ?, ?, ?)",
                             [key, st.st_size, st.st_mtime, rows, lines - rows])
                 con.execute("commit")
@@ -375,7 +389,7 @@ class GameData:
 
     def run_summary(self, source: Path) -> dict:
         """What one play-test file recorded: events by kind, deaths with places, and where the player ended."""
-        key = str(Path(source).resolve())
+        key = self.source_key(source)
         with self._lock(), self._connect(read_only=True) as con:
             kinds = dict(con.execute("select event, count(*) from events where source = ? group by event "
                                      "order by event", [key]).fetchall())
