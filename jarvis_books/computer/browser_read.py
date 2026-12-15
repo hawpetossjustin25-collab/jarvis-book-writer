@@ -15,7 +15,7 @@ import socketserver
 import sys
 import threading
 from typing import Callable, Optional
-from urllib.parse import quote_plus, urlparse, urlsplit
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse, urlsplit, urlunsplit
 
 from jarvis_books.computer.web import BROWSER_UA, NotFound, _bing_target, _public, public_addresses
 
@@ -44,8 +44,18 @@ ENGINES = (
 )
 
 
+CHECK_PARAMS = {"solution", "js_challenge", "jsc_token", "jsc_orig_r"}  # Reddit's robot-check answer
+
+
 class BrowserError(NotFound):
     pass
+
+
+def clean_url(url: str) -> str:
+    """The page's address without the robot-check answer Reddit adds, so sources cite the real link."""
+    u = urlsplit(url)
+    kept = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k not in CHECK_PARAMS]
+    return urlunsplit(u._replace(query=urlencode(kept))) if len(kept) != len(parse_qsl(u.query, True)) else url
 
 
 class _Relay(socketserver.BaseRequestHandler):
@@ -241,5 +251,5 @@ class BrowserReader:
     def _text(page, max_chars: int) -> dict:
         text = page.inner_text("body") if page.query_selector("body") else ""
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        return {"url": page.url, "title": (page.title() or "").strip(), "text": text[:max_chars],
+        return {"url": clean_url(page.url), "title": (page.title() or "").strip(), "text": text[:max_chars],
                 "more": len(text) > max_chars, "browser": True}

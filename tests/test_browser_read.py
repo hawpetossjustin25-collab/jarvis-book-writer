@@ -202,3 +202,10 @@ def test_path_parameters_reach_the_site(site):
     base, seen = site
     out = run_or_skip(lambda: reader().read(base + "/kept;v=2?x=1"))
     assert out["text"].startswith("path parameters arrived.") and "/kept;v=2?x=1" in seen
+
+
+def test_reddits_robot_check_answer_is_left_out_of_the_address():
+    from jarvis_books.computer.browser_read import clean_url
+    url = ("https://www.reddit.com/r/gamedev/top/?solution=ab12&js_challenge=1&jsc_token=2824&jsc_orig_r=&t=week")
+    assert clean_url(url) == "https://www.reddit.com/r/gamedev/top/?t=week"
+    assert clean_url("https://x.org/a;b?q=1&r=") == "https://x.org/a;b?q=1&r="
