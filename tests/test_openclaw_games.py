@@ -469,3 +469,12 @@ def test_a_texture_and_an_object_with_one_name_get_their_own_files():
     files = [a.get("path") or f"art/ai/{a['name']}.png" for _, _, a in jobs]
     assert files == ["art/ai/road.png", "art/ai/sky_2.png", "art/ai/road_2.png", "art/ai/road_normal_2.png",
                      "art/ai/terrain_ground_2.png"]
+
+
+def test_an_older_kit_whose_detail_upgrade_failed_still_makes_the_assets(hub):
+    class OlderKit(FakeKit):
+        def ready(self):  # pictures and models, but the detail tools couldn't download
+            return False
+    studio = FakeStudio()
+    out, said, _ = build_with(hub, studio, OlderKit(ready=True, fails=AssetError("offline")), planning_openclaw())
+    assert out["ok"] and len(studio.calls) == 5 and any("didn't install" in s for s in said)

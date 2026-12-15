@@ -204,7 +204,9 @@ class GameBuild:
         """Makes every asset in Zubzero's plan, one studio call each and outside OpenClaw's turns (a model takes
         minutes on the laptop, more than a turn's time limit allows for a whole game). Returns what was made and what
         wasn't, for the next stage."""
-        if self.studio is None or self.assets is None or not self.assets.ready():
+        # pictures are enough to start: an older kit without the detail tools still makes normal-detail assets, and
+        # each call says what it lacks
+        if self.studio is None or self.assets is None or not self.assets.images_ready():
             return "nothing: the free picture and 3D makers aren't installed, so make everything in Blender."
         try:
             jobs = asset_jobs(json.loads((project.root / PLAN).read_text(encoding="utf-8")))
