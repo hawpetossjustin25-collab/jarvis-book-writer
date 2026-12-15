@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import struct
@@ -73,10 +74,15 @@ def python_exe() -> str:
     return str(exe)
 
 
+def _x64_python() -> bool:
+    """The kits are built for x64; an ARM64 or 32-bit Python can't load h3dkit, but Windows still runs x64 programs."""
+    return struct.calcsize("P") == 8 and platform.machine().lower() in ("amd64", "x86_64")
+
+
 def program(kit: Path, name: str) -> list[str]:
     """The command that starts one of the kit's programs (h3dcheck or ColladaConv). A kit with h3dkit runs it inside
     Python: Windows Smart App Control blocks the unsigned programs but lets Python load the library."""
-    if (kit / LIB).is_file():
+    if (kit / LIB).is_file() and _x64_python():
         return [python_exe(), str(RUNNER), str(kit), name]
     return [str(kit / f"{name}{EXE}")]
 
