@@ -26,6 +26,7 @@ SETTLE_MS = 6_000  # longest wait for the page's own requests to finish after it
 MAX_TEXT = 15_000
 MAX_HEAD = 64 * 1024  # a request's first line and headers
 IDLE_S = 60.0  # a quiet connection through the gate is closed
+CONNECT_S = 8.0  # an address that doesn't answer this fast gives way to the next one
 # Search pages read in the browser, in order (name, address, script that lists the results). On the laptop the
 # DuckDuckGo and Startpage pages answer the hidden Edge, while Bing asks it to solve a challenge.
 ENGINES = (
@@ -96,7 +97,8 @@ class _Relay(socketserver.BaseRequestHandler):
         upstream = None
         for address in addresses:  # the first may be unreachable here (an IPv6 address on an IPv4-only network)
             try:
-                upstream = socket.create_connection((address, int(port)), timeout=IDLE_S)
+                upstream = socket.create_connection((address, int(port)), timeout=CONNECT_S)
+                upstream.settimeout(IDLE_S)
                 break
             except OSError as exc:
                 log.info("browser gate couldn't reach %s at %s: %s", host, address, exc)
