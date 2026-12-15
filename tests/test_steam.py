@@ -54,6 +54,14 @@ WINDOWS = sys.platform.startswith("win")
 
 
 # ---- the build script
+def link(path: Path, target: Path) -> None:
+    """A folder link, or a skip where this Windows account can't make one (no Developer Mode or admin rights)."""
+    try:
+        path.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't make symlinks")
+
+
 def exported(tmp_path, exe=True):
     out = tmp_path / "export"
     (out / "data").mkdir(parents=True)
@@ -95,7 +103,7 @@ def test_an_export_with_no_exe_or_a_link_outside_is_refused(tmp_path):
         check_content(exported(tmp_path / "a", exe=False))
     assert check_content(exported(tmp_path / "c")) == ["Cube Run.exe", "data/level.pck"]
     content = exported(tmp_path / "b")
-    (content / "secrets").symlink_to(tmp_path, target_is_directory=True)
+    link(content / "secrets", tmp_path)
     with pytest.raises(SteamError, match="links outside"):
         check_content(content)
 
@@ -332,7 +340,7 @@ def test_an_export_folder_linked_outside_the_game_is_never_uploaded(box, tmp_pat
     elsewhere.mkdir()
     (elsewhere / "taxes.pdf").write_text("x")
     (box.project.root / "exports" / "steam").mkdir(parents=True)
-    (box.project.root / "exports" / "steam" / "windows").symlink_to(elsewhere)
+    link(box.project.root / "exports" / "steam" / "windows", elsewhere)
     job = wait_job(box, box._t_steam_upload("Cube Run")["job_id"])
     assert job.status == "failed" and "leads outside the game's folder" in job.error
     assert box.studio_apps._godot.exports == [] and len(box.steam.runner.calls) == 1  # only the sign-in check
