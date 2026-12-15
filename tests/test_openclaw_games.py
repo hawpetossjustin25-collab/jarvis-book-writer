@@ -12,7 +12,7 @@ from jarvis_books.assets3d.kit import AssetError
 from jarvis_books.assistant.chat import Assistant
 from jarvis_books.assistant.permissions import SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
-from jarvis_books.insaneprime.workspace import StudioHub, open_workspace
+from jarvis_books.insaneprime.workspace import InsanePrimeError, StudioHub, open_workspace
 from jarvis_books.jobs import JobManager
 from jarvis_books.openclaw.games import STAGES, STILL_FIXING_EVERY, GameBuild, game_name, is_new_game
 from jarvis_books.openclaw.manager import OpenClawError
@@ -357,3 +357,15 @@ def test_the_yes_for_a_game_says_when_it_also_installs_the_picture_and_3d_makers
     asked = box.describe("openclaw_make_game", {"idea": "snails racing through a city"})
     assert "new 3D game" in asked and "snails racing through a city" in asked
     assert ("installing the free picture and 3D model makers first" in asked) is not ready
+
+
+def test_without_godot_it_doesnt_fix_a_game_it_cant_check(hub):
+    def no_godot(project):
+        raise InsanePrimeError("Godot isn't set up. Choose its program in the InsanePrime tab")
+    hub.app_path = lambda app: None
+    hub.check_game = no_godot
+    openclaw = ScriptedOpenClaw()
+    out, said, _ = run_build(hub, openclaw)
+    assert not out["ok"] and out["fix_rounds"] == 0 and out["check"]["setup"]
+    assert len(openclaw.asked) == len(STAGES) and "couldn't be opened to check it" in said[-1]
+    assert "Godot isn't set up" in said[-1]

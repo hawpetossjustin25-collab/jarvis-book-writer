@@ -145,7 +145,14 @@ class GameBuild:
         try:
             return self.hub.check_game(project)
         except InsanePrimeError as exc:
-            return {"ok": False, "errors": [str(exc)]}
+            return {"ok": False, "errors": [str(exc)], "setup": not self._has_godot()}
+
+    def _has_godot(self) -> bool:
+        """False when no Godot is chosen or found: the check can't run, so fixing the game can't make it pass."""
+        try:
+            return bool(self.hub.app_path("godot"))
+        except (AttributeError, InsanePrimeError):
+            return True
 
     def run(self, idea: str, name: str, progress: Callable[[float, str], None], cancel: threading.Event) -> dict:
         project = self.hub.create(name, idea)
@@ -182,7 +189,7 @@ class GameBuild:
         # Justin's rule: a failure is fixed and checked again until it passes, so there is no round limit
         # (max_fixes is for tests); only cancelling the job stops it
         check, fixes, last = self._check(project), 0, None
-        while not check.get("ok") and (self.max_fixes is None or fixes < self.max_fixes):
+        while not check.get("ok") and not check.get("setup") and (self.max_fixes is None or fixes < self.max_fixes):
             if cancel.is_set():
                 raise Cancelled(f"stopped while fixing (after {fixes} rounds)")
             fixes += 1
@@ -203,6 +210,9 @@ class GameBuild:
         if check.get("ok"):
             self._say(f"'{name}' is made and opens in Godot ({len(check.get('nodes') or [])} parts in "
                       f"{check.get('scene')}). It's in {project.root}.")
+        elif check.get("setup"):
+            self._say(f"'{name}' is saved but couldn't be opened to check it: "
+                      f"{_short(chr(10).join(map(str, check.get('errors') or [])))}")
         else:
             self._say(f"'{name}' still doesn't open after {fixes} fixes. The last problem: "
                       f"{_short(chr(10).join(map(str, check.get('errors') or [])))}")
