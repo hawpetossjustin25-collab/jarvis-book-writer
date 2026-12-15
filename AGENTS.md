@@ -351,7 +351,9 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
 OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
 job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
 design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
-(headless Godot) with up to `MAX_FIXES` fix turns. A change to a game ("make the snails faster") stays one normal
+(headless Godot) and fix turns until it opens: no round limit (Justin's rule), a "same problem" turn asks for
+the real cause and a different fix, every `STILL_FIXING_EVERY` rounds Justin is told, and cancelling the job stops it.
+Justin's coding rules are in the workspace AGENTS.md (`openclaw/guide.py` `WORKSPACE_GUIDE`), rewritten by `configure()`. A change to a game ("make the snails faster") stays one normal
 turn. Tests: tests/test_openclaw_games.py (one real Godot check).
 
 ## Free pictures and 3D assets

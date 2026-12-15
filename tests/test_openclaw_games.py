@@ -14,11 +14,12 @@ from jarvis_books.assistant.permissions import SYSTEM, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.insaneprime.workspace import StudioHub, open_workspace
 from jarvis_books.jobs import JobManager
-from jarvis_books.openclaw.games import MAX_FIXES, STAGES, GameBuild, game_name, is_new_game
+from jarvis_books.openclaw.games import STAGES, STILL_FIXING_EVERY, GameBuild, game_name, is_new_game
 from jarvis_books.openclaw.manager import OpenClawError
 from jarvis_books.studio_apps.api import StudioApps
 from jarvis_books.studio_apps.locate import find_app
 from jarvis_books.telegram_relay import OPENCLAW as RELAY_OPENCLAW, TelegramRelay
+from jarvis_books.writer.pipeline import Cancelled
 from test_telegram import msg, paired, wait_until
 
 GODOT = find_app("godot")
@@ -52,13 +53,14 @@ def hub(tmp_path):
     return StudioHub(tmp_path / "home", default_parent=tmp_path / "games")
 
 
-def run_build(hub, openclaw, idea="a cube that collects coins", name="Coin Cube", checks=None, cancel=None):
+def run_build(hub, openclaw, idea="a cube that collects coins", name="Coin Cube", checks=None, cancel=None,
+              max_fixes=None):
     said, progress = [], []
     openclaw.hub = hub
     if checks is not None:
         results = iter(checks)
         hub.check_game = lambda project: next(results)
-    out = GameBuild(openclaw, hub, said.append).run(idea, name, lambda f, t: progress.append(t),
+    out = GameBuild(openclaw, hub, said.append, max_fixes=max_fixes).run(idea, name, lambda f, t: progress.append(t),
                                                     cancel or threading.Event())
     return out, said, progress
 
@@ -112,11 +114,42 @@ def test_a_game_that_doesnt_open_goes_back_to_openclaw_until_it_does(hub):
     assert sum("fixing it" in s for s in said) == 2
 
 
-def test_after_the_last_fix_round_it_says_it_still_doesnt_open(hub):
+def test_a_caller_given_round_limit_ends_with_it_still_doesnt_open(hub):
     fail = {"ok": False, "errors": ["main scene didn't load"]}
-    out, said, _ = run_build(hub, ScriptedOpenClaw(), checks=[fail] * (MAX_FIXES + 1))
-    assert not out["ok"] and out["fix_rounds"] == MAX_FIXES
+    out, said, _ = run_build(hub, ScriptedOpenClaw(), checks=[fail] * 4, max_fixes=3)
+    assert not out["ok"] and out["fix_rounds"] == 3
     assert "still doesn't open" in said[-1] and "main scene didn't load" in said[-1]
+
+
+def test_it_keeps_fixing_past_any_round_count_until_the_game_opens(hub):
+    openclaw = ScriptedOpenClaw()
+    fails = [{"ok": False, "errors": [f"res://scripts/player.gd:{n} - Parse Error"]} for n in range(1, 11)]
+    same = [{"ok": False, "errors": ["res://main.tscn: missing node Player"]}] * 3
+    out, said, _ = run_build(hub, openclaw, checks=fails + same + [{"ok": True, "scene": "s", "nodes": []}])
+    assert out["ok"] and out["fix_rounds"] == 13 and "opens in Godot" in said[-1]
+    still = [s for s in said if "keeps fixing it until it does" in s]
+    assert len(still) == 13 // STILL_FIXING_EVERY and "after 4 fixes" in still[0] and "Cancel the job" in still[0]
+    fixes = [q for q, *_ in openclaw.asked if "headless Godot and it failed" in q]
+    assert len(fixes) == 13 and not any("same problem" in q for q in fixes[:11])
+    assert all("same problem as last time" in q and "different fix" in q for q in fixes[11:])
+
+
+def test_cancelling_stops_the_endless_fixing(hub):
+    cancel = threading.Event()
+    checks = iter([{"ok": False, "errors": ["broken"]}] * 3)
+
+    def check(project):
+        result = next(checks)
+        if "fixing" in " ".join(said_box):
+            cancel.set()
+        return result
+    said_box = []
+    hub.check_game = check
+    openclaw = ScriptedOpenClaw()
+    openclaw.hub = hub
+    build = GameBuild(openclaw, hub, said_box.append)
+    with pytest.raises(Cancelled, match="after 1 rounds"):
+        build.run("a cube that collects coins", "Coin Cube", lambda f, t: None, cancel)
 
 
 def test_openclaw_failing_a_stage_stops_the_build_and_says_where(hub):
