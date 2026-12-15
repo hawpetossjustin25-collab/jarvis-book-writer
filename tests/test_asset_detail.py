@@ -486,6 +486,7 @@ def test_terrain_make_with_a_heightmap_only_needs_the_ground_words(tmp_path, gam
     out = studio.call("terrain_make", {"game": str(game), "heightmap": "hills.png", "ground": "dry cracked mud"})
     assert out["ok"] and [c[2] for c in calls] == ["image", "terrain"]
     assert next(a for a in calls[0] if a.startswith("--prompt=")).endswith("dry cracked mud")
-    for args in ({"heightmap": "hills.png"}, {"ground": "dry cracked mud"}):
-        with pytest.raises(Exception):
-            StudioApps(kit=ready_kit(tmp_path, [])).call("terrain_make", {"game": str(game), **args})
+    assert StudioApps(kit=ready_kit(tmp_path, [])).call("terrain_make", {"game": str(game), "heightmap": "hills.png"}) \
+        == {"ok": False, "error": "say what covers the ground (ground or prompt), or give a texture"}
+    assert StudioApps(kit=ready_kit(tmp_path, [])).call("terrain_make", {"game": str(game), "ground": "mud"}) \
+        == {"ok": False, "error": "say what shape the land is (prompt), or give a heightmap"}

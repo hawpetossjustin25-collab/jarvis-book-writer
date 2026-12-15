@@ -393,7 +393,7 @@ def test_terrain_make_makes_its_own_heightmap_and_ground_texture(tmp_path, game)
     assert "grayscale heightmap" in next(a for a in sd[0] if a.startswith("--prompt=")) and sd[1][sd[1].index("--tile") + 1] == "xy"
     assert [e["made"] for e in ai_made(game)] == ["heightmap", "texture", "terrain"]
     assert studio.call("terrain_make", {"game": str(game)}) == {
-        "ok": False, "error": "say what the land looks like (prompt), or give a heightmap and a texture"}
+        "ok": False, "error": "say what shape the land is (prompt), or give a heightmap"}
     calls.clear()
     studio.call("terrain_make", {"game": str(game), "heightmap": "art/ai/terrain_height.png",
                                  "texture": "art/ai/terrain_ground.png", "out": "models/island.glb"})
