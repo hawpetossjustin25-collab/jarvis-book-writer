@@ -107,8 +107,10 @@ def test_the_worker_drops_the_last_details_until_clip_reads_it_all(worker):
     assert f"{text}, {', '.join(dropped)}" == f"{framing}, red barn, {details}"  # only whole parts, from the end
     short, none = worker.fit_prompt("a, b, c", 1, clip_count)
     assert (short, none) == ("a, b, c", [])
-    only_framing, _ = worker.fit_prompt(", ".join(["word"] * 60), 50, clip_count)
-    assert len(only_framing.split(", ")) == 50  # the framing stays even when it alone is too long
+    framing_and_subject, _ = worker.fit_prompt(", ".join(["word"] * 60), 50, clip_count)
+    assert len(framing_and_subject.split(", ")) == 51  # the framing and the subject stay even when too long
+    subject, gone = worker.fit_prompt(f"{framing}, {' '.join(['huge'] * 70)} barn, red door", 6, clip_count)
+    assert subject.endswith("huge barn") and gone == ["red door"]
 
 
 # ---- best of N: the scores

@@ -54,10 +54,11 @@ def signed_volume(vertices, faces) -> float:
 
 def fit_prompt(text: str, keep: int, count) -> tuple[str, list[str]]:
     """Drops the last comma-separated parts (the least important) until `count` says the prompt fits CLIP's 77 word
-    pieces. The first `keep` parts (the framing, like "single object, plain white background") always stay."""
+    pieces. The first `keep` parts (the framing, like "single object, plain white background") and the subject after
+    them always stay."""
     parts = [p.strip() for p in text.split(",") if p.strip()]
     kept, dropped = list(parts), []
-    while len(kept) > max(1, keep) and count(", ".join(kept)) > PROMPT_TOKENS:
+    while len(kept) > keep + 1 and count(", ".join(kept)) > PROMPT_TOKENS:
         dropped.insert(0, kept.pop())
     return ", ".join(kept), dropped
 
