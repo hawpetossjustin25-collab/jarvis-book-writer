@@ -467,16 +467,18 @@ def test_a_model_kept_at_full_size_needs_no_simplifier(worker, monkeypatch):
     assert worker.decimate(v, f, 5)[1].shape == (1, 3)
 
 
-def test_a_texture_made_again_without_maps_leaves_no_old_bumps_for_the_land(tmp_path):
+def test_a_texture_made_again_without_maps_doesnt_get_the_old_bumps_on_the_land(tmp_path):
     calls = []
     tex, hm = tmp_path / "ground.png", _png(tmp_path)
     ready_kit(tmp_path, calls).image("short grass", tex, "texture")
-    assert (tmp_path / "ground_normal.png").is_file() and (tmp_path / "ground_rough.png").is_file()
+    ready_kit(tmp_path, calls, detail="normal").image("dry sand", tex, "texture")
+    old = tex.stat().st_mtime - 60
+    for m in ("ground_normal.png", "ground_rough.png"):
+        os.utime(tmp_path / m, (old, old))  # the maps are the grass's, older than the sand
     kit = ready_kit(tmp_path, calls, detail="normal")
-    kit.image("dry sand", tex, "texture")
-    assert not (tmp_path / "ground_normal.png").exists() and not (tmp_path / "ground_rough.png").exists()
     kit.terrain(hm, tex, tmp_path / "land.glb")
     assert "--normal" not in calls[-1]
+    assert (tmp_path / "ground_normal.png").is_file()  # never deleted: another material may use it
 
 
 def test_terrain_make_with_a_heightmap_only_needs_the_ground_words(tmp_path, game):

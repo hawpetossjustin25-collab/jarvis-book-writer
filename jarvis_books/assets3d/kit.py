@@ -314,9 +314,6 @@ class AssetKit:
             result["tries"] = [{"seed": s, "score": sc} for s, sc in zip(made["seeds"], made.get("scores", []))]
         if made.get("maps"):
             result["maps"] = {k: str(v) for k, v in made["maps"].items()}
-        else:  # maps from an earlier picture here would put its bumps on this one (terrain picks them up)
-            for suffix in ("_normal.png", "_rough.png"):
-                out.with_name(out.stem + suffix).unlink(missing_ok=True)
         return result
 
     def _need_models(self) -> None:
@@ -359,7 +356,9 @@ class AssetKit:
         name, level = self.level(detail)
         if normal is None:
             beside = Path(texture).with_name(Path(texture).stem + "_normal.png")
-            normal = beside if beside.is_file() else None
+            # made with this texture (saved just after it), not left from an earlier picture of the same name
+            fresh = beside.is_file() and beside.stat().st_mtime >= Path(texture).stat().st_mtime
+            normal = beside if fresh else None
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         made = self._worker(["terrain", "--heightmap", heightmap, "--texture", texture, "--out", out,
                              "--size", float(size), "--height", float(height), "--tile", float(tile),
