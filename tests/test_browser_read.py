@@ -211,3 +211,20 @@ def test_reddits_robot_check_answer_is_left_out_of_the_address():
     assert clean_url("https://x.org/a;b?q=1&r=") == "https://x.org/a;b?q=1&r="
     assert clean_url("https://x.org/puzzle?solution=4") == "https://x.org/puzzle?solution=4"
     assert clean_url("https://www.reddit.com/r/a/?solution=4") == "https://www.reddit.com/r/a/?solution=4"
+
+
+def test_off_topic_results_give_way_to_the_next_search_page(site):
+    from jarvis_books.computer.browser_read import ENGINES
+    base, seen = site
+    r = reader()
+    bing = ENGINES[-1][2]
+    r.engines = [("off topic", base + "/search?q={q}", bing), ("bing", base + "/search?q={q}&again=1", bing)]
+    asked = []
+
+    def keep(item):
+        asked.append(item["url"])
+        return len(asked) > 1
+    found = run_or_skip(lambda: r.search("sell a game on steam", keep=keep))
+    assert found == [{"title": "Steam", "url": "https://store.steampowered.com/", "snippet": "Sell your game"}]
+    assert [p for p in seen if p.startswith("/search")] == ["/search?q=sell+a+game+on+steam",
+                                                            "/search?q=sell+a+game+on+steam&again=1"]

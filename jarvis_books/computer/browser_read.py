@@ -185,17 +185,18 @@ class BrowserReader:
         self.check(url)
         return self._with_page(url, lambda page: self._text(page, max_chars))
 
-    def search(self, query: str, limit: int = 8) -> list[dict]:
-        """Results from the first search page that gives any, read as a person would see them."""
+    def search(self, query: str, limit: int = 8, keep: Callable[[dict], bool] | None = None) -> list[dict]:
+        """Results from the first search page that gives any `keep` accepts, read as a person would see them."""
         problems = []
         for name, address, script in self.engines:
             def results(page, script=script) -> list[dict]:
                 found = []
                 for r in page.evaluate(script) or []:
                     href = _bing_target(html.unescape(str(r.get("url") or "")))
-                    if href.startswith(("http://", "https://")):
-                        found.append({"title": str(r.get("title") or "").strip(), "url": href,
-                                      "snippet": str(r.get("snippet") or "").strip()})
+                    item = {"title": str(r.get("title") or "").strip(), "url": href,
+                            "snippet": str(r.get("snippet") or "").strip()}
+                    if href.startswith(("http://", "https://")) and (keep is None or keep(item)):
+                        found.append(item)
                     if len(found) >= limit:
                         break
                 return found
@@ -206,7 +207,7 @@ class BrowserReader:
                 continue
             if found:
                 return found
-            problems.append(f"{name}: no results (it may want a robot check)")
+            problems.append(f"{name}: no matching results (it may want a robot check)")
         log.info("browser search found nothing: %s", "; ".join(problems))
         return []
 

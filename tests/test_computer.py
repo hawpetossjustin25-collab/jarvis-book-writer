@@ -708,11 +708,11 @@ class FakeBrowser:
         return {"url": url, "title": "From the browser", "text": self.pages.get(url, "real text " * 40)[:max_chars],
                 "more": False, "browser": True}
 
-    def search(self, query, limit=8):
+    def search(self, query, limit=8, keep=None):
         self.searched.append(query)
         if self.fails:
             raise self.fails
-        return self.results[:limit]
+        return [r for r in self.results if keep is None or keep(r)][:limit]
 
 
 REDDIT = "https://www.reddit.com/r/gamedev/comments/abc/selling_my_first_game_on_steam/"

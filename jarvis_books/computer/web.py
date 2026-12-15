@@ -400,7 +400,7 @@ class Web:
             self._bing_rest_until = self.clock() + ROBOT_REST_S
         if not results and self.browser is not None:
             try:
-                found = self.browser.search(query, limit)
+                found = self.browser.search(query, limit, keep=lambda r: _relevant(query, r))
             except Exception as exc:
                 log.info("the browser search failed: %s", exc)
                 found = []
