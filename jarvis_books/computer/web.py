@@ -373,8 +373,8 @@ class Web:
 
     # ---- the web ------------------------------------------------------------------------------
     def search(self, query: str, limit: int = 8) -> dict:
-        """DuckDuckGo first; when it answers with a robot check (or nothing), Bing; when Bing sends only junk,
-        search pages in a real browser (DuckDuckGo, Startpage, Bing), then the AI search (Groq's, from its own servers); Wikipedia last."""
+        """DuckDuckGo first; when it answers with a robot check (or nothing), Bing; when Bing sends only junk, search
+        pages in a real browser (DuckDuckGo, Startpage, Bing), then the AI search (Groq's own servers); Wikipedia last."""
         first_error = None
         blocked = self.clock() < self._ddg_rest_until
         try:
