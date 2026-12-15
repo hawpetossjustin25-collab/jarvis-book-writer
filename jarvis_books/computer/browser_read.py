@@ -55,8 +55,10 @@ class BrowserError(NotFound):
 def clean_url(url: str) -> str:
     """The page's address without the robot-check answer Reddit adds, so sources cite the real link."""
     u = urlsplit(url)
-    kept = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k not in CHECK_PARAMS]
-    return urlunsplit(u._replace(query=urlencode(kept))) if len(kept) != len(parse_qsl(u.query, True)) else url
+    pairs = parse_qsl(u.query, keep_blank_values=True)
+    if not (u.hostname or "").endswith("reddit.com") or "js_challenge" not in dict(pairs):
+        return url
+    return urlunsplit(u._replace(query=urlencode([(k, v) for k, v in pairs if k not in CHECK_PARAMS])))
 
 
 class _Relay(socketserver.BaseRequestHandler):

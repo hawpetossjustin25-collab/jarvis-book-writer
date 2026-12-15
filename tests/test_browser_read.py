@@ -209,3 +209,5 @@ def test_reddits_robot_check_answer_is_left_out_of_the_address():
     url = ("https://www.reddit.com/r/gamedev/top/?solution=ab12&js_challenge=1&jsc_token=2824&jsc_orig_r=&t=week")
     assert clean_url(url) == "https://www.reddit.com/r/gamedev/top/?t=week"
     assert clean_url("https://x.org/a;b?q=1&r=") == "https://x.org/a;b?q=1&r="
+    assert clean_url("https://x.org/puzzle?solution=4") == "https://x.org/puzzle?solution=4"
+    assert clean_url("https://www.reddit.com/r/a/?solution=4") == "https://www.reddit.com/r/a/?solution=4"
