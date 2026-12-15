@@ -20,10 +20,14 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_headless = DisplayServer.get_name() == "headless"
 	_session = "%d-%05d" % [int(Time.get_unix_time_from_system()), randi() % 100000]
-	var path := "user://playtests/%s.jsonl" % _session
+	var path := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--events="):
 			path = arg.substr(9)
+	if path == "":
+		if _headless:
+			return  # Godot's headless imports and checks aren't play-tests; Jarvis's play-tests pass --events
+		path = "user://playtests/%s.jsonl" % _session
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	_file = FileAccess.open(path, FileAccess.WRITE)
 	event("start")
