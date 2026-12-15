@@ -13,10 +13,11 @@ import threading
 import time
 import urllib.request
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from jarvis_books.assets3d import pins
+from jarvis_books.assets3d import pins, prompts
 from jarvis_books.writer.pipeline import Cancelled
 
 WINDOWS = sys.platform.startswith("win")
@@ -28,15 +29,25 @@ AI_LOG = "ai_assets.jsonl"
 INSTALL_LOCK = threading.Lock()
 CHUNK = 1 << 20
 
-# kind -> (width, height, which edges wrap round so the picture tiles, how the prompt is wrapped)
-KINDS = {
-    "texture": (512, 512, "xy", "seamless tileable {p} texture, top-down, flat even lighting, game asset"),
-    "sky": (1024, 512, "x", "panoramic sky, {p}, wide horizon, game skybox"),
-    "heightmap": (512, 512, "none", "grayscale heightmap of {p}, top-down, smooth gradients, black is low, white is high"),
-    "object": (512, 512, "none", "{p}, single object, centred, full view, three-quarter view, plain white background, "
-                                 "3d game asset"),
-    "picture": (512, 512, "none", "{p}"),
-}
+# kind -> (width, height SDXS draws, which edges wrap round so the picture tiles); the prompt's framing is in prompts.py
+KINDS = {"texture": (512, 512, "xy"), "sky": (1024, 512, "x"), "heightmap": (512, 512, "none"),
+         "object": (512, 512, "none"), "picture": (512, 512, "none")}
+UPSCALED = ("texture", "sky", "picture")  # object pictures go to TripoSR at 512, heightmaps become a 257-point grid
+
+
+@dataclass(frozen=True)
+class Detail:
+    tries: int  # pictures drawn per asset; the best by the worker's score is kept
+    upscale: bool  # Real-ESRGAN x4 for textures, skies and pictures
+    maps: bool  # normal and roughness maps beside every texture
+    faces: int  # a model is cut to about this many faces (0: as TripoSR made it)
+    bake: int  # a model's colour texture size (0: per-corner colours)
+    grid: int  # land: squares per side
+
+
+# setting asset_detail. normal is the first kit's speed; high is the default; max is for a computer with time to spare
+DETAIL = {"normal": Detail(1, False, False, 0, 0, 128), "high": Detail(3, True, True, 20000, 1024, 192),
+          "max": Detail(5, True, True, 40000, 2048, 256)}
 LEGACY = ("sd", "models")  # the first kit's stable-diffusion.cpp and model: Windows blocked its unsigned sd-cli.exe
 
 
@@ -81,10 +92,18 @@ def _safe_unzip(archive: Path, target: Path, keep: Callable[[str], bool] = lambd
 class AssetKit:
     def __init__(self, home: Path, runner: Callable[..., subprocess.CompletedProcess] = run_app,
                  fetch: Callable[[str, Path, Callable[[int], None]], str] = _fetch,
-                 python: str = sys.executable, windows: bool = WINDOWS, threads: Optional[int] = None):
+                 python: str = sys.executable, windows: bool = WINDOWS, threads: Optional[int] = None,
+                 detail: Callable[[], str] = lambda: "high"):
         self.root = Path(home) / "assets3d"
         self.runner, self.fetch, self.python, self.windows = runner, fetch, python, windows
         self.threads = threads or max(1, os.cpu_count() or 1)
+        self.detail = detail  # Jarvis's asset_detail setting
+
+    def level(self, detail: str = "") -> tuple[str, Detail]:
+        name = (detail or self.detail() or "high").strip().lower()
+        if name not in DETAIL:
+            raise AssetError(f"detail is one of {', '.join(DETAIL)}")
+        return name, DETAIL[name]
 
     # ---- where things are (JARVIS_ASSETS_PYTHON points at a Python with the packages, set up elsewhere)
     @property
@@ -107,6 +126,10 @@ class AssetKit:
         venv = self.root / "venv"
         return venv / "Scripts" / "python.exe" if self.windows else venv / "bin" / "python"
 
+    @property
+    def upscaler(self) -> Path:
+        return self.root / "upscaler" / pins.UPSCALER.name
+
     def _installed(self, part: str, version: str) -> bool:
         """The marker install() writes last: a stopped install (say, during pip) doesn't count as ready."""
         if "JARVIS_ASSETS_PYTHON" in os.environ:
@@ -125,12 +148,30 @@ class AssetKit:
         return (self._installed("triposr", pins.TRIPOSR_COMMIT) and (self.triposr_src / "tsr" / "system.py").is_file()
                 and all((self.weights / p.name).is_file() for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG)))
 
+    def detail_ready(self) -> bool:
+        """The upscaler and the model packer/baker packages (added after the first kit: an older kit needs
+        assets_install once more, which keeps the big files it already has)."""
+        if not self.upscaler.is_file():
+            return False
+        if "JARVIS_ASSETS_PYTHON" in os.environ:
+            return self.venv_python.is_file()
+        try:
+            done = json.loads((self.root / "installed.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return done.get("upscaler") == pins.UPSCALER.sha256 and done.get("packages") == list(pins.VENV_PACKAGES)
+
+    def ready(self) -> bool:
+        return self.images_ready() and self.models_ready() and self.detail_ready()
+
     def status(self) -> dict:
         return {"pictures": "ready" if self.images_ready() else "not installed (assets_install)",
                 "3d_models": "ready" if self.models_ready() else "not installed (assets_install)",
+                "detail_tools": "ready" if self.detail_ready() else "not installed (assets_install)",
+                "asset_detail": self.detail(),
                 "folder": str(self.root),
                 "made_with": f"SDXS-512 {pins.SDXS_REVISION[:8]} with diffusers (pictures), "
-                             f"TripoSR {pins.TRIPOSR_COMMIT[:8]} (3D models)"}
+                             f"TripoSR {pins.TRIPOSR_COMMIT[:8]} (3D models), Real-ESRGAN general x4 v3 (bigger textures)"}
 
     # ---- install
     def _download(self, pin: pins.Pin, dest: Path, progress: Callable[[float, str], None], at: float) -> None:
@@ -175,7 +216,7 @@ class AssetKit:
             if cancel_requested():
                 raise Cancelled("stopped while waiting for the other install")
         try:
-            if missing_only and self.images_ready() and self.models_ready():
+            if missing_only and self.ready():
                 return {"installed": True, **self.status()}
             return self._install(progress)
         finally:
@@ -199,6 +240,7 @@ class AssetKit:
         shutil.rmtree(code, ignore_errors=True)
         for i, pin in enumerate((*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG)):
             self._download(pin, self.weights / pin.name, progress, 0.45 + 0.1 * i)
+        self._download(pins.UPSCALER, self.upscaler, progress, 0.72)
         progress(0.75, "Setting up the picture and 3D makers' own Python (CPU PyTorch)")
         if "JARVIS_ASSETS_PYTHON" not in os.environ:
             venv = self.root / "venv"
@@ -211,7 +253,7 @@ class AssetKit:
         shutil.rmtree(cache, ignore_errors=True)
         (self.root / "installed.json").write_text(json.dumps({
             "sdxs": pins.SDXS_REVISION, "triposr": pins.TRIPOSR_COMMIT, "torch": pins.TORCH,
-            "packages": list(pins.VENV_PACKAGES)}, indent=1), encoding="utf-8")
+            "upscaler": pins.UPSCALER.sha256, "packages": list(pins.VENV_PACKAGES)}, indent=1), encoding="utf-8")
         progress(1.0, "Pictures and 3D models are ready")
         return {"installed": True, **self.status()}
 
@@ -228,24 +270,51 @@ class AssetKit:
             raise AssetError(f"{what} failed (code {proc.returncode}): {tail}")
         return proc
 
-    def image(self, prompt: str, out: Path, kind: str = "picture", seed: int = -1) -> dict:
+    def _need_detail(self, level: Detail) -> None:
+        if (level.upscale or level.bake or level.faces) and not self.detail_ready():
+            raise AssetError("the detail tools (upscaler, model texture baker) aren't installed yet (assets_install), "
+                             "or use detail=normal")
+
+    def image(self, prompt: str, out: Path, kind: str = "picture", seed: int = -1, details: str = "",
+              style: str = "", detail: str = "") -> dict:
+        """One picture from an asset brief: `prompt` is the subject, `details` its materials, small parts and colours
+        (most important first), `style` the game's look. The detail level decides tries, upscaling and maps."""
         if kind not in KINDS:
             raise AssetError(f"kind is one of {', '.join(KINDS)}")
         if not (prompt or "").strip():
             raise AssetError("say what the picture should show")
         if not self.images_ready():
             raise AssetError("the picture maker isn't installed yet (assets_install)")
-        w, h, tile, wrap = KINDS[kind]
+        name, level = self.level(detail)
+        w, h, tile = KINDS[kind]
+        upscale = level.upscale and kind in UPSCALED
+        maps = level.maps and kind == "texture"
+        if upscale:
+            self._need_detail(level)
+        try:
+            text, keep = prompts.build(kind, prompt, details, style)
+        except ValueError as exc:
+            raise AssetError(str(exc)) from None
         out = Path(out)
         out.parent.mkdir(parents=True, exist_ok=True)
-        text = wrap.format(p=prompt.strip())
         made = self._worker(["image", "--model", self.sdxs, f"--prompt={text}", "--out", out, "--width", w,
-                             "--height", h, "--tile", tile, "--seed", int(seed), "--threads", self.threads],
-                            IMAGE_TIMEOUT_S, "making the picture")
+                             "--height", h, "--tile", tile, "--seed", int(seed), "--threads", self.threads,
+                             "--kind", kind, "--keep", keep, "--tries", level.tries,
+                             *(["--upscale", self.upscaler] if upscale else []), *(["--maps"] if maps else [])],
+                            IMAGE_TIMEOUT_S * level.tries, "making the picture")
         if not out.is_file():
             raise AssetError("the picture maker finished without saving a picture")
-        return {"ok": True, "picture": str(out), "kind": kind, "size": f"{w}x{h}", "prompt": text,
-                "seed": made.get("seed")}
+        size = made.get("size") or [w, h]
+        result = {"ok": True, "picture": str(out), "kind": kind, "size": f"{size[0]}x{size[1]}",
+                  "prompt": made.get("prompt", text), "seed": made.get("seed"), "detail": name,
+                  "upscaled": bool(made.get("upscaled"))}
+        if made.get("dropped"):
+            result["dropped"] = made["dropped"]  # past CLIP's 77 word pieces: the picture maker never read them
+        if level.tries > 1 and made.get("seeds"):
+            result["tries"] = [{"seed": s, "score": sc} for s, sc in zip(made["seeds"], made.get("scores", []))]
+        if made.get("maps"):
+            result["maps"] = {k: str(v) for k, v in made["maps"].items()}
+        return result
 
     def _need_models(self) -> None:
         if not self.models_ready():
@@ -262,32 +331,46 @@ class AssetKit:
             raise AssetError(f"{what} failed: {result.get('error')}")
         return result
 
-    def model(self, image: Path, out: Path, height: float = 2.0, resolution: int = 160) -> dict:
+    def model(self, image: Path, out: Path, height: float = 2.0, resolution: int = 160, detail: str = "") -> dict:
         if not Path(image).is_file():
             raise AssetError(f"there's no picture at {image}")
         if not 0.05 <= float(height) <= 500:
             raise AssetError("height is in metres, from 0.05 to 500")
         self._need_models()
+        name, level = self.level(detail)
+        self._need_detail(level)
         Path(out).parent.mkdir(parents=True, exist_ok=True)
-        return self._worker(["model", "--src", self.triposr_src, "--weights", self.weights, "--image", image,
-                             "--out", out, "--height", float(height), "--resolution", int(resolution)],
-                            MODEL_TIMEOUT_S, "making the 3D model")
+        made = self._worker(["model", "--src", self.triposr_src, "--weights", self.weights, "--image", image,
+                             "--out", out, "--height", float(height), "--resolution", int(resolution),
+                             "--faces", level.faces, "--bake", level.bake], MODEL_TIMEOUT_S, "making the 3D model")
+        return {**made, "detail": name}
 
     def terrain(self, heightmap: Path, texture: Path, out: Path, size: float = 200.0, height: float = 20.0,
-                tile: float = 16.0) -> dict:
+                tile: float = 16.0, detail: str = "", normal: Optional[Path] = None) -> dict:
+        """Land from a heightmap and a ground texture; the texture's normal map (made beside it at high detail, or
+        given) goes on the land's material too."""
         for p in (heightmap, texture):
             if not Path(p).is_file():
                 raise AssetError(f"there's no picture at {p}")
         self._need_models()
+        name, level = self.level(detail)
+        if normal is None:
+            beside = Path(texture).with_name(Path(texture).stem + "_normal.png")
+            normal = beside if beside.is_file() else None
         Path(out).parent.mkdir(parents=True, exist_ok=True)
-        return self._worker(["terrain", "--heightmap", heightmap, "--texture", texture, "--out", out,
-                             "--size", float(size), "--height", float(height), "--tile", float(tile)],
+        made = self._worker(["terrain", "--heightmap", heightmap, "--texture", texture, "--out", out,
+                             "--size", float(size), "--height", float(height), "--tile", float(tile),
+                             "--grid", level.grid, *(["--normal", normal] if normal else [])],
                             MODEL_TIMEOUT_S, "making the terrain")
+        return {**made, "detail": name}
 
 
-def record(game: Path, made: str, prompt: str, files: list[str], tool: str) -> None:
-    """One line per AI-made file in the game folder, for Valve's AI-content question."""
+def record(game: Path, made: str, prompt: str, files: list[str], tool: str, how: Optional[dict] = None) -> None:
+    """One line per AI-made file in the game folder, for Valve's AI-content question; `how` keeps the detail level,
+    seeds and scores so a picture can be made again."""
     line = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "made": made, "prompt": prompt, "files": files, "tool": tool}
+    if how:
+        line["how"] = how
     with open(Path(game) / AI_LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(line) + "\n")
 

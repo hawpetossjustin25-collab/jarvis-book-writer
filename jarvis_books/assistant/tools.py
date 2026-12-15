@@ -86,10 +86,10 @@ SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "n
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
                 "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
                 "voice_helper", "betting_learner", "game_tests", "million", "million_pace", "openclaw",
-                "openclaw_full_control")
+                "openclaw_full_control", "asset_detail")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local", "ergo"), "research_brain": ("local", "groq", "gemini", "ergo"),
-                   "researcher": ("0", "1"), "million": ("0", "1")}
+                   "researcher": ("0", "1"), "million": ("0", "1"), "asset_detail": ("normal", "high", "max")}
 APP_ACTIONS = ("mute_mic", "unmute_mic", "end_voice", "open_book_folder", "show_window", "hide_window")
 SPEEDS = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
 
@@ -302,7 +302,8 @@ DECLARATIONS = [
           "chapter the narrator says 'said Tom' for each character before the voices alone show who is talking "
           "(all = every time); wake_word, auto_mute and memory (learn from conversations): on/off; "
           "author: the author's name; tool_brain: on/off (the quick tool brain that does short commands at once); "
-          "game_tests: on/off (scheduled game asset and studio app tests).",
+          "game_tests: on/off (scheduled game asset and studio app tests); asset_detail: normal, high or max (how "
+          "detailed Zubzero Studio's free pictures and 3D models are; high takes about 15-20 more minutes a game).",
           {"key": {"type": "STRING", "enum": list(SETTING_KEYS)}, "value": S}, ["key", "value"]),
     _decl("app_action", "Press a button in the app: mute_mic, unmute_mic, end_voice (hang up this voice chat), "
           "open_book_folder (show the book's files on the computer), show_window (open the Jarvis Book Writer "

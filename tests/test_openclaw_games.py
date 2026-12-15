@@ -271,20 +271,26 @@ class FakeKit:
     """The picture/3D kit as GameBuild sees it: installed or not, and an install that may fail."""
 
     def __init__(self, ready=False, fails=None):
-        self.ready, self.fails, self.installs = ready, fails, []
+        self.is_ready, self.fails, self.installs = ready, fails, []
 
     def images_ready(self):
-        return self.ready
+        return self.is_ready
 
     def models_ready(self):
-        return self.ready
+        return self.is_ready
+
+    def detail_ready(self):
+        return self.is_ready
+
+    def ready(self):
+        return self.is_ready
 
     def install(self, progress, missing_only=False):
         self.installs.append(time.monotonic())
         if self.fails:
             raise self.fails
         progress(1.0, "Pictures and 3D models are ready")
-        self.ready = True
+        self.is_ready = True
 
 
 def test_the_picture_and_3d_makers_are_installed_before_the_asset_stage_outside_openclaws_turns(hub):

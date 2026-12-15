@@ -78,7 +78,12 @@ STAGES = (
           "space; a sky picture with image_make kind=sky; with asset_make, every building, prop, vehicle, tree and "
           "character from the design (at most 8, height in metres; for a city, 3 to 5 different buildings to repeat "
           "along the streets); and with image_make kind=texture, the seamless textures for roads, walls and floors. "
-          "Answer with the files you made."),
+          "Before each one, write its asset brief: prompt is the subject in a few words, details its shape, "
+          "materials, small parts and colours (comma-separated, most important first, under about 40 words), and "
+          "style one look you pick for the whole game and give to every call. Give terrain_make the land's shape as "
+          "prompt and what covers the ground as ground. Leave out \"high detail\", \"4k\" and words the kind "
+          "already says (seamless, tileable, game asset, white background). Leave detail out: Jarvis's setting "
+          "picks it. Answer with the files you made, and the normal maps."),
     Stage("models", "the 3D models",
           "Stage 3, the 3D models: in Blender (blender_add_object or blender_run_code, game='{name}') make only "
           "what stage 2 couldn't: exact shapes like walls, floors, platforms, roads, pickups and the city's street "
@@ -86,7 +91,7 @@ STAGES = (
           "models/<object>.glb. Answer with the list of .glb files."),
     Stage("art", "colours and pictures",
           "Stage 4, colours and pictures: give the Blender models their colours and materials (the textures from "
-          "stage 2 for roads, walls and floors) and export them again, and make any other texture or menu picture "
+          "stage 2 for roads, walls and floors, with their _normal.png maps as normal maps) and export them again, and make any other texture or menu picture "
           "the game needs with image_make (material_maker_export and krita_export turn .ptex and .kra files into "
           "pictures). Skip what this game doesn't need. Answer with the files you made."),
     Stage("scenes", "the scenes and scripts",
@@ -125,7 +130,7 @@ class GameBuild:
     def _install_assets(self, name: str, progress: Callable[[float, str], None], at: float,
                         cancel: threading.Event) -> None:
         """A first install (about 3.5 GB) can take longer than one OpenClaw turn, so Jarvis does it outside the turns."""
-        if self.assets is None or (self.assets.images_ready() and self.assets.models_ready()):
+        if self.assets is None or self.assets.ready():
             return
         self._say(f"'{name}': installing the free picture and 3D model makers first (about 3.5 GB, once).")
         try:

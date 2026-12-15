@@ -369,6 +369,18 @@ Application Control policy (WinError 4551) blocked stable-diffusion.cpp's unsign
 `sd\` and `models\` folders are removed by the next install. Tests: tests/test_assets3d.py (real tests run with
 `JARVIS_TEST_SDXS` (the SDXS folder), `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
 
+More detail (deep doc `docs/openclaw/detailed-assets-deep-doc.md`): setting `asset_detail` (`kit.DETAIL`: normal,
+high (default), max; Zubzero Studio tab, `change_setting`, or `detail=` per call). The studio calls take an asset brief
+(`prompt` subject, `details`, `style`; `terrain_make` also `ground`); `prompts.build` puts the kind's framing first and
+drops quality words, framing repeats and (heightmaps) colours, and the worker's `fit_prompt` cuts whole details from
+the end to CLIP's 77 word pieces. At high the worker draws 3 seeds and keeps the best (`texture_score`, `object_score`,
+...), Real-ESRGAN x4 (`pins.UPSCALER`, wrapped by 34 px so tiling survives) makes textures 2048 with
+`_normal.png`/`_rough.png` maps, models are welded, cut to 20,000 faces (fast-simplification) and get a baked 1024
+texture (xatlas + the worker's own rasterizer, no OpenGL; on failure per-corner colours and a `note`), land is
+192 squares a side with the ground's normal map. `tsr_marching_cubes()` keeps TripoSR's faces pointing out;
+per-corner colours are converted to linear. An older kit shows `detail_tools: not installed` until the next install
+(a game build does it). Tests: tests/test_asset_detail.py (real ones need `JARVIS_TEST_UPSCALER` too).
+
 ## Steam
 
 `jarvis_books/steam/` + `assistant/steam_tools.py` (deep doc `docs/openclaw/steam-publishing-deep-doc.md`).

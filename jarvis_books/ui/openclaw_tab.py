@@ -8,7 +8,7 @@ import logging
 import time
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
 from jarvis_books.openclaw import BUSINESS, NAME as STUDIO
@@ -91,6 +91,18 @@ class OpenClawTab(QWidget):
         self.full.setChecked(s["openclaw_full_control"] == "1")
         self.full.toggled.connect(lambda on: studio.set_setting("openclaw_full_control", "1" if on else "0"))
         lay.addWidget(self.full)
+        detail = QHBoxLayout()
+        detail.addWidget(QLabel("Asset detail (free pictures and 3D models):"))
+        self.detail = QComboBox()
+        self.detail.addItems(["normal", "high", "max"])
+        self.detail.setToolTip("normal: the quickest. high: best of 3 pictures, 2048 px textures with bump maps, "
+                               "models with a painted texture (about 15-20 more minutes a game). max: best of 5 and "
+                               "2048 px model textures.")
+        self.detail.setCurrentText(s.get("asset_detail", "high"))
+        self.detail.currentTextChanged.connect(lambda v: studio.set_setting("asset_detail", v))
+        detail.addWidget(self.detail)
+        detail.addStretch(1)
+        lay.addLayout(detail)
         self.chat = QTextBrowser()
         self.chat.setOpenExternalLinks(True)
         lay.addWidget(self.chat, 1)

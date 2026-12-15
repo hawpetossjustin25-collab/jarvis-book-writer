@@ -296,7 +296,7 @@ class Studio:
         self.tools.agent_s = self.war_tools.agent_s = self.agent_s
         self.tools.studio_apps = self.war_tools.studio_apps = StudioApps(
             games=lambda game: self.insaneprime.find_project(game).game_dir,
-            chosen=lambda app: self.insaneprime.settings()["tools"].get(app), kit=AssetKit(self.home))
+            chosen=lambda app: self.insaneprime.settings()["tools"].get(app), kit=AssetKit(self.home, detail=lambda: self.settings()["asset_detail"]))
         self.insaneprime = StudioHub(self.home)
         self.tools.insaneprime = self.war_tools.insaneprime = self.insaneprime
         self.work_desk = Desk(self.home, app_root())  # Jarvis's own Tell Jarvis queue and plan gate
@@ -339,7 +339,7 @@ class Studio:
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
                 "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "million": "1", "million_pace": "15", "tool_brain": "1",
                 "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1",
-                "openclaw": "1", "openclaw_full_control": "1"}
+                "openclaw": "1", "openclaw_full_control": "1", "asset_detail": "high"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
         """Gemini looks at an image (LFM3 can't see, so this never falls back to it)."""

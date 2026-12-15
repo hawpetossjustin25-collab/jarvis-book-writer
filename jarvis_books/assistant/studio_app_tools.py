@@ -26,6 +26,9 @@ def _decl(name: str, description: str, props: Optional[dict] = None, required: O
     return {"name": name, "description": description, "parameters": params}
 
 
+DETAIL_DOC = ("detail: normal, high or max (leave it out for Jarvis's asset_detail setting; high draws 3 tries and "
+              "keeps the best, makes textures 2048 px with normal and roughness maps, and gives models 20,000 faces "
+              "and a painted texture).")
 STUDIO_DECLARATIONS = [
     _decl("studio_status", "Which Game Studio apps are on this computer (Godot 4.8, Blender, Krita, Material Maker), "
           "where the game project is, and the guide topics for each app."),
@@ -83,20 +86,32 @@ STUDIO_DECLARATIONS = [
           "internet or tokens needed) are installed."),
     _decl("assets_install", "Install the free picture maker (SDXS) and the picture-to-3D maker (TripoSR) into "
           "Jarvis's folder: about 3.5 GB, downloaded once and checked."),
-    _decl("image_make", "Make a picture on this computer for the game. kind: texture (seamless 512x512 ground, wall, "
-          "road or roof texture that tiles), sky (1024x512 panorama), heightmap (grayscale land shape), object (one "
-          "thing on a white background, for model_from_image) or picture. path defaults to art/ai/<prompt>.png. "
-          "About 10-30 s.", {"prompt": S, "path": S, "kind": S, "seed": I}, ["prompt"]),
-    _decl("model_from_image", "Turn an object picture into a 3D model (.glb with its colours) with TripoSR, "
-          "standing height metres tall. out defaults to models/<picture>.glb. About 1-2 minutes.",
-          {"image": S, "out": S, "height": N}, ["image"]),
-    _decl("asset_make", "Make a 3D game asset from words in one step: a building, prop, vehicle, tree or "
-          "character (object picture, then a 3D model). Saves art/ai/<name>.png and models/<name>.glb; height in "
-          "metres (a house is about 6, a person 1.8).", {"prompt": S, "name": S, "height": N}, ["prompt"]),
-    _decl("terrain_make", "Make land as one textured 3D mesh (.glb): hills from a heightmap and a seamless ground "
-          "texture, both made from prompt unless heightmap/texture are given. size is the width in metres, "
-          "height the tallest hill.", {"prompt": S, "out": S, "size": N, "height": N, "heightmap": S,
-                                       "texture": S}),
+    _decl("image_make", "Make a picture on this computer for the game from an asset brief. prompt: the subject in "
+          "a few words (\"mossy cobblestone road\"); details: its materials, small parts and colours, comma-"
+          "separated, most important first (\"rounded grey stones, dark mortar, moss in the cracks\"); style: the "
+          "game's look (\"stylized hand-painted\"). No \"high detail\" or \"4k\" words: they make speckle. kind: "
+          "texture (seamless ground, wall, road or roof texture that tiles; at high detail 2048 px plus "
+          "<name>_normal.png and <name>_rough.png maps), sky (panorama), heightmap (grayscale land shape: no "
+          "colours), object (one thing on a white background, for model_from_image) or picture. path defaults to "
+          "art/ai/<prompt>_<kind>.png. " + DETAIL_DOC + " About 1-2 minutes.",
+          {"prompt": S, "path": S, "kind": S, "seed": I, "details": S, "style": S, "detail": S}, ["prompt"]),
+    _decl("model_from_image", "Turn an object picture into a 3D model (.glb) with TripoSR, standing height metres "
+          "tall. out defaults to models/<picture>.glb. " + DETAIL_DOC + " About 2-8 minutes.",
+          {"image": S, "out": S, "height": N, "detail": S}, ["image"]),
+    _decl("asset_make", "Make a 3D game asset from an asset brief in one step: a building, prop, vehicle, tree or "
+          "character (object picture, then a 3D model). prompt: what it is (\"small medieval cottage\"); details: "
+          "its shape, materials, small parts and colours, most important first (\"grey fieldstone walls, red clay "
+          "tile roof, oak door with iron hinges, stone chimney\"); style: the game's look, the same for every "
+          "asset. Saves art/ai/<name>.png and models/<name>.glb; height in metres (a house is about 6, a person "
+          "1.8). " + DETAIL_DOC, {"prompt": S, "name": S, "height": N, "details": S, "style": S, "detail": S},
+          ["prompt"]),
+    _decl("terrain_make", "Make land as one textured 3D mesh (.glb): hills from a heightmap of prompt (the land's "
+          "shape: \"rolling hills with a wide river valley\") and a seamless ground texture of ground (what covers "
+          "it: \"short grass with dirt patches and small pebbles\"; give it, or the texture is made from prompt). "
+          "heightmap/texture use existing pictures instead. size is the width in metres, height the tallest hill. "
+          "A texture's normal map goes on the land too. " + DETAIL_DOC,
+          {"prompt": S, "out": S, "size": N, "height": N, "heightmap": S, "texture": S, "ground": S, "style": S,
+           "detail": S}),
     _decl("game_data_refresh", "Read the game's play-test event files and its assets into its game data (a DuckDB "
           "file in Jarvis's notes; the game's own files aren't changed). game_report and game_data_query do this "
           "by themselves."),
