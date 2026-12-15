@@ -167,7 +167,7 @@ estimated at under a minute. Cutting faces took 0.1 s on the VM. Estimates:
 | Land | about 2 min | about 4 min |
 
 A game with 8 objects, 3 textures, a sky and land would take roughly 15-20 minutes longer in stage 2. That's more than one
-Zubzero turn's 30 minutes allows, so Zubzero only writes the asset plan (`design/assets.json`) and Jarvis makes
+Zubzero turn's 30 minutes allows, so Zubzero only answers with the asset plan (saved as `design/assets.json`) and Jarvis makes
 the assets itself after the turn, one call per asset with each call's own time limit; stage 3 hears what was made.
 *normal* keeps today's speed.
 

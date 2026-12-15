@@ -16,7 +16,7 @@ from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.insaneprime.workspace import StudioHub, open_workspace
 from jarvis_books.jobs import JobManager
 from jarvis_books.openclaw.games import MAX_FIXES, MAX_OBJECTS, STAGES, GameBuild, asset_jobs, game_name, \
-    is_new_game
+    is_new_game, plan_from
 from jarvis_books.openclaw.manager import OpenClawError
 from jarvis_books.studio_apps.api import StudioApps
 from jarvis_books.studio_apps.locate import find_app
@@ -363,21 +363,26 @@ class FakeStudio:
                 "maps": {"normal": "res://" + args["path"][:-4] + "_normal.png"} if args["kind"] == "texture" else {}}
 
 
-def planning_openclaw(plan=PLAN):
+def planning_openclaw(plan=PLAN, saved=False):
+    """Zubzero answering stage 2 with the plan (in a ```json block), or saving it with a tool when `saved`."""
     def on_ask(text, n):
-        if "Stage 2," in text and plan is not None:
-            (openclaw.hub.last_project.root / "design" / "assets.json").write_text(
-                plan if isinstance(plan, str) else json.dumps(plan))
+        if "Stage 2," not in text or plan is None:
+            return None
+        body = plan if isinstance(plan, str) else json.dumps(plan)
+        if saved:
+            (openclaw.hub.last_project.root / "design" / "assets.json").write_text(body)
+            return "Saved the plan."
+        return f"Here's the plan:\n```json\n{body}\n```"
     openclaw = ScriptedOpenClaw(on_ask)
     return openclaw
 
 
-def build_with(hub, studio, kit, openclaw, cancel=None):
+def build_with(hub, studio, kit, openclaw, cancel=None, name="Ball"):
     said, progress = [], []
     openclaw.hub = hub
     hub.check_game = lambda project: {"ok": True}
     out = GameBuild(openclaw, hub, said.append, assets=kit, studio=studio).run(
-        "a ball rolls to a crate", "Ball", lambda f, t: progress.append(t), cancel or threading.Event())
+        "a ball rolls to a crate", name, lambda f, t: progress.append(t), cancel or threading.Event())
     return out, said, progress
 
 
@@ -478,3 +483,20 @@ def test_an_older_kit_whose_detail_upgrade_failed_still_makes_the_assets(hub):
     studio = FakeStudio()
     out, said, _ = build_with(hub, studio, OlderKit(ready=True, fails=AssetError("offline")), planning_openclaw())
     assert out["ok"] and len(studio.calls) == 5 and any("didn't install" in s for s in said)
+
+
+def test_the_plan_comes_in_zubzeros_answer_so_no_yes_holds_it_up(hub):
+    studio = FakeStudio()
+    out, _, _ = build_with(hub, studio, FakeKit(ready=True), planning_openclaw())
+    assert out["ok"] and len(studio.calls) == 5
+    assert json.loads((hub.last_project.root / "design" / "assets.json").read_text()) == PLAN
+    assert "don't save it with a tool" in STAGES[1].prompt and "insaneprime_propose_change" not in STAGES[1].prompt
+    saved = FakeStudio()
+    build_with(hub, saved, FakeKit(ready=True), planning_openclaw(saved=True), name="Ball 2")
+    assert len(saved.calls) == 5  # saved with a tool anyway: read from the file
+
+
+def test_plan_from_reads_a_json_block_or_bare_json_and_nothing_else():
+    assert plan_from('Plan:\n```json\n{"sky": {"prompt": "dusk"}}\n```\nDone {maybe}') == {"sky": {"prompt": "dusk"}}
+    assert plan_from('ok {"objects": []} ok') == {"objects": []}
+    assert plan_from("no plan here") is None and plan_from("{broken") is None and plan_from("") is None

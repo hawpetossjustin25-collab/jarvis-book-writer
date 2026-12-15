@@ -351,7 +351,7 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
 OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
 job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
 design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
-(headless Godot) with up to `MAX_FIXES` fix turns. In the assets stage Zubzero only writes the asset plan `design/assets.json` (style, terrain,
+(headless Godot) with up to `MAX_FIXES` fix turns. In the assets stage Zubzero only answers with the asset plan (`plan_from`; Jarvis saves it as `design/assets.json`) (style, terrain,
 sky, textures, objects; `asset_jobs` reads it, at most `MAX_TEXTURES`/`MAX_OBJECTS`); Jarvis then makes each asset
 with one StudioApps call outside OpenClaw's turns (a model takes minutes on the laptop, more than a turn's 30 minutes
 allows for a whole game), and the models stage is told what was made and what wasn't, for Blender. A change to a game ("make the snails faster") stays one normal

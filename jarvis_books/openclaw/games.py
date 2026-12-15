@@ -77,9 +77,8 @@ STAGES = (
           "with the design in at most 6 lines."),
     Stage("assets", "the land, city and assets",
           "Stage 2, the land, city and assets: write the asset plan, and Jarvis then makes every asset in it on this "
-          "computer with the free picture and 3D makers, outside your turns (each 3D model takes minutes). Save it as "
-          "design/assets.json with insaneprime_propose_change then insaneprime_apply_change (game='{name}'), one "
-          "JSON object: {{\"style\": one look for the whole game, \"terrain\": {{\"prompt\": the land's shape, "
+          "computer with the free picture and 3D makers, outside your turns (each 3D model takes minutes). Answer "
+          "with only the plan (Jarvis saves it as design/assets.json; don't save it with a tool), one JSON object: {{\"style\": one look for the whole game, \"terrain\": {{\"prompt\": the land's shape, "
           "\"ground\": what covers the ground, \"size\": metres across, \"height\": metres from lowest to highest}}, "
           "\"sky\": {{\"prompt\": ..., \"details\": ...}}, \"textures\": [{{\"name\": ..., \"prompt\": ..., "
           "\"details\": ...}}], \"objects\": [{{\"name\": ..., \"prompt\": ..., \"details\": ..., \"height\": "
@@ -89,8 +88,7 @@ STAGES = (
           "floors (at most " + str(MAX_TEXTURES) + "). Each is an asset brief: prompt is the subject in a few words, "
           "details its shape, materials, small parts and colours (comma-separated, most important first, under "
           "about 40 words). Leave out \"high detail\", \"4k\" and words the kind already says (seamless, tileable, "
-          "game asset, white background). Leave detail out: Jarvis's setting picks it. Answer with the plan in at "
-          "most 8 lines."),
+          "game asset, white background). Leave detail out: Jarvis's setting picks it."),
     Stage("models", "the 3D models",
           "Stage 3, the 3D models. What Jarvis made from design/assets.json (with normal maps beside the textures):\n"
           "{made}\n\nIn Blender (blender_add_object or blender_run_code, game='{name}') make what's still missing: "
@@ -168,6 +166,20 @@ def asset_jobs(plan) -> list[tuple[str, str, dict]]:
     return jobs
 
 
+_FENCED = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
+
+
+def plan_from(answer: str):
+    """The JSON object in Zubzero's answer: a ```json block, else from the first { to the last }; None if none."""
+    text = answer or ""
+    m = _FENCED.search(text)
+    body = m.group(1) if m else text[text.find("{"):text.rfind("}") + 1] if "{" in text else ""
+    try:
+        return json.loads(body) if body else None
+    except ValueError:
+        return None
+
+
 def _saved(root) -> dict:
     """Every game file and when it last changed, leaving out notes/ (Jarvis's log) and Godot's .godot cache."""
     return {p: p.stat().st_mtime_ns for p in root.rglob("*")
@@ -199,7 +211,7 @@ class GameBuild:
             self._say(f"'{name}': the picture and 3D model makers didn't install ({exc}); {STUDIO} makes the "
                       "assets in Blender instead.")
 
-    def _make_assets(self, project, name: str, progress: Callable[[float, str], None], at: float,
+    def _make_assets(self, project, name: str, answer: str, progress: Callable[[float, str], None], at: float,
                      cancel: threading.Event) -> str:
         """Makes every asset in Zubzero's plan, one studio call each and outside OpenClaw's turns (a model takes
         minutes on the laptop, more than a turn's time limit allows for a whole game). Returns what was made and what
@@ -208,8 +220,14 @@ class GameBuild:
         # each call says what it lacks
         if self.studio is None or self.assets is None or not self.assets.images_ready():
             return "nothing: the free picture and 3D makers aren't installed, so make everything in Blender."
+        plan, file = plan_from(answer), project.root / PLAN
         try:
-            jobs = asset_jobs(json.loads((project.root / PLAN).read_text(encoding="utf-8")))
+            if plan is None:  # Zubzero saved it with a tool after all
+                plan = json.loads(file.read_text(encoding="utf-8"))
+            else:  # in the answer, so no reviewed change (and its yes) stands between the plan and the assets
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(json.dumps(plan, indent=1), encoding="utf-8")
+            jobs = asset_jobs(plan)
         except (OSError, ValueError) as exc:  # JSONDecodeError is a ValueError
             self._say(f"'{name}': {STUDIO}'s asset plan ({PLAN}) couldn't be read ({exc}); it makes the assets in "
                       "Blender instead.")
@@ -279,7 +297,7 @@ class GameBuild:
             log_activity(project.root, f"openclaw_{stage.key}", True, answer[:500])
             self._say(f"'{name}' stage {i}/{total}, {stage.title}, is done.\n{_short(answer)}")
             if stage.key == "assets":
-                fill["made"] = self._make_assets(project, name, progress, i / (total + 1), cancel)
+                fill["made"] = self._make_assets(project, name, answer, progress, i / (total + 1), cancel)
         if _saved(project.root) == before:
             log_activity(project.root, "openclaw_build", False, "no files saved")
             self._say(f"'{name}' wasn't made: {STUDIO} finished the stages without saving any game files, so it's "
