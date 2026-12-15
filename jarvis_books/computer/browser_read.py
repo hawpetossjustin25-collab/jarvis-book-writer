@@ -11,7 +11,7 @@ import logging
 import sys
 import threading
 from typing import Callable, Optional
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urljoin, urlparse
 
 from jarvis_books.computer.web import BROWSER_UA, NotFound, _bing_target, _public
 
@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 LOAD_TIMEOUT_MS = 30_000
 SETTLE_MS = 6_000  # longest wait for the page's own requests to finish after it loads
 MAX_TEXT = 15_000
+MAX_HOPS = 5  # redirects followed for one request
 SEARCH_URL = "https://www.bing.com/search?q={q}&setlang=en&cc=US&adlt=strict"
 _RESULTS_JS = """() => [...document.querySelectorAll('li.b_algo')].map(li => {
   const a = li.querySelector('h2 a'); const p = li.querySelector('p');
@@ -87,6 +88,36 @@ class BrowserReader:
                 hosts[u.hostname] = False
         return hosts[u.hostname]
 
+    def _guard(self, route, hosts: dict, hops: list) -> None:
+        """Checks every request and every redirect it gets. Playwright doesn't route redirect hops, so they are
+        fetched here one at a time: a page's redirect is handed back (in `hops`) for the page to open after its
+        check, and a picture's or script's is followed here."""
+        from playwright.sync_api import Error as PlaywrightError
+        request = route.request
+        url = request.url
+        if not self._allowed(url, hosts):
+            route.abort()
+            return
+        for _ in range(MAX_HOPS + 1):
+            try:
+                response = route.fetch(url=url, max_redirects=0)
+            except PlaywrightError:
+                route.abort()
+                return
+            target = response.headers.get("location")
+            if not (300 <= response.status < 400 and target):
+                route.fulfill(response=response)
+                return
+            url = urljoin(url, target)
+            if not self._allowed(url, hosts):
+                route.abort()
+                return
+            if request.is_navigation_request() and request.frame.parent_frame is None:
+                hops.append(url)
+                route.fulfill(status=200, content_type="text/html", body="")  # an empty stop, not an error page
+                return
+        route.abort()
+
     def _with_page(self, url: str, use):
         why = self.unavailable()
         if why:
@@ -100,17 +131,20 @@ class BrowserReader:
                         context = browser.new_context(user_agent=BROWSER_UA, locale="en-US",
                                                       viewport={"width": 1280, "height": 900})
                         hosts: dict = {}
-                        context.route("**/*", lambda route: route.continue_() if self._allowed(route.request.url, hosts)
-                                      else route.abort())
+                        hops: list = []
+                        context.route("**/*", lambda route: self._guard(route, hosts, hops))
                         page = context.new_page()
                         page.set_default_timeout(self.load_timeout_ms)
-                        response = page.goto(url, wait_until="domcontentloaded")
+                        response = self._open(page, url, hops)
                         try:
                             page.wait_for_load_state("networkidle", timeout=self.settle_ms)
                         except PlaywrightError:
                             pass  # pages that keep loading (ads, live updates) are read as they are
                         if response is not None and response.status in (404, 410):
                             raise NotFound(f"not found: {url}")
+                        if response is not None and response.status >= 400:
+                            host = urlparse(url).hostname
+                            raise BrowserError(f"{host} answered {response.status} in the browser too")
                         if not self._allowed(page.url, hosts):
                             raise BrowserError("the page moved to an address that isn't on the internet")
                         return use(page)
@@ -122,6 +156,17 @@ class BrowserReader:
                 first = (str(exc).strip().splitlines() or ["the browser stopped"])[0][:200]
                 log.info("browser read of %s failed: %s", urlparse(url).hostname, first)
                 raise BrowserError(f"the browser couldn't open {urlparse(url).hostname}: {first}") from None
+
+    @staticmethod
+    def _open(page, url: str, hops: list):
+        """Opens the page, following its (already checked) redirects."""
+        for _ in range(MAX_HOPS + 1):
+            hops.clear()
+            response = page.goto(url, wait_until="domcontentloaded")
+            if not hops:
+                return response
+            url = hops[-1]
+        raise BrowserError("the page redirected too many times")
 
     @staticmethod
     def _text(page, max_chars: int) -> dict:
