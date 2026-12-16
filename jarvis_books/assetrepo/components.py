@@ -471,12 +471,16 @@ class ComponentEngine:
         path = Path(path)
         if not path.is_file():
             raise ComponentError(f"{path} isn't a file")
-        if path.stat().st_size > MAX_FILE_BYTES:
-            return {"file": str(path), "skipped": "too big to take apart here"}
-        data = path.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
         source = source or str(project or path.parent)
         rel = path.relative_to(project).as_posix() if project and path.is_relative_to(project) else path.name
+        if path.stat().st_size > MAX_FILE_BYTES:
+            with path.open("rb") as fh:
+                big = hashlib.file_digest(fh, "sha256").hexdigest()
+            if not self._scanned(source, rel, big):  # recorded, so the background line doesn't take it again
+                self._mark(source, rel, big, 0, "skipped", "too big to take apart here")
+            return {"file": rel, "skipped": "too big to take apart here"}
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
         if not force and self._scanned(source, rel, digest):
             return {"file": rel, "already_scanned": True, "found": []}
         classes = getattr(self, "_classes", None) if project else None
