@@ -139,9 +139,18 @@ def find_game(games_folder: Path, text: str = "") -> Path:
 
 
 # ---- checking the game ---------------------------------------------------------------------------------------------
+# One Godot test run at a time across Jarvis (a takeover and the game slots share the 2-core laptop).
+TEST_LOCK = threading.Lock()
+
+
 def run_game_tests(godot: Optional[str], game: Path, timeout: int = TEST_TIMEOUT_S) -> dict:
     """Imports the game and runs its whole test suite headless in Godot. ok needs at least one test run, none failed,
     exit code 0 and no script errors. setup is set when it can't be checked at all (no Godot)."""
+    with TEST_LOCK:
+        return _run_game_tests(godot, game, timeout)
+
+
+def _run_game_tests(godot: Optional[str], game: Path, timeout: int) -> dict:
     from jarvis_books.studio_apps.godot import GodotControl, GodotError
 
     if not godot:
@@ -235,6 +244,12 @@ class GameGit:
             return False
         r = self._git("status", "--porcelain", "--", self.scope)
         return r.returncode == 0 and not r.stdout.strip()
+
+    def tag(self, name: str, commit: str) -> bool:
+        """A local tag (never pushed), moved if it already exists."""
+        if not self.available or not commit:
+            return False
+        return self._git("tag", "-f", name, commit).returncode == 0
 
     def undo_to(self, commit: str) -> bool:
         """Throws away everything changed since `commit` (only ever a commit this job made or started from)."""

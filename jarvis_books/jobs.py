@@ -37,6 +37,8 @@ JobListener = Callable[[Job], None]
 UPGRADE_KINDS = frozenset({"upgrade"})
 # A game takeover runs for days; it gets its own line too, so it never holds a slot other jobs need.
 LONG_KINDS = frozenset({"openclaw_takeover"})
+# The five game slots never finish (they keep improving games until cancelled), so they have a line of their own.
+SLOT_KINDS = frozenset({"game_slots"})
 
 
 class JobManager:
@@ -45,6 +47,7 @@ class JobManager:
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="jarvis-job")
         self._suite_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-suite-job")
         self._long_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-long-job")
+        self._slot_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-slot-job")
         self._jobs: dict[str, Job] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._futures: dict[str, Future] = {}
@@ -109,7 +112,7 @@ class JobManager:
             self._update(job, status="done", progress=1.0, message=job.message or "done")
 
         pool = (self._suite_pool if kind in UPGRADE_KINDS else self._long_pool if kind in LONG_KINDS
-                else self._pool)
+                else self._slot_pool if kind in SLOT_KINDS else self._pool)
         self._futures[job.id] = pool.submit(run)
         return job
 
@@ -142,3 +145,4 @@ class JobManager:
         self._pool.shutdown(wait=wait, cancel_futures=True)
         self._suite_pool.shutdown(wait=wait, cancel_futures=True)
         self._long_pool.shutdown(wait=wait, cancel_futures=True)
+        self._slot_pool.shutdown(wait=wait, cancel_futures=True)

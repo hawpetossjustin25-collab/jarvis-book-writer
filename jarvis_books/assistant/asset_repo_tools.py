@@ -1,0 +1,269 @@
+"""Jarvis's tools for the asset repository, the asset factory and the five game slots (mixed into the ToolBox).
+They don't start with openclaw_, so Zubzero sees them through the bridge too and can manage the slots and assets."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from jarvis_books.openclaw import NAME as STUDIO
+
+S = {"type": "STRING"}
+I = {"type": "INTEGER"}
+B = {"type": "BOOLEAN"}
+SLOT_ACTIONS = ("pause", "resume", "release")
+SLOT_JOB = f"{STUDIO} works on the game slots"
+SLOT_KIND = "game_slots"
+ASSET_WORDS = ("asset", "assets", "model", "models", "texture", "picture", "repository", "library", "factory", "3d")
+SLOT_WORDS = ("slot", "slots", "five games", "5 games", "keep working", "keep improving", "continuous", "zubzero",
+              "subzero", "stable", "version")
+
+
+def _decl(name: str, description: str, props: Optional[dict] = None, required: Optional[list[str]] = None) -> dict:
+    params: dict = {"type": "OBJECT", "properties": props or {}}
+    if required:
+        params["required"] = required
+    return {"name": name, "description": description, "parameters": params}
+
+
+ASSET_REPO_DECLARATIONS = [
+    _decl("asset_repo_search", "Search Zubzero Games' asset repository (every game's models, pictures, sounds and "
+          "scenes, kept once). text: words to look for; kind: 3d, image, audio, scene, shader, material or doc; "
+          "releasable_only: only assets whose licence lets them ship in a game Justin sells.",
+          {"text": S, "kind": S, "category": S, "releasable_only": B}),
+    _decl("asset_repo_info", "Everything about one repository asset: licence, versions, checks, which games use it "
+          "and what was made from it.", {"asset_id": S}, ["asset_id"]),
+    _decl("asset_repo_add", "Put a file into the asset repository as a new asset (copied, never moved). license: "
+          "original (made here), cc0, cc-by or public-domain; anything else or nothing is marked "
+          "license_review_required and can't ship. The exact same file already there comes back as that asset.",
+          {"path": S, "name": S, "category": S, "description": S, "tags": S, "license": S, "source_url": S,
+           "generator": S, "prompt": S, "parent": S}, ["path", "name"]),
+    _decl("asset_repo_version", "Save a changed file as an asset's next version (every earlier version is kept). "
+          "major: a new design rather than an improvement.", {"asset_id": S, "path": S, "note": S, "major": B},
+          ["asset_id", "path"]),
+    _decl("asset_repo_use", "Copy a repository asset into a game (assets/library/<id>/ in its Godot project) and "
+          "record it. release: only allow assets that may ship.", {"asset_id": S, "game": S, "release": B},
+          ["asset_id", "game"]),
+    _decl("asset_repo_request", "Ask the asset factory for an asset a game needs. It reuses an approved repository "
+          "asset that fits, otherwise makes one with the free picture and 3D makers, checks it and puts it in the "
+          "game. kind: 3d, image, texture or sky. Write a detailed description (shape, materials, colours, wear, size "
+          "in metres).", {"game": S, "description": S, "kind": S, "category": S}, ["description"]),
+    _decl("asset_repo_status", "The asset repository at a glance: how many assets of each kind, how many need a "
+          "licence check or failed their check, and the asset factory's requests."),
+    _decl("game_slots_status", "The five game slots: which game is in each, paused or working, its development and "
+          "stable versions, its queued tasks, its last test result and what it did last; games waiting for a slot."),
+    _decl("game_slot_assign", f"Put a game in one of the five game slots (slot 1-5, or the first free one; with all "
+          f"full it waits for one). From then on {STUDIO} keeps improving it by itself, visit after visit, for as "
+          "long as Jarvis runs: queued tasks first, otherwise world, assets, gameplay, bugs and speed, and release "
+          "readiness in turn. A change is kept only when every test passes, otherwise it's undone and tried again. "
+          "Never pushed to GitHub. game: the game's name or folder.", {"game": S, "slot": I}, ["game"]),
+    _decl("game_slot_control", "Pause, resume or release (empty, keeping its history) a game slot.",
+          {"slot": I, "action": {"type": "STRING", "enum": list(SLOT_ACTIONS)}}, ["slot", "action"]),
+    _decl("game_slot_task", "Queue a task for a game slot (first: put it at the front).",
+          {"slot": I, "task": S, "first": B}, ["slot", "task"]),
+    _decl("game_slot_promote", "Make a slot's latest development version that passed every test its stable version "
+          "(a local git tag). The stable version never changes by itself.", {"slot": I}, ["slot"]),
+]
+ASSET_REPO_TOOLS = tuple(d["name"] for d in ASSET_REPO_DECLARATIONS)
+
+
+class AssetRepoTools:
+    """Mixed into ToolBox. Needs `self.insaneprime` (the StudioHub) and `self.openclaw` for the slots."""
+
+    _asset_repo = None
+    _game_slots = None
+
+    # ---- shared pieces
+    def asset_repo(self):
+        from jarvis_books.assetrepo import AssetRepository
+        hub = self._hub()
+        if self._asset_repo is None:
+            self._asset_repo = AssetRepository(hub.home)
+        return self._asset_repo
+
+    def game_slots(self):
+        from jarvis_books.openclaw.slots import GameSlots
+        hub = self._hub()
+        if self._game_slots is None:
+            self._game_slots = GameSlots(hub.home / "game_slots")
+        return self._game_slots
+
+    def _hub(self):
+        from jarvis_books.errors import NotFound
+        hub = getattr(self, "insaneprime", None)
+        if hub is None:
+            raise NotFound("InsanePrime isn't part of this Jarvis")
+        return hub
+
+    def _game_folder(self, game: str) -> Optional[Path]:
+        from jarvis_books.openclaw.takeover import TakeoverError, find_game
+        if not (game or "").strip():
+            return None
+        try:
+            return find_game(self._hub().projects_folder(), game)
+        except TakeoverError:
+            return None
+
+    def _need_game(self, game: str) -> Path:
+        from jarvis_books.assetrepo import AssetRepoError
+        folder = self._game_folder(game)
+        if folder is None:
+            raise AssetRepoError(f"there's no game called or at {game!r}")
+        return folder
+
+    def _repo_call(self, fn, *args, **kw) -> dict:
+        from jarvis_books.assetrepo import AssetRepoError
+        from jarvis_books.openclaw.slots import SlotError
+        try:
+            return fn(*args, **kw)
+        except (AssetRepoError, SlotError, OSError, ValueError) as exc:
+            return {"error": str(exc)}
+
+    # ---- asset repository
+    def _t_asset_repo_search(self, text: str = "", kind: str = "", category: str = "",
+                             releasable_only: bool = False) -> dict:
+        found = self.asset_repo().search(text, kind, category, bool(releasable_only))
+        keep = ("id", "name", "kind", "category", "version", "license", "validation", "releasable", "tags", "file")
+        return {"assets": [{k: a.get(k) for k in keep} for a in found], "count": len(found)}
+
+    def _t_asset_repo_info(self, asset_id: str) -> dict:
+        return self._repo_call(self.asset_repo().info, asset_id.strip())
+
+    def _t_asset_repo_add(self, path: str, name: str, category: str = "", description: str = "", tags: str = "",
+                          license: str = "", source_url: str = "", generator: str = "", prompt: str = "",
+                          parent: str = "") -> dict:
+        from jarvis_books.assetrepo.factory import check_file
+        repo = self.asset_repo()
+
+        def add():
+            out = repo.add(Path(path).expanduser(), name, category, description, tags, license, source_url,
+                           creator="Jarvis", generator=generator, prompt=prompt, parent=parent)
+            if out.get("added"):
+                out["check"] = repo.validate(out["asset_id"], check_file)
+            return out
+        return self._repo_call(add)
+
+    def _t_asset_repo_version(self, asset_id: str, path: str, note: str = "", major: bool = False) -> dict:
+        from jarvis_books.assetrepo.factory import check_file
+        repo = self.asset_repo()
+
+        def version():
+            out = repo.add_version(asset_id.strip(), Path(path).expanduser(), note, bool(major))
+            if out.get("versioned"):
+                out["check"] = repo.validate(out["asset_id"], check_file)
+            return out
+        return self._repo_call(version)
+
+    def _t_asset_repo_use(self, asset_id: str, game: str, release: bool = False) -> dict:
+        return self._repo_call(lambda: self.asset_repo().use(asset_id.strip(), self._need_game(game), bool(release),
+                                                             requester="Jarvis"))
+
+    def _t_asset_repo_request(self, description: str, game: str = "", kind: str = "3d", category: str = "") -> dict:
+        def request():
+            folder = self._need_game(game) if (game or "").strip() else None
+            out = self.asset_repo().request(str(folder) if folder else "", description, kind or "3d", category,
+                                            requester=STUDIO)
+            out["say"] = ("The asset factory has it in line. It fills one request between game-slot visits while the "
+                          "slots are running" + ("" if self.game_slots().running else
+                                                 "; put a game in a slot (game_slot_assign) to start it") + ".")
+            return out
+        return self._repo_call(request)
+
+    def _t_asset_repo_status(self) -> dict:
+        repo = self.asset_repo()
+        keep = ("id", "game", "description", "kind", "status", "asset_id", "error", "tries")
+        return {**repo.count(), "requests": [{k: r.get(k) for k in keep} for r in repo.requests(limit=15)],
+                "folder": str(repo.root)}
+
+    # ---- game slots
+    def _t_game_slots_status(self) -> dict:
+        out = self.game_slots().status()
+        out["job_running"] = bool(self._slot_job())
+        return out
+
+    def _t_game_slot_assign(self, game: str, slot: Optional[int] = None) -> dict:
+        def assign():
+            folder = self._need_game_slot(game)
+            out = self.game_slots().assign(folder, slot or None)
+            started = self.start_game_slots()
+            if out.get("waiting"):
+                out["say"] = f"Every slot is full, so {out['game']} is number {out['place']} in line for the next one."
+            else:
+                why = self._slot_busy(folder)
+                out["say"] = (f"{out['game']} is in slot {out['slot']}. {STUDIO} keeps improving it by itself, "
+                              "keeping only changes that pass every test" +
+                              (f"; it starts once {why}" if why else "") + ".")
+            out["job"] = started
+            return out
+        return self._repo_call(assign)
+
+    def _need_game_slot(self, game: str) -> Path:
+        from jarvis_books.openclaw.slots import SlotError
+        folder = self._game_folder(game)
+        if folder is None:
+            raise SlotError(f"there's no game called or at {game!r}")
+        return folder
+
+    def _t_game_slot_control(self, slot: int, action: str) -> dict:
+        slots = self.game_slots()
+        if action not in SLOT_ACTIONS:
+            return {"error": f"action must be one of: {', '.join(SLOT_ACTIONS)}"}
+        if action == "release":
+            return self._repo_call(slots.release, slot)
+        out = self._repo_call(slots.pause, slot, action == "pause")
+        if action == "resume" and "error" not in out:
+            out["job"] = self.start_game_slots()
+        return out
+
+    def _t_game_slot_task(self, slot: int, task: str, first: bool = False) -> dict:
+        return self._repo_call(self.game_slots().add_task, slot, task, bool(first))
+
+    def _t_game_slot_promote(self, slot: int) -> dict:
+        return self._repo_call(self.game_slots().promote, slot)
+
+    # ---- the never-ending slot job
+    def _slot_job(self):
+        return next((j for j in self.jobs.active() if j.kind == SLOT_KIND), None)
+
+    def _slot_busy(self, game: Path) -> str:
+        """Why a slot must wait before touching its game: a takeover of the same game is still going."""
+        from jarvis_books.openclaw.takeover import TakeoverStore
+        state = TakeoverStore(self._hub().home / "openclaw_takeovers").load(Path(game))
+        if state and state.get("phase") in ("steps", "refine"):
+            return f"{STUDIO}'s takeover of {state.get('name')} is finished"
+        return ""
+
+    def _slot_runner(self):
+        from jarvis_books.assetrepo.factory import AssetFactory
+        from jarvis_books.openclaw.slots import SlotRunner
+        from jarvis_books.openclaw.takeover import run_game_tests
+        hub = self._hub()
+        notify = self.openclaw_notify or None
+        kit = self._studio().assets()
+        factory = AssetFactory(self.asset_repo(), kit, self._game_folder, notify=notify)
+        return SlotRunner(self.game_slots(), self._openclaw(), lambda game: run_game_tests(hub.app_path("godot"), game),
+                          notify, factory=factory, busy=self._slot_busy)
+
+    def start_game_slots(self) -> dict:
+        """Starts the slot job unless it's already going (or there's no Zubzero to do the work)."""
+        running = self._slot_job()
+        if running:
+            return {"job_id": running.id, "already": True}
+        openclaw = getattr(self, "openclaw", None)
+        if openclaw is None:
+            return {"error": f"{STUDIO} isn't part of this Jarvis"}
+        why = openclaw.unavailable()
+        if why:
+            return {"error": why}
+        runner, jobs = self._slot_runner(), self.jobs
+        job = jobs.submit(SLOT_KIND, SLOT_JOB, lambda progress, cancel: runner.run(progress, cancel,
+                                                                                    lambda: jobs.closing))
+        return {"job_id": job.id, "started": True}
+
+    def resume_game_slots(self) -> Optional[dict]:
+        """At start-up: carries on the slots if they were running when Jarvis closed (Justin already said yes)."""
+        if getattr(self, "openclaw", None) is None or getattr(self, "insaneprime", None) is None:
+            return None
+        slots = self.game_slots()
+        if not slots.running or not slots.active():
+            return None
+        return self.start_game_slots()

@@ -77,6 +77,12 @@ TOOL_LEVELS = MappingProxyType({
     "million_limits": SAFE,
     "openclaw_status": READ, "openclaw_task": SYSTEM, "openclaw_make_game": SYSTEM,
     "openclaw_take_over_game": SYSTEM,
+    # the asset repository only keeps copies (never overwrites); putting something in a game changes the game; the
+    # slots run Zubzero on a game by themselves, so starting them is System
+    "asset_repo_search": READ, "asset_repo_info": READ, "asset_repo_status": READ, "asset_repo_add": CHANGE,
+    "asset_repo_version": CHANGE, "asset_repo_use": CHANGE, "asset_repo_request": SAFE,
+    "game_slots_status": READ, "game_slot_assign": SYSTEM, "game_slot_control": CHANGE, "game_slot_task": SAFE,
+    "game_slot_promote": CHANGE,
     "steam_status": READ, "steam_setup": CHANGE, "steam_install": SYSTEM, "steam_signin": SYSTEM,
     "steam_upload": OUTSIDE, "openclaw_setup": SYSTEM,
     "brain_lab_status": READ, "brain_lab_switch": SAFE, "brain_lab_round": SAFE, "drop_research": CHANGE,

@@ -699,12 +699,17 @@ class Studio:
             log.exception("Collective worker start failed")
 
     def _start_openclaw(self) -> None:
-        """Starts OpenClaw, then carries on any game takeover that was running when Jarvis closed."""
+        """Starts OpenClaw, then carries on any game takeover and the game slots that were running when Jarvis
+        closed."""
         self.openclaw.autostart()
         try:
             self.tools.resume_takeovers()
         except Exception:
             log.exception("resuming game takeovers failed")
+        try:
+            self.tools.resume_game_slots()
+        except Exception:
+            log.exception("resuming the game slots failed")
 
     def _stop_openclaw(self) -> None:
         try:

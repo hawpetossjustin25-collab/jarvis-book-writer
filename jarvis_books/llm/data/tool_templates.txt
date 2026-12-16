@@ -858,6 +858,18 @@ openclaw_make_game | [make|build|create] me a [new|small|] game about {idea:idea
 openclaw_take_over_game | [have|let] [zubzero|openclaw] [pick up|take over|finish] [the game|work on] {game:title}
 openclaw_take_over_game | [pick up|take over|finish] [the|my] game {game:title} [with zubzero|with openclaw|from the handoff|]
 openclaw_task | hand [this|it|that] [off|] to openclaw [and|] {task:instructions}
+# ---- asset repository and game slots
+asset_repo_search | [find|search for|look for] {text:text} in the asset [repository|library]
+asset_repo_search | do we have [a|an|any] {text:text} [asset|model|texture] [already|]
+asset_repo_status | [how is|check on|what's in] the asset [repository|library|factory]
+asset_repo_request | [have the asset factory make|ask the asset factory for] {description:text} for {game:title}
+game_slots_status | [how are|check on|what are] the game slots [doing|]
+game_slot_assign | put {game:title} in [a|the next] game slot
+game_slot_assign | [have zubzero|let zubzero] keep [improving|working on] {game:title}
+game_slot_task | [have|tell] slot {slot:n} [to|] {task:instructions}
+game_slot_control | pause [game|] slot {slot:n} | {"action": "pause"}
+game_slot_control | resume [game|] slot {slot:n} | {"action": "resume"}
+game_slot_promote | make slot {slot:n} [stable|the stable version]
 openclaw_setup | install openclaw [agent|] | {"action": "install"}
 openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
 openclaw_setup | [stop|shut down] openclaw [agent|] | {"action": "stop"}

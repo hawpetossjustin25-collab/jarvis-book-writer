@@ -369,6 +369,29 @@ undone with git. Progress is saved after every turn in `JarvisBooks\openclaw_tak
 stays unfinished and `Studio._start_openclaw` starts it again (`resume_takeovers`); only cancelling ends it. Commits
 go in the game's own repository and are never pushed. Tests: tests/test_openclaw_takeover.py (real Godot runs).
 
+## Asset repository and the five game slots
+
+`jarvis_books/assetrepo/`: one asset repository for every game (`JarvisBooks\asset_repository`): SQLite catalog
+(`catalog.db`, WAL, FTS5 search) with the files on disk (`files/<id>/<version>/`) and a JSON manifest per asset
+(`manifests/`), so `rebuild()` brings back a lost catalog. Permanent ids (`ZG-3D-WEAPONS-000001`), every version kept
+(restore makes a new one), sha256 exact duplicates refused, look-alikes flagged. Licences are never guessed:
+anything but original, cc0, cc-by or public-domain is `license_review_required`, and release use (`use(...,
+release=True)`) refuses it and failed checks. `use()` copies into `assets/library/<id>/` of the game and records it in
+`library.json`. Requests queue in the catalog; `factory.py` `AssetFactory.tick()` fills one: reuses an approved asset
+that fits, otherwise the free makers (`AssetKit.image`/`model`), checks it (`quality/assets.py`), stores it as
+original and puts it in the game; 3 real tries, waiting for uninstalled makers doesn't count.
+Tools `asset_repo_*` (`assistant/asset_repo_tools.py`).
+
+`openclaw/slots.py`: five game slots (`JarvisBooks\game_slots\slots.json`). `game_slot_assign` (System) puts a game in
+a slot and starts the never-ending `game_slots` job (its own pool in `jobs.py`): `SlotRunner` visits each unpaused slot
+in turn (queued task first, otherwise world, assets, gameplay, quality, builds), runs the game's tests, gives 3 fix
+turns, keeps the change (local commit, next development version) only when every test passes, otherwise undoes it with
+git and keeps the task first; a game whose tests fail even undone gets a repair task. The asset factory fills one
+request between visits. A game under an unfinished takeover waits. `game_slot_promote` sets the stable version (local
+tag `stable-<version>`); it never moves by itself. `run_game_tests` holds `TEST_LOCK` (one Godot run at a time). When
+Jarvis closes the slots stay marked running and `Studio._start_openclaw` resumes them (`resume_game_slots`);
+cancelling the job stops them. Never pushed. Tests: tests/test_asset_repo.py, tests/test_game_slots.py.
+
 ## Free pictures and 3D assets
 
 `jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into
