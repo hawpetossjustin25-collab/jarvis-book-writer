@@ -1,5 +1,5 @@
-# Placeholder player: a capsule you walk with WASD or an Xbox controller's left stick, turn with the right stick and
-# jump with Space or A. Replace the mesh with your own model.
+# Placeholder player: a capsule you walk with WASD or an Xbox controller's left stick, turn with the arrow keys or
+# the right stick and jump with Space or A. Replace the mesh with your own model.
 extends CharacterBody3D
 
 @export var speed := 5.0
@@ -30,7 +30,7 @@ func _physics_process(delta: float) -> void:
 	if camera != null:
 		camera.rotation.x = clampf(camera.rotation.x - look.y * look_speed * delta, -1.2, 0.4)
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var direction := (transform.basis * Vector3(input.x, 0.0, input.y)).normalized()
+	var direction := transform.basis * Vector3(input.x, 0.0, input.y)  # a light stick tilt walks slowly
 	if direction != Vector3.ZERO:
 		velocity.x = direction.x * speed
 		velocity.z = direction.z * speed

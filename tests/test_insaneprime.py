@@ -669,6 +669,9 @@ func _initialize() -> void:
 \ta.button_index = JOY_BUTTON_A
 \ta.pressed = true
 \thits["jump"] = a.is_action("jump")
+\tvar arrow := InputEventKey.new()
+\tarrow.physical_keycode = KEY_LEFT
+\thits["arrow_left"] = arrow.is_action("look_left")
 \tvar main = load("res://scenes/main.tscn").instantiate()
 \troot.add_child(main)
 \t_hits = hits
@@ -686,7 +689,12 @@ func _process(_delta: float) -> bool:  # the first frame: the game is in the tre
 \tInput.action_press("look_up")
 \tplayer._physics_process(0.1)
 \tInput.action_release("look_up")
-\tprint("PAD:", JSON.stringify({"hits": hits, "turned": player.rotation.y - yaw, "tilted": camera.rotation.x - pitch}))
+\tInput.action_press("move_forward", 0.5)
+\tplayer._physics_process(0.016)
+\tInput.action_release("move_forward")
+\tvar half_tilt := Vector2(player.velocity.x, player.velocity.z).length()
+\tprint("PAD:", JSON.stringify({"hits": hits, "turned": player.rotation.y - yaw, "tilted": camera.rotation.x - pitch,
+\t\t\t"half_tilt": half_tilt, "speed": player.speed}))
 \treturn true
 """
 
@@ -701,9 +709,11 @@ def test_the_starter_game_plays_with_an_xbox_controller(tmp_path):
     lines = [ln.split("PAD:", 1)[1] for ln in proc.stdout.splitlines() if ln.startswith("PAD:")]
     assert lines, proc.stdout + proc.stderr
     res = json.loads(lines[-1])
-    assert all(res["hits"].values()) and len(res["hits"]) == 5, res
+    assert all(res["hits"].values()) and len(res["hits"]) == 6, res
     assert res["turned"] == pytest.approx(-0.25, abs=0.01), res  # look_speed 2.5 rad/s for 0.1 s
     assert res["tilted"] == pytest.approx(0.25, abs=0.01), res
+    # half a stick walks slower: past the 0.2 deadzone, 0.5 is (0.5 - 0.2) / 0.8 of full speed
+    assert res["half_tilt"] == pytest.approx(res["speed"] * 0.375, rel=0.02), res
 
 
 def test_the_tab_keeps_the_draft_on_screen_shows_chat_games_and_launch_errors(qapp, hub, apps, tmp_path):
