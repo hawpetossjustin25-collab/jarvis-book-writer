@@ -76,6 +76,7 @@ TOOL_LEVELS = MappingProxyType({
     "million_ledger": READ, "million_leaderboard": READ, "million_how": READ, "million_imports": READ, "million_learn": SAFE, "million_idea": SAFE, "million_round": SAFE,
     "million_limits": SAFE,
     "openclaw_status": READ, "openclaw_task": SYSTEM, "openclaw_make_game": SYSTEM,
+    "openclaw_take_over_game": SYSTEM,
     "steam_status": READ, "steam_setup": CHANGE, "steam_install": SYSTEM, "steam_signin": SYSTEM,
     "steam_upload": OUTSIDE, "openclaw_setup": SYSTEM,
     "brain_lab_status": READ, "brain_lab_switch": SAFE, "brain_lab_round": SAFE, "drop_research": CHANGE,

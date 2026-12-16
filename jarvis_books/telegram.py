@@ -205,6 +205,7 @@ class TelegramBridge:
         self.openclaw = None  # OpenClawManager, set by the Studio: "OpenClaw ..." messages go to OpenClaw
         self.openclaw_thread: Optional[threading.Thread] = None
         self.make_game: Optional[Callable[[str], dict]] = None  # starts openclaw_make_game, set by the Studio
+        self.take_over: Optional[Callable[[str], dict]] = None  # starts openclaw_take_over_game (Studio)
         self.load_key, self.api_factory, self.clock = load_key, api_factory, clock
         self.edit_every_s, self.poll_s = edit_every_s, poll_s
         self.bot_name: Optional[str] = None
@@ -396,8 +397,11 @@ class TelegramBridge:
             self._openclaw_record(api.send_message(chat_id, f"[{RELAY_NAMES[OPENCLAW]}] {why}"))
             return
         from jarvis_books.openclaw.games import is_new_game
-        if self.make_game is not None and is_new_game(text):  # built in stages, each stage reported here
-            r = self.make_game(text)
+        from jarvis_books.openclaw.takeover import wants_takeover
+        start = (self.make_game if self.make_game is not None and is_new_game(text)  # built in stages
+                 else self.take_over if self.take_over is not None and wants_takeover(text) else None)
+        if start is not None:  # a long job; each stage is reported here
+            r = start(text)
             if r.get("needs_approval") and (self._openclaw_ask or (None,))[0] == r.get("request_id"):
                 return  # the question with its Yes/No buttons is already on Telegram
             say = (f"I'll start once you say yes to: {r['asking']}" if r.get("needs_approval")

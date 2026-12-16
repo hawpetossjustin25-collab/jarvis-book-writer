@@ -17,7 +17,8 @@ RELAY_NOTE = ("From now on the author is talking to Agent S. Pass everything the
               "to='jarvis'.")
 OPENCLAW_NOTE = (f"From now on the author is talking to {STUDIO} (the OpenClaw agent). Pass everything they say to openclaw_task word for "
                  "word, except a whole new game ('make me a racing game'), which goes to openclaw_make_game with "
-                 "their words as the idea; when they ask how it's going, read that job with job_status and read its answer aloud "
+                 "their words as the idea, and picking up a game someone started ('pick up the work on Starship "
+                 "Outbreak'), which goes to openclaw_take_over_game with their words as the game; when they ask how it's going, read that job with job_status and read its answer aloud "
                  f"starting with '{STUDIO}:'. When they ask for Jarvis again, call switch_assistant with to='jarvis'.")
 BACK_NOTE = "The author is talking to Jarvis again. Answer as Jarvis, as usual."
 NOTES = {"agent_s": RELAY_NOTE, "openclaw": OPENCLAW_NOTE}
@@ -191,8 +192,11 @@ class AgentSTools:
             return f"{STUDIO} isn't part of this Jarvis."
         from jarvis_books.openclaw.games import is_new_game
         from jarvis_books.openclaw.manager import OpenClawError
-        if is_new_game(text):  # a whole game is built in stages, as a job, not in one turn
-            r = self.call("openclaw_make_game", {"idea": text}, source=source)
+        from jarvis_books.openclaw.takeover import wants_takeover
+        start = (("openclaw_make_game", {"idea": text}) if is_new_game(text)  # built in stages, as a job
+                 else ("openclaw_take_over_game", {"game": text}) if wants_takeover(text) else None)
+        if start is not None:
+            r = self.call(*start, source=source)
             if r.get("needs_approval"):
                 return f"{STUDIO} wants to: {r['asking']}. Yes or no?"
             return f"{STUDIO}: " + (r.get("say") or r.get("error") or "Started.")

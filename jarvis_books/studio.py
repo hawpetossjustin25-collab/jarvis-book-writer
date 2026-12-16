@@ -229,6 +229,8 @@ class Studio:
                                     lambda: self.settings()["openclaw"] != "0")
         self.telegram.openclaw = self.openclaw
         self.telegram.make_game = lambda idea: self.tools.call("openclaw_make_game", {"idea": idea}, source=GATE_OPENCLAW)
+        self.telegram.take_over = lambda text: self.tools.call("openclaw_take_over_game", {"game": text},
+                                                               source=GATE_OPENCLAW)
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
         from jarvis_books.steam.steamcmd import SteamCmd
         self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
@@ -433,7 +435,7 @@ class Studio:
         if PHONE_AUTOSTART and self.settings()["phone"] != "0":
             self._start_phone()
         if OPENCLAW_AUTOSTART:
-            threading.Thread(target=self.openclaw.autostart, name="jarvis-openclaw", daemon=True).start()
+            threading.Thread(target=self._start_openclaw, name="jarvis-openclaw", daemon=True).start()
         try:
             self._start_local()
         except Exception:
@@ -693,6 +695,14 @@ class Studio:
             self.nexus_collective.start_local_worker()
         except Exception:
             log.exception("Collective worker start failed")
+
+    def _start_openclaw(self) -> None:
+        """Starts OpenClaw, then carries on any game takeover that was running when Jarvis closed."""
+        self.openclaw.autostart()
+        try:
+            self.tools.resume_takeovers()
+        except Exception:
+            log.exception("resuming game takeovers failed")
 
     def _stop_openclaw(self) -> None:
         try:

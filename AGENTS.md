@@ -356,6 +356,19 @@ the real cause and a different fix, every `STILL_FIXING_EVERY` rounds Justin is 
 Justin's coding rules are in the workspace AGENTS.md (`openclaw/guide.py` `WORKSPACE_GUIDE`), rewritten by `configure()`. A change to a game ("make the snails faster") stays one normal
 turn. Tests: tests/test_openclaw_games.py (one real Godot check).
 
+Taking over a started game (`openclaw/takeover.py`): "pick up the work" / "take over the game" (`wants_takeover`) in
+the laptop chat or on Telegram, or `openclaw_take_over_game` (System; `game` is a name, folder or sentence, empty picks
+the game whose `HANDOFF.md` changed last), runs `GameTakeover` as a job of kind `openclaw_takeover`, which has its own
+one-at-a-time line (`LONG_KINDS` in `jobs.py`). It reads the numbered items under the plan's "Next steps" heading
+(`plan_steps`, items marked "(done)" skipped) and gives Zubzero one step at a time in the session
+`takeover-<name>`. After every turn Jarvis runs the game's whole suite itself (`run_game_tests`: import, then
+`tests/test_runner.tscn` headless at 60 fps; ok needs a RESULT line with passes, 0 failed, exit 0 and no script
+errors). A step is done only when the answer's last line is STEP DONE and the suite passes; failures go back with no
+round limit. Then `refine_rounds` (default 10) refinement rounds; one still failing after `REFINE_FIXES` fixes is
+undone with git. Progress is saved after every turn in `JarvisBooks\openclaw_takeovers\*.json`; when Jarvis closes it
+stays unfinished and `Studio._start_openclaw` starts it again (`resume_takeovers`); only cancelling ends it. Commits
+go in the game's own repository and are never pushed. Tests: tests/test_openclaw_takeover.py (real Godot runs).
+
 ## Free pictures and 3D assets
 
 `jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into
