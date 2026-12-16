@@ -226,6 +226,12 @@ def _too_wide(root: Path, folder: Path) -> bool:
         return False
 
 
+def _neighbours(parent: Path, folder: Path) -> bool:
+    """Other Godot projects beside `folder` in `parent`: a repository there would roll them back with this game."""
+    mine = folder.resolve()
+    return any(d.resolve() != mine and (d / "project.godot").is_file() for d in parent.iterdir() if d.is_dir())
+
+
 class GameGit:
     """Commits in the game's own repository; never pushes, fetches or touches remotes."""
 
@@ -281,7 +287,8 @@ class GameGit:
         if shutil.which("git") is None:
             return False
         plan = plan_path(self.folder)  # the hand-off plan beside the Godot folder rolls back with the game
-        own = plan.parent if plan and not _too_wide(plan.parent, self.folder) else self.folder
+        shared = plan is None or _too_wide(plan.parent, self.folder) or _neighbours(plan.parent, self.folder)
+        own = self.folder if shared else plan.parent
         if self._run(["git", "init", "-q", str(own)], capture_output=True, text=True, timeout=120).returncode:
             return False
         self.root, self.scope = own, "."

@@ -589,6 +589,17 @@ def test_a_new_repository_includes_the_hand_off_plan_beside_the_godot_folder(tmp
 
 
 @needs_git
+def test_a_plan_shared_by_several_games_doesnt_put_them_in_one_repository(tmp_path):
+    for name in ("A", "B"):
+        (tmp_path / "Games" / name).mkdir(parents=True)
+        (tmp_path / "Games" / name / "project.godot").write_text("config_version=5\n")
+    (tmp_path / "Games" / "HANDOFF.md").write_text(HANDOFF)
+    git = GameGit(tmp_path / "Games" / "A")
+    assert git.init() and git.root == tmp_path / "Games" / "A"
+    assert not (tmp_path / "Games" / ".git").exists()
+
+
+@needs_git
 def test_undoing_to_a_commit_the_repository_doesnt_have_deletes_nothing(tmp_path):
     folder = tmp_path / "G"
     folder.mkdir()
