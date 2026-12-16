@@ -44,7 +44,7 @@ def test_a_new_film_is_a_godot_project_with_its_story_shots_and_tests(tmp_path):
     film = read_film(folder)
     assert film["title"] == "Night Shift" and film["form"] == "series" and film["episodes"] == []
     assert film["fps"] == 24 and film["resolution"] == [1280, 720]
-    assert shots(folder) == [{"scene": "res://shots/shot_001.tscn", "seconds": 4.0}]
+    assert shots(folder) == [{"scene": "res://shots/shot_001.tscn", "seconds": 4.0, "index": 1}]
     for rel in ("project.godot", "tests/test_runner.tscn", "tests/test_runner.gd", "story/outline.md",
                 "storyboard/boards.md", "assets/library", "renders", "tests/checks"):
         assert (folder / rel).exists(), rel
@@ -141,7 +141,7 @@ def test_render_film_renders_listed_shots_then_joins_them_and_stops_on_failure(t
         return {"ok": True, "file": str(out)}
     out = render_film("godot", "ffmpeg", folder, render=render, join=join)
     assert out["ok"] and [r[0] for r in rendered] == ["res://shots/shot_001.tscn", "res://shots/shot_002.tscn"]
-    assert rendered[0][2:] == (24, (1280, 720)) and joined == [(["shot_001.avi", "shot_002.avi"], "Joined.mp4")]
+    assert rendered[0][2:] == (24, (1280, 720)) and joined == [(["001_shot_001.avi", "002_shot_002.avi"], "Joined.mp4")]
     one = render_film("godot", "ffmpeg", folder, "shot_002", render=render, join=join)
     assert one["ok"] and "video" not in one and len(joined) == 1
     with pytest.raises(FilmError, match="isn't one of"):
@@ -149,6 +149,25 @@ def test_render_film_renders_listed_shots_then_joins_them_and_stops_on_failure(t
     bad = render_film("godot", "ffmpeg", folder, render=lambda *a, **k: {"ok": False, "scene": a[2], "error": "x"},
                       join=join)
     assert not bad["ok"] and bad["failed"] == 2 and "video" not in bad
+
+
+def test_a_reused_scene_renders_once_per_entry_and_a_missing_scene_stops_the_whole_film(tmp_path):
+    folder = create_film(tmp_path, "Reused")
+    film = read_film(folder)
+    film["shots"].append({"scene": "res://shots/shot_001.tscn", "seconds": 2})
+    (folder / "film.json").write_text(json.dumps(film))
+    rendered = []
+
+    def render(godot, project, scene, out, seconds, fps, size):
+        rendered.append((out.name, seconds))
+        return {"ok": True, "scene": scene, "file": str(out)}
+    out = render_film("godot", "ffmpeg", folder, render=render, join=lambda f, clips, o: {"ok": True, "file": str(o)})
+    assert out["ok"] and rendered == [("001_shot_001.avi", 4.0), ("002_shot_001.avi", 2.0)]
+    film["shots"].append({"scene": "res://shots/gone.tscn", "seconds": 3})
+    (folder / "film.json").write_text(json.dumps(film))
+    with pytest.raises(FilmError, match="scene is missing"):
+        render_film("godot", "ffmpeg", folder, render=render)
+    assert render_film("godot", "ffmpeg", folder, "shot_001", render=render)["ok"]
 
 
 def test_assemble_needs_ffmpeg_and_clips(tmp_path):

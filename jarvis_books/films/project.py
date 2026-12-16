@@ -193,9 +193,9 @@ def read_film(folder: Path) -> dict:
 
 
 def shots(folder: Path) -> list[dict]:
-    """The film's shots in order: scene (res:// path) and seconds, for the ones whose scene file exists."""
+    """The film's shots in order (scene res:// path, seconds, place in film.json) whose scene file exists."""
     out = []
-    for shot in read_film(folder).get("shots") or []:
+    for index, shot in enumerate(read_film(folder).get("shots") or [], 1):
         if not isinstance(shot, dict):
             continue
         scene = str(shot.get("scene") or "")
@@ -204,5 +204,5 @@ def shots(folder: Path) -> list[dict]:
         except (TypeError, ValueError):
             seconds = 0
         if scene.startswith("res://") and seconds > 0 and (Path(folder) / scene[6:]).is_file():
-            out.append({"scene": scene, "seconds": seconds})
+            out.append({"scene": scene, "seconds": seconds, "index": index})
     return out

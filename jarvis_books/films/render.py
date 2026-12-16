@@ -91,6 +91,9 @@ def render_film(godot: str, ffmpeg: Optional[str], project: Path, only: str = ""
         todo = [s for s in todo if s["scene"] == want]
         if not todo:
             raise FilmError(f"{only} isn't one of the film's shots in film.json")
+    elif len(todo) != len(film.get("shots") or []):
+        raise FilmError("film.json lists shots whose scene is missing or that have no seconds; fix them before "
+                        "rendering the whole film")
     if not todo:
         raise FilmError("film.json lists no shots with a scene and seconds")
     fps = int(film.get("fps") or FPS)
@@ -100,7 +103,7 @@ def render_film(godot: str, ffmpeg: Optional[str], project: Path, only: str = ""
     for shot in todo:
         if cancel and cancel():
             break
-        out = project / "renders" / f"{Path(shot['scene']).stem}.avi"
+        out = project / "renders" / f"{shot['index']:03d}_{Path(shot['scene']).stem}.avi"
         results.append(render(godot, project, shot["scene"], out, shot["seconds"], fps=fps, size=size))
     failed = [r for r in results if not r["ok"]]
     out = {"ok": not failed and len(results) == len(todo), "shots": results, "failed": len(failed)}
