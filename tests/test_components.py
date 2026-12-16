@@ -438,6 +438,11 @@ def test_scene_parts_and_meshes_combine_into_a_new_scene(engine, game, fake):
     part = (folder / "parts" / crate["id"] / "part.tscn").read_text()
     assert f'"res://components/{made["component_id"]}/parts/{crate["id"]}/deps/props/crate.gd"' in part
     assert out["autoloads_added"] == ["Bus"]
+    # an assembly used as a part of a bigger one keeps its parts' autoloads reachable
+    big = engine.compose_scene([{"component_id": made["component_id"], "position": [0, 0, 0]}], "Bigger yard", G)
+    bus = {d["name"]: d["detail"] for d in engine.get(big["component_id"])["needs"] if d["kind"] == "autoload"}
+    assert bus["Bus"] == f"res://parts/{made['component_id']}/parts/{crate['id']}/deps/core/bus.gd"
+    assert (engine.main_file(big["component_id"]).parent / bus["Bus"][len("res://"):]).is_file()
     assert f'Bus="*res://components/{made["component_id"]}/parts/{crate["id"]}/deps/core/bus.gd"' in \
         (other / "project.godot").read_text()
 
