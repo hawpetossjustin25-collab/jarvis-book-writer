@@ -1346,12 +1346,13 @@ class ComponentEngine:
 
     def _check_code(self, files: dict, base: str, actions, nodes, godot, run, instantiate: bool = True,
                     autoloads: Optional[dict] = None) -> dict:
-        text = files["module.gd"] if isinstance(files["module.gd"], str) else files["module.gd"].decode("utf-8")
-        risky = sorted(set(m.group(0) for m in RISKY.finditer(text)))
+        texts = {k: (v if isinstance(v, str) else v.decode("utf-8", "replace")) for k, v in files.items()
+                 if k.endswith(TEXT_FILES)}  # the module and every script or scene it brought along
+        risky = sorted({m.group(0) for t in texts.values() for m in RISKY.finditer(t)})
         if risky:
             return {"ok": False, "problems": ["not run: it uses calls that reach outside the game (" +
                                               ", ".join(risky) + "); Justin has to review it"], "report": None}
-        if gd.secrets_in(text):
+        if any(gd.secrets_in(t) for t in texts.values()):
             return {"ok": False, "problems": ["not run: it looks like it holds a key or password"], "report": None}
         box = self._sandbox(files, actions, autoloads)
         try:
@@ -1373,7 +1374,7 @@ class ComponentEngine:
         return {"ok": not problems, "problems": problems, "warnings": warnings, "report": report}
 
     def _check_scene(self, files: dict, main: str, godot, run, autoloads: Optional[dict] = None) -> dict:
-        texts = [v for k, v in files.items() if k.endswith(".gd")]
+        texts = [v for k, v in files.items() if k.endswith(TEXT_FILES)]
         for t in texts:
             t = t if isinstance(t, str) else t.decode("utf-8", "replace")
             risky = sorted(set(m.group(0) for m in RISKY.finditer(t)))
