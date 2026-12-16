@@ -255,6 +255,9 @@ def test_jarvis_makes_a_film_puts_it_in_a_film_slot_and_renders_it(box, tmp_path
     assert folder.parent.name == "AceBot Films" and out["job"].get("started") or out["job"].get("already")
     assert box._t_film_slots_status()["slots"][0]["game"] == "Night Shift"
     assert "error" in box._t_film_slot_new("Night Shift")
+    taken = box._t_film_slot_new("Second Act", slot=1)
+    assert "already has Night Shift" in taken["error"] and not (box.films_folder() / "Second Act").exists()
+    assert box._t_film_slot_new("Second Act", slot=2)["slot"] == 2
     assert box._t_film_slot_task(1, "write the opening scene")["place"] == 1
     assert box._t_film_slot_control(1, "pause")["paused"] and "error" in box._t_film_slot_control(1, "dance")
     assert box._film_folder("night shift") == folder.resolve() == box._film_folder(str(folder))

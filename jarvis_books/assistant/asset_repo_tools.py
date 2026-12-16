@@ -310,8 +310,12 @@ class AssetRepoTools:
     def _t_film_slot_new(self, title: str, form: str = "movie", idea: str = "", slot: Optional[int] = None) -> dict:
         def new():
             from jarvis_books.films import create_film
+            from jarvis_books.openclaw.slots import SlotError
+            slots = self.film_slots()
+            if slot and slots._slot(slot)["game"]:  # check before the folder exists, so a retry can use the title
+                raise SlotError(f"film slot {slot} already has {slots._slot(slot)['name']}; release it first")
             folder = create_film(self.films_folder(), title, form, idea)
-            out = self.film_slots().assign(folder, slot or None)
+            out = slots.assign(folder, slot or None)
             out.update(folder=str(folder), job=self.start_game_slots())
             if out.get("waiting"):
                 out["say"] = (f"{out['game']} is made, and every film slot is full, so it's number {out['place']} in "
