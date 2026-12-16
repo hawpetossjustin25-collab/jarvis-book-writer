@@ -37,6 +37,53 @@ MAX_RESULT_CHARS = 60_000
 DEFAULT_PROTOCOL = "2025-06-18"
 FIND_LIMIT, FIND_MAX = 8, 20
 HIDDEN_PREFIX = "openclaw_"  # OpenClaw never calls itself through Jarvis
+# Justin: client work and other people's code are never pushed to his GitHub, so OpenClaw uploads nothing to GitHub;
+# what goes there is up to Justin (or Devin, working for him)
+# any "push" (or "remote ... add/set-url") word after git in the same command counts, whatever options sit between,
+# so option values can't hide it; a commit message that mentions push is one quoted word and doesn't count. Words are
+# read one at a time (no regex backtracking on long commands)
+_GIT_EXE = re.compile(r"(^|[\\/])git(\.exe)?$", re.I)
+# grouping ( ) { } and `...` start a new command too, as in (git push) or $(git push)
+_SEPARATORS = set(";&|\n(){}`")
+_SHELL_WORD = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s;&|(){}`]+|[;&|\n(){}`]")
+_GH_UPLOAD = re.compile(r"\bgh(\.exe)?\s+(repo\s+(create|fork|sync|edit|rename|delete)|pr\s+(create|merge)|"
+                        r"release\s+(create|upload)|gist\s+create|api\b)")
+_GITHUB_HOSTS = re.compile(r"^https?://([^/]+\.)?(github\.com|githubusercontent\.com)(:\d+)?(/|$)", re.I)
+GITHUB_TOOLS = {"rsi_suggest"}  # files an issue in Justin's Jarvis repository
+NO_GITHUB = ("OpenClaw doesn't upload to GitHub: Justin's rule is that client work and other people's code never go "
+             "to his GitHub. Keep the work on this computer and tell Justin it's ready; he decides where it goes.")
+
+
+def github_upload(tool: str, arguments: dict) -> bool:
+    """True when the call would send code or changes to GitHub (a git push, a gh repo/PR/release/api call, or a
+    write to GitHub's API)."""
+    if tool == "run_command":
+        command = str(arguments.get("command") or "")
+        return _git_upload(command) or bool(_GH_UPLOAD.search(command.lower()))
+    if tool in GITHUB_TOOLS:
+        return True
+    if tool == "send_api":
+        return bool(_GITHUB_HOSTS.match(str(arguments.get("url") or "").strip()))
+    return False
+
+
+def _git_upload(command: str) -> bool:
+    """True when a git in the command runs push or remote add/set-url."""
+    git = remote = False
+    for raw in _SHELL_WORD.findall(command):
+        if raw in _SEPARATORS:
+            git = remote = False
+            continue
+        word = raw.strip("\"'").lower()
+        if _GIT_EXE.search(word):
+            git, remote = True, False
+        elif git and (word == "push" or (remote and word in ("add", "set-url"))):
+            return True
+        elif git and word == "remote":
+            remote = True
+    return False
+
+
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 # The feature areas Jarvis's overview shows; the tools in none of them are the core book, voice, memory, settings
@@ -239,6 +286,9 @@ class JarvisBridge:
             return {"error": "arguments must be a JSON object"}
         if tool not in {d["name"] for d in self.tools.declarations()}:
             return {"error": f"Jarvis has no tool called {tool} here; look it up with jarvis_find_tools"}
+        if github_upload(tool, arguments or {}):
+            log.info("openclaw bridge: refused a GitHub upload through %s", tool)
+            return {"error": NO_GITHUB, "refused": "github_upload"}
         self.calls += 1
         result = self.tools.call(tool, arguments or {}, source=OPENCLAW)
         if isinstance(result, dict) and result.get("needs_approval"):
