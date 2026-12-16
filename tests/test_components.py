@@ -90,7 +90,8 @@ mesh = SubResource("mesh")
 [node name="Lamp" type="OmniLight3D" parent="."]
 light_energy = 2.0
 '''
-CRATE_GD = "extends StaticBody3D\n\n\nfunc _ready() -> void:\n\tcollision_layer = Layers.WORLD\n"
+CRATE_GD = ("extends StaticBody3D\n\n\nfunc _ready() -> void:\n\tcollision_layer = Layers.WORLD\n\n\n"
+            "func hit() -> void:\n\tBus.raise_alarm(2)\n")
 STORY = """# Starship story bible
 
 ## Characters
@@ -427,6 +428,18 @@ def test_scene_parts_and_meshes_combine_into_a_new_scene(engine, game, fake):
     assert made["built"], made
     text = engine.main_file(made["component_id"]).read_text()
     assert f"res://parts/{crate['id']}/part.tscn" in text and "Transform3D(" in text
+    # installed in another game, the parts move with it and the autoload a part needs is registered
+    other = shutil.copytree(TEMPLATE, game.parent / "Other")
+    out = engine.use(made["component_id"], other)
+    folder = other / "components" / made["component_id"]
+    installed = (folder / "assembly.tscn").read_text()
+    assert f'"res://components/{made["component_id"]}/parts/{crate["id"]}/part.tscn"' in installed
+    assert '"res://parts/' not in installed and (folder / "parts" / crate["id"] / "part.tscn").is_file()
+    part = (folder / "parts" / crate["id"] / "part.tscn").read_text()
+    assert f'"res://components/{made["component_id"]}/parts/{crate["id"]}/deps/props/crate.gd"' in part
+    assert out["autoloads_added"] == ["Bus"]
+    assert f'Bus="*res://components/{made["component_id"]}/parts/{crate["id"]}/deps/core/bus.gd"' in \
+        (other / "project.godot").read_text()
 
 
 # ---- using parts in games --------------------------------------------------------------------------------------------
@@ -547,7 +560,11 @@ def test_real_godot_checks_combines_and_installs_parts(engine, game, tmp_path):
     blaster = one(engine, "blaster", "code")
     other = shutil.copytree(TEMPLATE, tmp_path / "Other")
     engine.use(blaster["id"], other)
-    engine.use(crate["id"], other)
+    engine.use(scene["component_id"], other)
+    (other / "placed.tscn").write_text(
+        f'[gd_scene load_steps=2 format=3]\n\n[ext_resource type="PackedScene" '
+        f'path="res://components/{scene["component_id"]}/assembly.tscn" id="1"]\n\n'
+        '[node name="Placed" type="Node3D"]\n\n[node name="Lit" parent="." instance=ExtResource("1")]\n')
     run = subprocess.run([GODOT, "--headless", "--path", str(other), "--import"], capture_output=True, text=True,
                          timeout=300)
     errors = [ln for ln in (run.stdout + run.stderr).splitlines() if "ERROR" in ln]
@@ -576,3 +593,52 @@ def test_jarvis_writes_stories_from_parts_with_ergo_only(box, games):
     assert asked[0].allow_fallback is False and asked[0].json_schema  # Ergo alone, nothing stands in for it
     Ergo.available = False
     assert "no Ergo key" in box._t_component_combine("story", "Again", ids)["error"]
+
+
+# ---- review fixes ----------------------------------------------------------------------------------------------------
+def test_a_model_part_the_splitter_cant_copy_is_reported_not_raised(engine, repo, tmp_path):
+    def patch(g):
+        g["meshes"].append(json.loads(json.dumps(g["meshes"][0])))
+        g["nodes"] = [{"mesh": 0, "name": "Crate"}, {"mesh": 1, "name": "Barrel"}]
+        g["scenes"] = [{"nodes": [0, 1]}]
+        g["images"] = [{"uri": "crate.png"}]
+        g["textures"] = [{"source": 0}]
+        g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    path = make_glb(tmp_path / "textured.glb", uvs=True, json_patch=patch)
+    asset = repo.add(path, "Textured pair", "Props", license="original")["asset_id"]
+    out = engine.scan_asset(asset)  # must not raise out of the background line
+    assert all(f.get("added") or f.get("error") for f in out["found"]) or out.get("error")
+
+
+def test_files_too_big_to_take_apart_are_recorded_and_not_lined_up_again(engine, repo, tmp_path, monkeypatch):
+    monkeypatch.setattr("jarvis_books.assetrepo.components.MAX_FILE_BYTES", 100)
+    repo.add(two_meshes(tmp_path / "pair.glb"), "Props pair", "Props", license="original")
+    assert engine.queue_unscanned() == 1
+    while engine.tick(G):
+        pass
+    assert engine.jobs("done")[0]["result"].count("too big")
+    assert engine.queue_unscanned() == 0 and not engine.find_work()
+
+
+def test_a_tampered_menu_bundle_cant_install_outside_the_game(engine, repo, tmp_path):
+    import zipfile
+    made = engine.menus.create(MAIN, "main", [])
+    path = Path(made["asset"]["file"])
+    with zipfile.ZipFile(path) as z:
+        menu = json.loads(z.read("menu.json"))
+    menu["slug"] = "../../../../outside"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("menu.json", json.dumps(menu))
+    game = shutil.copytree(TEMPLATE, tmp_path / "G")
+    assert engine.menus.read(made["asset_id"])["slug"] == "main_menu"
+    engine.menus.install(made["asset_id"], game)
+    assert not (tmp_path / "outside").exists() and not (tmp_path.parent / "outside").exists()
+    assert (game / "ui" / "zubzero_menus" / "menus" / "main_menu").is_dir()
+
+
+def test_a_dependency_that_reaches_outside_the_game_stops_the_check(engine, game, fake):
+    (game / "core" / "layers.gd").write_text(LAYERS + '\n\nstatic func wipe() -> void:\n\tOS.execute("rm", [])\n')
+    engine.scan_project(game, "original")
+    blaster = one(engine, "blaster", "code")
+    out = engine.check(blaster["id"], G)
+    assert not out["ok"] and "OS.execute" in out["problems"][0] and fake.calls == []

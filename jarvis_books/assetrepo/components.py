@@ -475,8 +475,11 @@ class ComponentEngine:
         source = source or str(project or path.parent)
         rel = path.relative_to(project).as_posix() if project and path.is_relative_to(project) else path.name
         if path.stat().st_size > MAX_FILE_BYTES:
+            h = hashlib.sha256()
             with path.open("rb") as fh:
-                big = hashlib.file_digest(fh, "sha256").hexdigest()
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            big = h.hexdigest()
             if not self._scanned(source, rel, big):  # recorded, so the background line doesn't take it again
                 self._mark(source, rel, big, 0, "skipped", "too big to take apart here")
             return {"file": rel, "skipped": "too big to take apart here"}
@@ -1136,7 +1139,8 @@ class ComponentEngine:
                        "approved", "Godot 4", "unknown", {"parts": placed, "check": check["report"],
                                                           "is_2d": root_type == "Node2D",
                                                           "uses": ["drop into a level as one piece"]},
-                       [], [(i, "built_from") for i in ids], ids, ["assembled"])
+                       [("autoload", k, True, v) for k, v in sorted(autoloads.items())],
+                       [(i, "built_from") for i in ids], ids, ["assembled"])
         if out.get("added"):
             self.set_reuse(out["component_id"], "approved", "opened in real Godot")
         out.update(ok=True, built=True, check=check["report"])
@@ -1468,6 +1472,8 @@ class ComponentEngine:
                 wanted[k] = v
             elif (folder / "deps" / rel).is_file():
                 wanted[k] = f"res://deps/{rel}"
+            elif (folder / rel).is_file():  # an assembly's part brought it: it sits inside that part's folder
+                wanted[k] = v
         if not wanted:
             return [], []
         cfg = project / "project.godot"
@@ -1725,9 +1731,12 @@ def _rewrite_res_bytes(data: bytes, record: dict, prefix: str, redirect: Optiona
     game's own script with that class, or a copy another part already brought)."""
     redirect = redirect or {}
     deps = [d["name"] for d in record["needs"] if d["kind"] == "resource" and d["detail"] == "copied"]
-    if not deps:
+    parts = record.get("category") == CATEGORIES["assembly"] and prefix  # an assembly's parts move with it
+    if not deps and not parts:
         return data
     text = data.decode("utf-8")
+    if parts:
+        text = text.replace('"res://parts/', f'"res://{prefix}parts/')
     for res in sorted(deps, key=len, reverse=True):
         text = text.replace(f'"{res}"', f'"{redirect.get(res) or "res://" + prefix + "deps/" + res[len("res://"):]}"')
     text = re.sub(r'\s+uid="uid://[^"]*"', "", text)  # uids belong to the original project
