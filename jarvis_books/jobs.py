@@ -35,6 +35,8 @@ JobListener = Callable[[Job], None]
 # An upgrade build takes hours (drafts, then the full test suite per try, one at a time under upgrade._TEST_RUN_LOCK),
 # so builds wait in their own one-at-a-time line instead of taking the slots a game build or a chapter needs.
 UPGRADE_KINDS = frozenset({"upgrade"})
+# A game takeover runs for days; it gets its own line too, so it never holds a slot other jobs need.
+LONG_KINDS = frozenset({"openclaw_takeover"})
 
 
 class JobManager:
@@ -42,6 +44,7 @@ class JobManager:
         self.library = library
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="jarvis-job")
         self._suite_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-suite-job")
+        self._long_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-long-job")
         self._jobs: dict[str, Job] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._futures: dict[str, Future] = {}
@@ -105,7 +108,8 @@ class JobManager:
             job.result = result
             self._update(job, status="done", progress=1.0, message=job.message or "done")
 
-        pool = self._suite_pool if kind in UPGRADE_KINDS else self._pool
+        pool = (self._suite_pool if kind in UPGRADE_KINDS else self._long_pool if kind in LONG_KINDS
+                else self._pool)
         self._futures[job.id] = pool.submit(run)
         return job
 
@@ -137,3 +141,4 @@ class JobManager:
             event.set()
         self._pool.shutdown(wait=wait, cancel_futures=True)
         self._suite_pool.shutdown(wait=wait, cancel_futures=True)
+        self._long_pool.shutdown(wait=wait, cancel_futures=True)

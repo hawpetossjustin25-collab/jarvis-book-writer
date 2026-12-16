@@ -632,6 +632,12 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
             install = ("" if kit.images_ready() and kit.models_ready() else
                        ", installing the free picture and 3D model makers first (about 3.5 GB of downloads)")
             return f"Have {STUDIO} make a new 3D game{install}: {truncate_words(args.get('idea', ''), 40)}"
+        if name == "openclaw_take_over_game":
+            rounds = args.get("refine_rounds")
+            return (f"Have {STUDIO} take over the game {args.get('game') or '(the one whose hand-off changed last)'}: "
+                    "work through its hand-off plan step by step until every step is done and its tests pass, with no "
+                    f"limit on fixing, then refine it ({rounds if rounds not in (None, '') else 10} rounds). Work is "
+                    "saved on this computer, never pushed, and it keeps going after restarts until you cancel it")
         if name == "send_api":
             body = (args.get("body") or "").strip()
             sent = f" with: {body[:400]}{'...' if len(body) > 400 else ''}" if body else ""

@@ -2,6 +2,7 @@
 The bridge never offers these to OpenClaw itself (jarvis_books/openclaw/bridge.py hides openclaw_*)."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from jarvis_books.openclaw import NAME as STUDIO
@@ -29,12 +30,21 @@ OPENCLAW_DECLARATIONS = [
           "models, colours and pictures, Godot scenes and scripts), in a new InsanePrime game folder. Jarvis then "
           "opens it in headless Godot and has OpenClaw fix it until it opens. Each stage is reported on Telegram. "
           "name is optional (made from the idea).", {"idea": S, "name": S}, ["idea"]),
+    _decl("openclaw_take_over_game", "Have OpenClaw take over a game someone already started (one with a "
+          "HANDOFF.md plan, like Starship Outbreak) and keep working through the plan's next steps in order until every "
+          "step is done and the game's whole test suite passes, with no limit on fixing; then refine it for "
+          "refine_rounds rounds (default 10), undoing any refinement that keeps breaking tests. It keeps going after "
+          "Jarvis restarts until cancelled, reports each step on Telegram and never pushes to GitHub. game: the game's "
+          "name or folder (empty: the game whose hand-off plan changed last).",
+          {"game": S, "refine_rounds": {"type": "INTEGER"}}),
     _decl("openclaw_setup", "Set up OpenClaw: install (OpenClaw's official Windows installer), start, stop, restart, "
           "or configure (rewrite its Ergo-only, no-fallback setup and the Jarvis bridge).",
           {"action": {"type": "STRING", "enum": list(SETUP_ACTIONS)}}, ["action"]),
 ]
 OPENCLAW_TOOLS = tuple(d["name"] for d in OPENCLAW_DECLARATIONS)
 GAME_JOB = f"{STUDIO} makes the game "
+TAKEOVER_JOB = f"{STUDIO} takes over the game "
+TAKEOVER_KIND = "openclaw_takeover"
 OPENCLAW_WORDS = ("openclaw", "open claw", "zubzero", "zub zero", "subzero", "hand it to", "hand off", "big job", "make a game", "new game")
 
 
@@ -62,6 +72,69 @@ class OpenClawTools:
             return {"error": why}
         job = self.jobs.submit("openclaw", f"{STUDIO}: {task[:60]}", lambda progress, cancel: self._run_openclaw(task, progress))
         return {"started": True, "job_id": job.id, "say": f"{STUDIO} is on it. Its answer will be in the job and on Telegram."}
+
+    # ---- taking over a game
+    def _takeover(self):
+        from jarvis_books.openclaw.takeover import GameTakeover, TakeoverStore, run_game_tests
+        hub = getattr(self, "insaneprime", None)
+        if hub is None:
+            raise NotFound("InsanePrime isn't part of this Jarvis")
+        store = TakeoverStore(hub.home / "openclaw_takeovers")
+        return GameTakeover(self._openclaw(), store, lambda game: run_game_tests(hub.app_path("godot"), game),
+                            self.openclaw_notify or None)
+
+    def _t_openclaw_take_over_game(self, game: str = "", refine_rounds: Optional[int] = None) -> dict:
+        from jarvis_books.openclaw.takeover import REFINE_ROUNDS, TakeoverError, find_game
+        openclaw, hub = self._openclaw(), getattr(self, "insaneprime", None)
+        if hub is None:
+            return {"error": "InsanePrime isn't part of this Jarvis"}
+        why = openclaw.unavailable()
+        if why:
+            return {"error": why}
+        try:
+            rounds = REFINE_ROUNDS if refine_rounds in (None, "") else max(0, int(refine_rounds))
+            folder = find_game(hub.projects_folder(), game or "")
+            busy = self._takeover_busy()
+            if busy:
+                return busy
+            takeover = self._takeover()
+            state = takeover.prepare(folder, rounds)
+        except (TakeoverError, ValueError, OSError) as exc:
+            return {"error": str(exc)}
+        return self._start_takeover(takeover, state)
+
+    def _start_takeover(self, takeover, state: dict) -> dict:
+        name, folder = state["name"], Path(state["game"])
+        busy = self._takeover_busy()
+        if busy:
+            return busy
+        jobs = self.jobs
+        job = jobs.submit(TAKEOVER_KIND, f"{TAKEOVER_JOB}{name}",
+                          lambda progress, cancel: takeover.run(folder, progress, cancel, lambda: jobs.closing))
+        todo = [s["title"] for s in state["steps"] if not s["done"]]
+        where = (f"step {len(state['steps']) - len(todo) + 1} of {len(state['steps'])} ({todo[0]})" if todo
+                 else f"refining (round {state['refined'] + 1} of {state['refine_rounds']})")
+        return {"started": True, "job_id": job.id, "game": name, "folder": str(folder), "steps": len(state["steps"]),
+                "refine_rounds": state["refine_rounds"],
+                "say": f"{STUDIO} is taking over '{name}', starting at {where}. It keeps going until every step is "
+                       f"done and the tests pass, then refines it {state['refine_rounds']} rounds. You'll hear after "
+                       "each step; cancel the job to stop it."}
+
+    def _takeover_busy(self) -> Optional[dict]:
+        busy = [j for j in self.jobs.active() if j.title.startswith(TAKEOVER_JOB)]
+        if busy:
+            return {"error": f"{STUDIO} is already taking over {busy[0].title[len(TAKEOVER_JOB):]}; one at a time "
+                             "(cancel that job first)"}
+        return None
+
+    def resume_takeovers(self) -> list[dict]:
+        """Starts again every takeover Jarvis was in the middle of when it closed (Justin already said yes to it)."""
+        if self.openclaw is None or getattr(self, "insaneprime", None) is None:
+            return []
+        out = []
+        for state in self._takeover().store.unfinished():
+            out.append(self._start_takeover(self._takeover(), state))
+        return out
 
     def _run_openclaw(self, task: str, progress) -> dict:
         progress(0.1, f"{STUDIO} is working")
