@@ -94,6 +94,9 @@ class OpenClawTools:
         try:
             rounds = REFINE_ROUNDS if refine_rounds in (None, "") else max(0, int(refine_rounds))
             folder = find_game(hub.projects_folder(), game or "")
+            busy = self._takeover_busy()
+            if busy:
+                return busy
             takeover = self._takeover()
             state = takeover.prepare(folder, rounds)
         except (TakeoverError, ValueError, OSError) as exc:
@@ -102,10 +105,9 @@ class OpenClawTools:
 
     def _start_takeover(self, takeover, state: dict) -> dict:
         name, folder = state["name"], Path(state["game"])
-        busy = [j for j in self.jobs.active() if j.title.startswith(TAKEOVER_JOB)]
+        busy = self._takeover_busy()
         if busy:
-            return {"error": f"{STUDIO} is already taking over {busy[0].title[len(TAKEOVER_JOB):]}; one at a time "
-                             "(cancel that job first)"}
+            return busy
         jobs = self.jobs
         job = jobs.submit(TAKEOVER_KIND, f"{TAKEOVER_JOB}{name}",
                           lambda progress, cancel: takeover.run(folder, progress, cancel, lambda: jobs.closing))
@@ -117,6 +119,13 @@ class OpenClawTools:
                 "say": f"{STUDIO} is taking over '{name}', starting at {where}. It keeps going until every step is "
                        f"done and the tests pass, then refines it {state['refine_rounds']} rounds. You'll hear after "
                        "each step; cancel the job to stop it."}
+
+    def _takeover_busy(self) -> Optional[dict]:
+        busy = [j for j in self.jobs.active() if j.title.startswith(TAKEOVER_JOB)]
+        if busy:
+            return {"error": f"{STUDIO} is already taking over {busy[0].title[len(TAKEOVER_JOB):]}; one at a time "
+                             "(cancel that job first)"}
+        return None
 
     def resume_takeovers(self) -> list[dict]:
         """Starts again every takeover Jarvis was in the middle of when it closed (Justin already said yes to it)."""
