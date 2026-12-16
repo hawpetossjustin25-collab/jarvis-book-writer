@@ -88,6 +88,13 @@ def test_the_film_test_suite_runs_in_real_godot_and_catches_a_shot_without_a_cam
     (folder / "shots/ep01/shot_001.tscn").write_text('[gd_scene format=3]\n\n[node name="Empty" type="Node3D"]\n')
     nested = run_game_tests(GODOT, folder)
     assert not nested["ok"] and any("ep01/shot_001.tscn - has no camera" in f for f in nested["failures"]), nested
+    (folder / "shots/ep01/shot_001.tscn").unlink()
+    (folder / "tests/checks/lib").mkdir()
+    (folder / "tests/checks/lib/helper.gd").write_text('extends RefCounted\n\n\nfunc logline() -> String:\n\treturn ""\n')
+    (folder / "tests/checks/uses_helper.gd").write_text(
+        'extends RefCounted\n\n\nfunc check() -> String:\n\treturn load("res://tests/checks/lib/helper.gd").new().logline()\n')
+    helped = run_game_tests(GODOT, folder)
+    assert helped["ok"] and helped["passed"] == 4, helped
 
 
 @needs_godot

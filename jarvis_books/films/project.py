@@ -85,7 +85,7 @@ func _ready() -> void:
 	else:
 		failed += 1
 		print("FAIL film.json - missing or has no title")
-	for path in _files("res://shots", ".tscn"):
+	for path in _files("res://shots", ".tscn", true):
 		var packed := load(path) as PackedScene
 		if packed == null:
 			failed += 1
@@ -122,15 +122,16 @@ func _ready() -> void:
 	get_tree().quit(1 if failed > 0 else 0)
 
 
-func _files(folder: String, ending: String) -> Array[String]:
+func _files(folder: String, ending: String, deep := false) -> Array[String]:
 	var found: Array[String] = []
 	var dir := DirAccess.open(folder)
 	if dir:
 		for name in dir.get_files():
 			if name.ends_with(ending):
 				found.append(folder + "/" + name)
-		for sub in dir.get_directories():
-			found.append_array(_files(folder + "/" + sub, ending))
+		if deep:
+			for sub in dir.get_directories():
+				found.append_array(_files(folder + "/" + sub, ending, true))
 	found.sort()
 	return found
 '''
