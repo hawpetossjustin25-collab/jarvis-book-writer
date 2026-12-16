@@ -198,7 +198,9 @@ class GameGit:
         while not (root / ".git").exists() and root.parent != root:
             root = root.parent
         self.root = root if (root / ".git").exists() else None
-        rel = self.folder.resolve().relative_to(root.resolve()).as_posix() if self.root else "."
+        plan = plan_path(self.folder)  # a hand-off plan beside the Godot folder rolls back with the game
+        own = plan.parent if plan and self.root and plan.parent.resolve().is_relative_to(root.resolve()) else self.folder
+        rel = own.resolve().relative_to(root.resolve()).as_posix() if self.root else "."
         self.scope = rel if rel not in ("", ".") else "."  # only the game's own files, even in a shared checkout
 
     @property

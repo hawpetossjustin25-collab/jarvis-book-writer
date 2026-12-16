@@ -525,3 +525,23 @@ def test_a_refused_second_takeover_isnt_saved_to_start_later(box, game):
     release.set()
     assert wait_job(box, first["job_id"]).status == "done"
     assert box.resume_takeovers() == []
+
+
+@needs_git
+def test_undoing_a_refinement_also_undoes_its_line_in_a_handoff_beside_the_godot_folder(tmp_path):
+    repo = tmp_path / "work"
+    game = repo / "Ball Game" / "game"
+    game.mkdir(parents=True)
+    (game / "project.godot").write_text("config_version=5\n")
+    (game.parent / "HANDOFF.md").write_text(HANDOFF)
+    (repo / "other.txt").write_text("keep\n")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "s"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    git = GameGit(game)
+    assert git.scope == "Ball Game"
+    base = git.head()
+    (game.parent / "HANDOFF.md").write_text(HANDOFF + "\nRefinement: a change that broke tests\n")
+    (repo / "other.txt").write_text("changed outside\n")
+    assert git.undo_to(base)
+    assert (game.parent / "HANDOFF.md").read_text() == HANDOFF
+    assert (repo / "other.txt").read_text() == "changed outside\n"
