@@ -545,6 +545,18 @@ def test_git_in_a_shared_checkout_only_commits_and_undoes_the_games_files(tmp_pa
 
 
 @needs_git
+def test_a_repository_in_the_home_folder_isnt_used_for_a_game(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    game = tmp_path / "Games" / "G"
+    game.mkdir(parents=True)
+    (game / "main.gd").write_text("# start\n")
+    git = GameGit(game)
+    assert not git.available and git.init() and git.root == game and git.commit("first")
+    assert subprocess.run(["git", "-C", str(tmp_path), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
+    assert GameGit(tmp_path).root == tmp_path
+
+
 def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
     class NoCommits(GameGit):
         def commit(self, message):

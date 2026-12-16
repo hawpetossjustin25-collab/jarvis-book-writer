@@ -216,6 +216,16 @@ def tests_problems(r: dict) -> str:
 
 
 # ---- git on this computer only -------------------------------------------------------------------------------------
+def _too_wide(root: Path, folder: Path) -> bool:
+    """A repository at the home folder or above it isn't the game's (a home-folder repository would otherwise collect
+    every game's commits): the game gets its own instead."""
+    try:
+        home = Path.home().resolve()
+        return root.resolve() != folder.resolve() and root.resolve() in (home, *home.parents)
+    except (OSError, RuntimeError):
+        return False
+
+
 class GameGit:
     """Commits in the game's own repository; never pushes, fetches or touches remotes."""
 
@@ -225,7 +235,7 @@ class GameGit:
         root = self.folder
         while not (root / ".git").exists() and root.parent != root:
             root = root.parent
-        self.root = root if (root / ".git").exists() else None
+        self.root = root if (root / ".git").exists() and not _too_wide(root, self.folder) else None
         plan = plan_path(self.folder)  # a hand-off plan beside the Godot folder rolls back with the game
         own = plan.parent if plan and self.root and plan.parent.resolve().is_relative_to(root.resolve()) else self.folder
         rel = own.resolve().relative_to(root.resolve()).as_posix() if self.root else "."
