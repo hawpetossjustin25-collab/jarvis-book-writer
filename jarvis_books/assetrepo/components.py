@@ -26,6 +26,7 @@ from typing import Callable, Optional
 
 from jarvis_books.assetrepo import gdscript as gd
 from jarvis_books.assetrepo import gltf_parts, tscn
+from jarvis_books.quality.assets import AssetError
 from jarvis_books.assetrepo.repo import (PREFIX, RELEASABLE, REVIEW, AssetRepoError, AssetRepository, _fts_query,
                                          _tags, bump, license_of)
 
@@ -499,8 +500,8 @@ class ComponentEngine:
             if handler is None:
                 return {"file": rel, "skipped": f"{suffix} files have no parts to take out"}
             found, notes = handler(path, data, ctx)
-        except (gd.GDScriptError, tscn.SceneError, AssetRepoError, ValueError, KeyError, zipfile.BadZipFile,
-                UnicodeDecodeError) as exc:
+        except (gd.GDScriptError, tscn.SceneError, AssetRepoError, AssetError, ValueError, KeyError,
+                zipfile.BadZipFile, UnicodeDecodeError) as exc:
             self._mark(source, rel, digest, 0, "failed", str(exc))
             return {"file": rel, "error": str(exc), "found": []}
         self._mark(source, rel, digest, len(found), "done", "; ".join(notes))
@@ -747,7 +748,7 @@ class ComponentEngine:
                 dest = Path(tmp) / f"{_slug(m['name'])}.glb"
                 try:
                     part = gltf_parts.extract_mesh(path, m["index"], dest)
-                except AssetRepoError as exc:
+                except (AssetRepoError, AssetError) as exc:
                     found.append({"added": False, "mesh": m["name"], "error": str(exc)})
                     continue
                 check = mesh_geometry(dest)
