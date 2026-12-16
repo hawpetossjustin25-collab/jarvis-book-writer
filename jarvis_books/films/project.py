@@ -129,6 +129,8 @@ func _files(folder: String, ending: String) -> Array[String]:
 		for name in dir.get_files():
 			if name.ends_with(ending):
 				found.append(folder + "/" + name)
+		for sub in dir.get_directories():
+			found.append_array(_files(folder + "/" + sub, ending))
 	found.sort()
 	return found
 '''
