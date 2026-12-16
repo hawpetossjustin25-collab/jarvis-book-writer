@@ -24,6 +24,7 @@ from jarvis_books.computer.apikeys import ApiKeys
 from jarvis_books.computer.desktop import Desktop
 from jarvis_books.computer.files import Computer
 from jarvis_books.computer.terminal import Terminal
+from jarvis_books.computer.browser_read import BrowserReader
 from jarvis_books.computer.web import Web
 from jarvis_books.assistant import Assistant, ToolBox
 from jarvis_books.assistant.permissions import OPENCLAW as GATE_OPENCLAW, PermissionGate, level_of
@@ -189,6 +190,7 @@ class Studio:
         self.desktop = Desktop(self.home / "computer")
         self.web = Web()
         self.web.ai_search = GroqSearch(self._groq_key).search
+        self.web.browser = BrowserReader()
         for box in (self.tools, self.war_tools):
             box.computer, box.terminal, box.desktop, box.vision = self.computer, self.terminal, self.desktop, \
                 self._look if self.engine is not None else None
