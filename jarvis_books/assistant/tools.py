@@ -36,6 +36,8 @@ from jarvis_books.assistant.tutor_tools import TUTOR_DECLARATIONS, TUTOR_WORDS, 
 from jarvis_books.assistant.million_tools import MILLION_DECLARATIONS, MILLION_WORDS, MillionTools
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.assistant.openclaw_tools import OPENCLAW_DECLARATIONS, OPENCLAW_WORDS, OpenClawTools
+from jarvis_books.assistant.asset_repo_tools import (ASSET_REPO_DECLARATIONS, ASSET_WORDS, COMPONENT_WORDS, FILM_WORDS,
+                                                     MENU_WORDS, SLOT_WORDS, AssetRepoTools)
 from jarvis_books.assistant.steam_tools import STEAM_DECLARATIONS, STEAM_WORDS, SteamTools
 from jarvis_books.audio.narrator import EDGE_VOICES, GEMINI_VOICES
 from jarvis_books.audio.voices import AGES, ANOTHER, GEMINI_CATALOG, GENDERS, NARRATOR, another_edge, \
@@ -353,7 +355,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS + OPENCLAW_DECLARATIONS + STEAM_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS + OPENCLAW_DECLARATIONS + STEAM_DECLARATIONS + ASSET_REPO_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -365,7 +367,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, OpenClawTools, SteamTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, OpenClawTools, AssetRepoTools, SteamTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -487,6 +489,11 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
             **{d["name"]: TUTOR_WORDS for d in TUTOR_DECLARATIONS},
             **{d["name"]: MILLION_WORDS for d in MILLION_DECLARATIONS},
             **{d["name"]: OPENCLAW_WORDS for d in OPENCLAW_DECLARATIONS},
+            **{d["name"]: (SLOT_WORDS if d["name"].startswith("game_slot") else
+                           FILM_WORDS if d["name"].startswith("film_") else
+                           MENU_WORDS if d["name"].startswith("menu_") else
+                           COMPONENT_WORDS if d["name"].startswith("component_") else ASSET_WORDS)
+               for d in ASSET_REPO_DECLARATIONS},
             **{d["name"]: STEAM_WORDS for d in STEAM_DECLARATIONS},
             **{d["name"]: NEXUS_WORDS + WEB_WORDS for d in NEXUS_DECLARATIONS},
             **{d["name"]: PHONE_WORDS for d in PHONE_DECLARATIONS},
@@ -638,6 +645,17 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
                     "work through its hand-off plan step by step until every step is done and its tests pass, with no "
                     f"limit on fixing, then refine it ({rounds if rounds not in (None, '') else 10} rounds). Work is "
                     "saved on this computer, never pushed, and it keeps going after restarts until you cancel it")
+        if name == "game_slot_assign":
+            where = f"slot {args['slot']}" if args.get("slot") else "the first free game slot"
+            return (f"Put the game {args.get('game')} in {where}: {STUDIO} then keeps improving it by itself, visit "
+                    "after visit, for as long as Jarvis runs (queued tasks first, then world, assets, gameplay, bugs "
+                    "and speed, and release readiness), keeping only changes that pass every test. Saved on this "
+                    "computer, never pushed; pause the slot to stop it")
+        if name == "film_slot_new":
+            where = f"film slot {args['slot']}" if args.get("slot") else "the first free film slot"
+            return (f"Make the {args.get('form') or 'movie'} {args.get('title')} for AceBot Films and put it in "
+                    f"{where}: {STUDIO} then keeps working on it by itself (story, look, shots, rendering, edit), "
+                    "keeping only changes that pass its tests. Saved on this computer, never pushed")
         if name == "send_api":
             body = (args.get("body") or "").strip()
             sent = f" with: {body[:400]}{'...' if len(body) > 400 else ''}" if body else ""

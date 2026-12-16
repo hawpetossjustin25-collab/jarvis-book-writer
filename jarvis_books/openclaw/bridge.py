@@ -103,6 +103,7 @@ AREAS = (
     ("The Matter Compiler game", "MATTER_DECLARATIONS"),
     ("Agent S computer-use agent", "AGENT_S_DECLARATIONS"),
     ("Game studio apps: Godot, Blender, Krita, Material Maker", "STUDIO_DECLARATIONS"),
+    ("Asset repository and factory, five game slots, five AceBot Films film slots", "ASSET_REPO_DECLARATIONS"),
     ("InsanePrime game studio", "INSANEPRIME_DECLARATIONS"),
     ("Tell Jarvis work queue and plan gate", "WORK_DECLARATIONS"),
     ("GitHub scout and parts catalog", "SCOUT_DECLARATIONS"),

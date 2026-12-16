@@ -112,6 +112,15 @@ def make(tmp_path, openclaw, results, **kw):
     return t, said
 
 
+def refining(game, rounds):
+    """A takeover whose plan steps are all done, so it only refines."""
+    state = tk.new_state(game, plan_steps(HANDOFF), refine_rounds=rounds)
+    for step in state["steps"]:
+        step["done"] = True
+    state["phase"] = "refine"
+    return state
+
+
 def run(t, game, cancel=None, closing=lambda: False):
     progress = []
     out = t.run(game, lambda f, m: progress.append(m), cancel or threading.Event(), closing)
@@ -285,7 +294,7 @@ def test_refinements_are_kept_when_tests_pass_and_undone_when_they_keep_breaking
     # round 1: passes; round 2: fails, 2 fixes fail, then undone (the game passes again); round 3: passes
     results = Results(PASS, failing("r2"), failing("r2"), failing("r2"), PASS, PASS)
     t, said = make(tmp_path, oc, results, refine_fixes=2)
-    state = tk.new_state(game, [], refine_rounds=3)
+    state = refining(game, 3)
     t.store.save(state)
     out, progress = run(t, game)
     assert out["refined"] == 3 and out["undone"] == 1
@@ -304,7 +313,7 @@ def test_without_git_a_broken_refinement_is_fixed_until_it_passes(tmp_path, game
     monkeypatch.setattr(tk.shutil, "which", lambda name: None)
     oc = Turns()
     t, said = make(tmp_path, oc, Results(*[failing("r1")] * 6), refine_fixes=2)
-    t.store.save(tk.new_state(game, [], refine_rounds=1))
+    t.store.save(refining(game, 1))
     out, _ = run(t, game)
     assert out["refined"] == 1 and out["undone"] == 0 and len(oc.asked) == 7
 
@@ -496,7 +505,7 @@ def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
     oc = Turns()
     t, said = make(tmp_path, oc, Results(failing("r1"), failing("r1"), failing("r1"), PASS), refine_fixes=1,
                    git=NoCommits)
-    t.store.save(tk.new_state(game, [], refine_rounds=1))
+    t.store.save(refining(game, 1))
     out, _ = run(t, game)
     assert out["refined"] == 1 and out["undone"] == 0 and len(oc.asked) == 4
     assert (game / "before.gd").read_text() == "Justin's edit, not saved yet\n"
@@ -505,7 +514,7 @@ def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
 def test_a_restart_during_a_refinement_asks_again_instead_of_counting_the_round(tmp_path, game):
     oc = Turns()
     t, _ = make(tmp_path, oc, Results())
-    state = tk.new_state(game, [], refine_rounds=1)
+    state = refining(game, 1)
     state.update(round_started=True, round_base="", turns=1)
     t.store.save(state)
     out, _ = run(t, game)
@@ -545,3 +554,50 @@ def test_undoing_a_refinement_also_undoes_its_line_in_a_handoff_beside_the_godot
     assert git.undo_to(base)
     assert (game.parent / "HANDOFF.md").read_text() == HANDOFF
     assert (repo / "other.txt").read_text() == "changed outside\n"
+
+
+def test_steps_added_to_the_plan_while_it_runs_join_the_end(tmp_path, game):
+    def answer(text):
+        if "Do step 1 of 3" in text:  # Justin adds a step and Zubzero rewords nothing
+            plan = game / "HANDOFF.md"
+            plan.write_text(plan.read_text().replace(
+                "\nDesign documents", "5. **Floating disk and timed levels** (`documentation/design/10.md`): a "
+                "personal disk.\n\nDesign documents"))
+        return "STEP DONE"
+    oc = Turns({n: answer for n in range(1, 10)}, game=game)
+    t, said = make(tmp_path, oc, Results())
+    t.store.save(tk.new_state(game, plan_steps(HANDOFF), refine_rounds=0))
+    out, progress = run(t, game)
+    prompts = [p for p, _ in oc.asked]
+    assert out["ok"] and out["steps"] == 4
+    assert "Do step 2 of 4" in prompts[1] and "Do step 4 of 4" in prompts[3] and "Floating disk" in prompts[3]
+    assert sum("found 1 new step" in s and "Floating disk and timed levels" in s for s in said) == 1
+    assert len(prompts) == 4
+
+
+def test_a_step_added_during_refining_is_built_before_more_refining(tmp_path, game):
+    def answer(text):
+        if "Refinement round 1" in text:
+            plan = game / "HANDOFF.md"
+            plan.write_text(plan.read_text().replace(
+                "\nDesign documents", "5. **Floating disk**: a personal disk.\n\nDesign documents"))
+        return "STEP DONE"
+    oc = Turns({n: answer for n in range(1, 10)}, game=game)
+    t, said = make(tmp_path, oc, Results())
+    t.store.save(refining(game, 2))
+    out, progress = run(t, game)
+    kinds = ["refine" if "Refinement round" in p else "step" for p, _ in oc.asked]
+    assert kinds == ["refine", "step", "refine"] and out["refined"] == 2 and out["steps"] == 4
+    assert "Floating disk" in oc.asked[1][0]
+
+
+def test_a_reworded_or_done_step_isnt_added_again(tmp_path, game):
+    oc = Turns({n: "STEP DONE" for n in range(1, 10)}, game=game)
+    t, said = make(tmp_path, oc, Results())
+    state = tk.new_state(game, plan_steps(HANDOFF), refine_rounds=0)
+    t.store.save(state)
+    plan = game / "HANDOFF.md"
+    plan.write_text(plan.read_text().replace("2. **Step 3: co-op**:", "2. **Step 3: co-op** (done):")
+                    .replace("**Art**", "**ART**"))
+    out, _ = run(t, game)
+    assert out["steps"] == 3 and not any("new step" in s for s in said)

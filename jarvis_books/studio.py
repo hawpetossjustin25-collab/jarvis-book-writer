@@ -234,6 +234,7 @@ class Studio:
         self.telegram.take_over = lambda text: self.tools.call("openclaw_take_over_game", {"game": text},
                                                                source=GATE_OPENCLAW)
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
+        self.tools.ergo = self.war_tools.ergo = self.ergo  # the component engine writes stories with Ergo only
         from jarvis_books.steam.steamcmd import SteamCmd
         self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
         self.tools.openclaw_notify = self.war_tools.openclaw_notify = lambda text: self.telegram_relay.send_all(text, OPENCLAW)
@@ -699,12 +700,17 @@ class Studio:
             log.exception("Collective worker start failed")
 
     def _start_openclaw(self) -> None:
-        """Starts OpenClaw, then carries on any game takeover that was running when Jarvis closed."""
+        """Starts OpenClaw, then carries on any game takeover and the game slots that were running when Jarvis
+        closed."""
         self.openclaw.autostart()
         try:
             self.tools.resume_takeovers()
         except Exception:
             log.exception("resuming game takeovers failed")
+        try:
+            self.tools.resume_game_slots()
+        except Exception:
+            log.exception("resuming the game slots failed")
 
     def _stop_openclaw(self) -> None:
         try:

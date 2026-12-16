@@ -652,6 +652,70 @@ def test_the_starter_player_comes_back_after_falling_off(tmp_path):
     assert res["y"] == pytest.approx(res["spawn"]) and res["y"] > -20, out
 
 
+PAD_CHECK = """extends SceneTree
+
+var _hits := {}
+
+
+func _initialize() -> void:
+\tvar hits := {}
+\tfor pair in [[JOY_AXIS_LEFT_Y, -1.0, "move_forward"], [JOY_AXIS_LEFT_X, 1.0, "move_right"],
+\t\t\t[JOY_AXIS_RIGHT_X, 1.0, "look_right"], [JOY_AXIS_RIGHT_Y, -1.0, "look_up"]]:
+\t\tvar m := InputEventJoypadMotion.new()
+\t\tm.axis = pair[0]
+\t\tm.axis_value = pair[1]
+\t\thits[pair[2]] = m.is_action(pair[2])
+\tvar a := InputEventJoypadButton.new()
+\ta.button_index = JOY_BUTTON_A
+\ta.pressed = true
+\thits["jump"] = a.is_action("jump")
+\tvar arrow := InputEventKey.new()
+\tarrow.physical_keycode = KEY_LEFT
+\thits["arrow_left"] = arrow.is_action("look_left")
+\tvar main = load("res://scenes/main.tscn").instantiate()
+\troot.add_child(main)
+\t_hits = hits
+
+
+func _process(_delta: float) -> bool:  # the first frame: the game is in the tree and its physics is running
+\tvar hits := _hits
+\tvar player = root.get_node("Main/Player")
+\tvar camera = player.get_node("Camera")
+\tvar yaw: float = player.rotation.y
+\tvar pitch: float = camera.rotation.x
+\tInput.action_press("look_right")
+\tplayer._physics_process(0.1)
+\tInput.action_release("look_right")
+\tInput.action_press("look_up")
+\tplayer._physics_process(0.1)
+\tInput.action_release("look_up")
+\tInput.action_press("move_forward", 0.5)
+\tplayer._physics_process(0.016)
+\tInput.action_release("move_forward")
+\tvar half_tilt := Vector2(player.velocity.x, player.velocity.z).length()
+\tprint("PAD:", JSON.stringify({"hits": hits, "turned": player.rotation.y - yaw, "tilted": camera.rotation.x - pitch,
+\t\t\t"half_tilt": half_tilt, "speed": player.speed}))
+\treturn true
+"""
+
+
+@needs_godot
+def test_the_starter_game_plays_with_an_xbox_controller(tmp_path):
+    from jarvis_books.studio_apps.godot import GodotControl
+    h = StudioHub(tmp_path / "jarvis", default_parent=tmp_path / "games")
+    p = h.create("Pad")
+    (p.game_dir / "pad_check.gd").write_text(PAD_CHECK, encoding="utf-8")
+    proc = GodotControl(GODOT, p.game_dir, timeout_s=120)._run(["--script", "res://pad_check.gd"], 120)
+    lines = [ln.split("PAD:", 1)[1] for ln in proc.stdout.splitlines() if ln.startswith("PAD:")]
+    assert lines, proc.stdout + proc.stderr
+    res = json.loads(lines[-1])
+    assert all(res["hits"].values()) and len(res["hits"]) == 6, res
+    assert res["turned"] == pytest.approx(-0.25, abs=0.01), res  # look_speed 2.5 rad/s for 0.1 s
+    assert res["tilted"] == pytest.approx(0.25, abs=0.01), res
+    # half a stick walks slower: past the 0.2 deadzone, 0.5 is (0.5 - 0.2) / 0.8 of full speed
+    assert res["half_tilt"] == pytest.approx(res["speed"] * 0.375, rel=0.02), res
+
+
 def test_the_tab_keeps_the_draft_on_screen_shows_chat_games_and_launch_errors(qapp, hub, apps, tmp_path):
     from jarvis_books.ui.insaneprime_tab import InsanePrimeTab
     asked = []
