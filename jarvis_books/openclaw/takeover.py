@@ -191,7 +191,7 @@ def _halted(exc: Halted) -> dict:
     out = (exc.stdout or "") + (exc.stderr or "")
     started = [ln.strip()[4:] for ln in out.splitlines() if ln.startswith("RUN ")]
     error = exc.reason + (f" during {started[-1]}" if started else " during the tests")
-    script = out.find("GDScript backtrace")
+    script = out.rfind("GDScript backtrace")  # the crash's own, not an earlier script error's
     tail = out[script:script + 1500] if script >= 0 else out[-1500:]
     return {"ok": False, "error": error, "failures": _failures(out), "errors": GodotControl._errors(out),
             "output": tail}

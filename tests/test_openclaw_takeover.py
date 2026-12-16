@@ -413,6 +413,13 @@ def test_hung_crash_and_silent_runs_are_stopped_early(tmp_path, monkeypatch):
     assert r["error"].endswith("printed nothing for 1 seconds during a.gd::test_y"), r
 
 
+def test_a_crash_report_shows_the_crash_backtrace_first():
+    earlier = "SCRIPT ERROR: x\nGDScript backtrace (most recent call first):\n    [0] early (res://a.gd:1)\n"
+    crash = "RUN c.gd::test_bed\nProgram crashed with signal 11\nGDScript backtrace (most recent call first):\n    [0] bed (res://bed.gd:9)\n"
+    r = tk._halted(proc.Halted(["godot"], "Godot crashed", earlier + crash, ""))
+    assert "res://bed.gd:9" in r["output"] and "res://a.gd:1" not in r["output"]
+
+
 def test_no_suite_or_no_godot(tmp_path):
     (tmp_path / "project.godot").write_text("")
     assert run_game_tests(None, tmp_path)["setup"]
