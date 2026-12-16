@@ -855,6 +855,8 @@ steam_upload | upload {game:title} to steam
 steam_upload | put {game:title} on steam [for testing|]
 openclaw_make_game | [have|ask|let] openclaw [make|build] [me|] a game about {idea:idea}
 openclaw_make_game | [make|build|create] me a [new|small|] game about {idea:idea} with openclaw
+openclaw_take_over_game | [have|let] [zubzero|openclaw] [pick up|take over|finish] [the game|work on] {game:title}
+openclaw_take_over_game | [pick up|take over|finish] [the|my] game {game:title} [with zubzero|with openclaw|from the handoff|]
 openclaw_task | hand [this|it|that] [off|] to openclaw [and|] {task:instructions}
 openclaw_setup | install openclaw [agent|] | {"action": "install"}
 openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
