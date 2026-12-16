@@ -245,6 +245,17 @@ class GameGit:
         r = self._git("status", "--porcelain", "--", self.scope)
         return r.returncode == 0 and not r.stdout.strip()
 
+    def init(self) -> bool:
+        """Makes the game folder its own local repository when it isn't in one, so its changes can be undone."""
+        if self.available:
+            return True
+        if shutil.which("git") is None:
+            return False
+        if self._run(["git", "init", "-q", str(self.folder)], capture_output=True, text=True, timeout=120).returncode:
+            return False
+        self.root, self.scope = self.folder, "."
+        return True
+
     def tag(self, name: str, commit: str) -> bool:
         """A local tag (never pushed), moved if it already exists."""
         if not self.available or not commit:

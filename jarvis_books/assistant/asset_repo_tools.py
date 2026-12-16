@@ -75,19 +75,19 @@ class AssetRepoTools:
     # ---- shared pieces
     def asset_repo(self):
         from jarvis_books.assetrepo import AssetRepository
-        hub = self._hub()
+        hub = self._studio_hub()
         if self._asset_repo is None:
             self._asset_repo = AssetRepository(hub.home)
         return self._asset_repo
 
     def game_slots(self):
         from jarvis_books.openclaw.slots import GameSlots
-        hub = self._hub()
+        hub = self._studio_hub()
         if self._game_slots is None:
-            self._game_slots = GameSlots(hub.home / "game_slots")
+            self._game_slots = GameSlots.shared(hub.home / "game_slots")
         return self._game_slots
 
-    def _hub(self):
+    def _studio_hub(self):
         from jarvis_books.errors import NotFound
         hub = getattr(self, "insaneprime", None)
         if hub is None:
@@ -95,13 +95,20 @@ class AssetRepoTools:
         return hub
 
     def _game_folder(self, game: str) -> Optional[Path]:
-        from jarvis_books.openclaw.takeover import TakeoverError, find_game
-        if not (game or "").strip():
+        """The game named or given as a folder; None when nothing matches (never some other game)."""
+        from jarvis_books.openclaw.takeover import TakeoverError, find_game, game_name, godot_dir
+        raw = (game or "").strip().strip('"')
+        if not raw:
             return None
         try:
-            return find_game(self._hub().projects_folder(), game)
+            folder = find_game(self._studio_hub().projects_folder(), raw)
         except TakeoverError:
             return None
+        said = raw.lower().replace("-", " ").replace("_", " ")
+        if godot_dir(Path(raw).expanduser()) is None and \
+                game_name(folder).lower().replace("-", " ").replace("_", " ") not in said:
+            return None
+        return folder
 
     def _need_game(self, game: str) -> Path:
         from jarvis_books.assetrepo import AssetRepoError
@@ -227,7 +234,7 @@ class AssetRepoTools:
     def _slot_busy(self, game: Path) -> str:
         """Why a slot must wait before touching its game: a takeover of the same game is still going."""
         from jarvis_books.openclaw.takeover import TakeoverStore
-        state = TakeoverStore(self._hub().home / "openclaw_takeovers").load(Path(game))
+        state = TakeoverStore(self._studio_hub().home / "openclaw_takeovers").load(Path(game))
         if state and state.get("phase") in ("steps", "refine"):
             return f"{STUDIO}'s takeover of {state.get('name')} is finished"
         return ""
@@ -236,7 +243,7 @@ class AssetRepoTools:
         from jarvis_books.assetrepo.factory import AssetFactory
         from jarvis_books.openclaw.slots import SlotRunner
         from jarvis_books.openclaw.takeover import run_game_tests
-        hub = self._hub()
+        hub = self._studio_hub()
         notify = self.openclaw_notify or None
         kit = self._studio().assets()
         factory = AssetFactory(self.asset_repo(), kit, self._game_folder, notify=notify)

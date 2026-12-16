@@ -86,8 +86,21 @@ def empty_slot(n: int) -> dict:
             "stable": None, "history": [], "assigned": 0.0, "waiting_for": ""}
 
 
+_SHARED: dict[str, "GameSlots"] = {}
+_SHARED_LOCK = threading.Lock()
+
+
 class GameSlots:
     """The five slots, their queues and history, saved atomically in `JarvisBooks\\game_slots\\slots.json`."""
+
+    @classmethod
+    def shared(cls, folder: Path) -> "GameSlots":
+        """One GameSlots per folder in this Jarvis, so the chat, the War Room and the running job see one state."""
+        key = str(Path(folder).resolve())
+        with _SHARED_LOCK:
+            if key not in _SHARED:
+                _SHARED[key] = cls(Path(folder))
+            return _SHARED[key]
 
     def __init__(self, folder: Path, clock: Callable[[], float] = time.time):
         self.folder = Path(folder)
@@ -327,10 +340,22 @@ class SlotRunner:
     # ---- one visit
     def visit(self, n: int, cancel: threading.Event) -> dict:
         slot = self.slots.get(n)
+        if not slot["game"] or slot["paused"]:  # released or paused since the round started
+            return {"result": "skipped"}
         key, game = slot["game"], Path(slot["game"])
         git = self.git(game)
+        git.init()
         git.commit(f"{STUDIO} slot {n}: work saved before a visit")
         base = git.head() if git.clean() else ""
+        try:
+            return self._work(n, key, game, slot, git, base, cancel)
+        except Cancelled:
+            if base:  # stopped mid-visit: untested changes never become the next visit's starting point
+                git.undo_to(base)
+            raise
+
+    def _work(self, n: int, key: str, game: Path, slot: dict, git: GameGit, base: str,
+              cancel: threading.Event) -> dict:
         queued = bool(slot["queue"])
         focus = FOCUS[slot["focus"] % len(FOCUS)]
         task = slot["queue"][0]["text"] if queued else focus[2]

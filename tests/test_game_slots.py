@@ -377,8 +377,65 @@ def test_asset_tools_from_jarvis(box, games, tmp_path):
     assert out["added"] and out["check"]["state"] == "approved"
     found = box.call("asset_repo_search", {"text": "crate"})
     assert found["assets"][0]["id"] == out["asset_id"] and found["assets"][0]["releasable"]
-    request = box.call("asset_repo_request", {"description": "a red fuel barrel", "game": "Ball"})
+    asked = box.call("asset_repo_request", {"description": "a red fuel barrel", "game": "Ball"})
+    assert asked["needs_approval"]  # the factory will put it in the game later
+    request = box.gate.answer(True, asked["request_id"])["result"]
     assert request["queued"] and "game_slot_assign" in request["say"]
-    assert box.call("asset_repo_request", {"description": "x", "game": "No such game"})["error"]
+    assert box._t_asset_repo_request("x", "No such game")["error"]
     status = box.call("asset_repo_status")
     assert status["assets"] == 1 and status["requests"][0]["description"] == "a red fuel barrel"
+
+
+# ---- review fixes ----------------------------------------------------------------------------------------------------
+def test_the_model_hub_still_uses_its_own_hub(box):
+    from jarvis_books.assistant.nexus_tools import NexusTools
+    assert type(box)._hub is NexusTools._hub
+
+
+def test_an_unknown_game_name_never_picks_another_game(box, games):
+    (games[0] / "HANDOFF.md").write_text("1. step\n")
+    assert box._game_folder("Spaceship Zombies") is None
+    assert box._t_game_slot_assign("Spaceship Zombies")["error"]
+    assert box._game_folder("starship-outbreak") == games[0]
+
+
+def test_the_chat_and_the_war_room_share_one_slots_state(box, library, tmp_path, games):
+    other = ToolBox(library, writer=None, index=None, jobs=box.jobs, gate=box.gate)
+    other.insaneprime = box.insaneprime
+    assert other.game_slots() is box.game_slots()
+
+
+@needs_git
+def test_a_slot_released_during_a_round_is_skipped_not_run_in_the_current_folder(tmp_path, games):
+    slots = GameSlots(tmp_path / "slots")
+    slots.assign(games[0])
+    slots.release(1)
+    zub = Zubzero()
+    r, _ = runner(slots, zub, Results())
+    assert r.visit(1, threading.Event()) == {"result": "skipped"} and zub.asked == []
+
+
+@needs_git
+def test_stopping_mid_visit_undoes_the_untested_changes(tmp_path, games):
+    slots = GameSlots(tmp_path / "slots")
+    slots.assign(games[0])
+    cancel = threading.Event()
+    r, _ = runner(slots, Zubzero(), lambda g: cancel.set() or FAIL)  # stopped while the tests run
+    with pytest.raises(Cancelled):
+        r.visit(1, cancel)
+    assert (games[0] / "main.gd").read_text() == "# start\n"
+
+
+@needs_git
+def test_a_game_without_git_gets_its_own_repository_so_failures_can_be_undone(tmp_path):
+    folder = tmp_path / "plain" / "New Game"
+    folder.mkdir(parents=True)
+    (folder / "project.godot").write_text("config_version=5\n")
+    (folder / "main.gd").write_text("# start\n")
+    slots = GameSlots(tmp_path / "slots")
+    slots.assign(folder)
+    r, _ = runner(slots, Zubzero(), Results(FAIL, FAIL), fixes=0)
+    assert r.visit(1, threading.Event())["result"] == "undone"
+    assert (folder / ".git").is_dir() and (folder / "main.gd").read_text() == "# start\n"
+    r.tests = Results()
+    assert r.visit(1, threading.Event())["version"] == "0.1.1"
