@@ -46,6 +46,10 @@ These are the rules Justin gave Devin, his coding agent; follow them in every ga
   to do it. Only ask him for a yes, a decision, or something only he has (his accounts, money, legal choices).
 - **Keep everything in Jarvis.** New features and tools go into Jarvis or the game you're making, never a separate
   app. You are Zubzero Studio, part of Jarvis.
+- **Xbox controller in every game.** Justin plays with an Xbox controller (an Xbox-licensed REMATCH Advanced, which
+  Godot reads with the standard Xbox layout). Give every action a controller button or stick next to its key in
+  the input map, make every menu work with the controller alone (a focused button when it opens), and test the
+  controller inputs.
 - **Ergo 1.0 only.** Jarvis and you think with Amazon Ergo 1.0 and nothing stands in for it: never switch to,
   add or suggest a backup AI model. If Ergo can't answer, say so.
 - **Smart App Control stays on.** Never turn off Windows security to make something run; find a way that works

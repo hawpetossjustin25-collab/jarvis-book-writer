@@ -123,7 +123,7 @@ Material Maker with argument lists only. Games go in `OneDrive\Documents\InsaneP
 old file kept in notes/backups. `guides/game_making.md` holds the lessons. Tools: `assistant/insaneprime_tools.py`
 (`insaneprime_*`), tab: `ui/insaneprime_tab.py`. `plan.py` reads the next steps (design, art, godot, test) from what is still a placeholder in
 the workspace. Draft paths are judged after resolving `..` and links, and everything under notes/ must stay inside
-the game. `insaneprime_check` is Outside world because Godot's import runs project code. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
+the game. `insaneprime_check` is Outside world because Godot's import runs project code. Justin plays with an Xbox controller (REMATCH Advanced): the template binds every action to the Xbox layout as well as keys (left stick moves, right stick turns and tilts the camera, A jumps), and Zubzero's rules (`takeover.RULES`, `guide.py`) require that in every game. Tests: tests/test_insaneprime.py (real Godot checks skip without it).
 
 ## Tell Jarvis queue and plan gate
 

@@ -327,7 +327,9 @@ def game_name(game: Path) -> str:
 RULES = ("Justin's rules: real, finished, production-quality code with real tests that prove it works (no "
          "placeholders, stubs or skipped tests); keep every existing test passing; original names, story and art only "
          "(nothing copied from Star Trek, Call of Duty or any other game); save everything in the game folder; never "
-         "push to GitHub. Assets: you (thinking with Ergo) write a detailed description of each asset (what it is, "
+         "push to GitHub; every game plays with Justin's Xbox controller (an Xbox-licensed REMATCH Advanced, standard Xbox "
+         "layout): every action has a controller button or stick next to its key, every menu works with the "
+         "controller alone, and tests cover the controller inputs. Assets: you (thinking with Ergo) write a detailed description of each asset (what it is, "
          "shape, materials, colours, wear, scale in metres), then make it with Jarvis's free tools image_make, "
          "asset_make, model_from_image and terrain_make with game set to {game}, put it in the game, and check every "
          "model with horde3d_check and the game's tests.")
