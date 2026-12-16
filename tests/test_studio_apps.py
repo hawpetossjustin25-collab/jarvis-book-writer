@@ -571,6 +571,16 @@ def test_a_watched_app_command_stops_on_what_it_prints_or_on_silence(monkeypatch
         proc.run(SLEEP, stop=lambda text: None, timeout=60)
 
 
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="start_new_session is POSIX")
+def test_a_watched_command_returns_when_a_helper_keeps_its_pipe_open():
+    from jarvis_books.studio_apps import proc
+    helper = ("import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(40)'], "
+              "start_new_session=True); print('hi', flush=True)")
+    t = time.monotonic()
+    done = proc.run([sys.executable, "-c", helper], stop=lambda text: None, timeout=60)
+    assert (done.returncode, done.stdout) == (0, "hi\n") and time.monotonic() - t < 20
+
+
 def test_stopping_a_studio_job_stops_the_app(box, monkeypatch):
     from jarvis_books.studio_apps.proc import run
     monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": run(SLEEP).returncode == 0})

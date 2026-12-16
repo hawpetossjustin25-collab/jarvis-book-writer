@@ -141,13 +141,13 @@ def _run_watched(cmd: list, timeout: Optional[float], stop: Optional[Callable[[s
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
             pass
-        for t in readers:
-            t.join(timeout=5)  # something outside the tree may still hold the pipes; the threads are daemons
-        for f in (p.stdout, p.stderr):
-            try:
-                f.close()
-            except OSError:
-                pass
+        for t, f in zip(readers, (p.stdout, p.stderr)):
+            t.join(timeout=5)
+            if not t.is_alive():  # a helper outside the tree still holding the pipe: closing would wait on the reader
+                try:
+                    f.close()
+                except OSError:
+                    pass
     stdout, stderr = "".join(out), "".join(err)
     if reason is None and stop is not None:
         reason = stop(stdout + stderr)  # it printed the reason and exited by itself before the next check
