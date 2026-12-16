@@ -21,7 +21,7 @@ from typing import Callable, Optional
 
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.openclaw.manager import OpenClawError
-from jarvis_books.studio_apps.proc import cancelling
+from jarvis_books.studio_apps.proc import Halted, cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
 PLAN_FILE = "HANDOFF.md"
@@ -32,6 +32,7 @@ STILL_WORKING_EVERY = 5
 RETRY_FIRST_S = 60.0
 RETRY_MOST_S = 900.0
 TEST_TIMEOUT_S = 3600
+TEST_QUIET_S = 900  # a test run that prints nothing this long is stuck
 SAY_CHARS = 700
 GIT_NAME = "Zubzero Studio"
 GIT_EMAIL = "zubzero-studio@localhost"
@@ -159,14 +160,17 @@ def _run_game_tests(godot: Optional[str], game: Path, timeout: int) -> dict:
         return {"ok": False, "error": f"the game has no test suite yet ({TEST_RUNNER} is missing); add one"}
     ctl = GodotControl(godot, game, timeout_s=timeout)
     try:
-        ctl._run(["--import"], timeout)
+        ctl._run(["--import"], timeout, stop=GodotControl.crashed)
         proc = ctl._run(["--fixed-fps", "60", f"res://{TEST_RUNNER}", "--", "--test", "--gsf-test",
-                         "--report=res://reports/test_report.json"], timeout)
+                         "--report=res://reports/test_report.json"], timeout,
+                        stop=GodotControl.crashed, quiet_s=min(TEST_QUIET_S, timeout))
     except GodotError as exc:
         return {"ok": False, "error": str(exc)}
+    except Halted as exc:
+        return _halted(exc)
     out = (proc.stdout or "") + (proc.stderr or "")
     errors = GodotControl._errors(out)
-    failures = [ln.strip() for ln in out.splitlines() if ln.startswith("FAIL ")][:30]
+    failures = _failures(out)
     m = _RESULT.search(out)
     if not m:
         return {"ok": False, "exit": proc.returncode, "errors": errors,
@@ -174,6 +178,23 @@ def _run_game_tests(godot: Optional[str], game: Path, timeout: int) -> dict:
     passed, failed, skipped = map(int, m.groups())
     return {"ok": passed > 0 and failed == 0 and proc.returncode == 0 and not errors, "passed": passed,
             "failed": failed, "skipped": skipped, "exit": proc.returncode, "failures": failures, "errors": errors}
+
+
+def _failures(out: str) -> list[str]:
+    return [ln.strip() for ln in out.splitlines() if ln.startswith("FAIL ")][:30]
+
+
+def _halted(exc: Halted) -> dict:
+    """Godot crashed or went quiet: the failures so far, the test it was on and the end of its output."""
+    from jarvis_books.studio_apps.godot import GodotControl
+
+    out = (exc.stdout or "") + (exc.stderr or "")
+    started = [ln.strip()[4:] for ln in out.splitlines() if ln.startswith("RUN ")]
+    error = exc.reason + (f" during {started[-1]}" if started else " during the tests")
+    script = out.find("GDScript backtrace")
+    tail = out[script:script + 1500] if script >= 0 else out[-1500:]
+    return {"ok": False, "error": error, "failures": _failures(out), "errors": GodotControl._errors(out),
+            "output": tail}
 
 
 def tests_summary(r: dict) -> str:
@@ -189,8 +210,8 @@ def tests_summary(r: dict) -> str:
 
 def tests_problems(r: dict) -> str:
     lines = list(r.get("failures") or []) + list(r.get("errors") or [])
-    if not lines:
-        lines = [r.get("error") or tests_summary(r)]
+    if not lines or "passed" not in r and r.get("error"):
+        lines = [r.get("error") or tests_summary(r)] + lines
         if r.get("output"):
             lines.append(r["output"][-1500:])
     return "\n".join(str(x) for x in lines)[:3000]

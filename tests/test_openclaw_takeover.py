@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ from jarvis_books.openclaw.games import is_new_game
 from jarvis_books.openclaw.manager import OpenClawError
 from jarvis_books.openclaw.takeover import (GameGit, GameTakeover, TakeoverError, TakeoverStore, find_game,
                                             plan_steps, run_game_tests, said_done, step_title, wants_takeover)
+from jarvis_books.studio_apps import godot as godot_mod, proc
 from jarvis_books.studio_apps.locate import find_app
 from jarvis_books.telegram_relay import TelegramRelay
 from jarvis_books.writer.pipeline import Cancelled
@@ -377,6 +379,38 @@ def test_real_godot_suite_failures_come_back(tmp_path):
 def test_real_godot_suite_without_a_result_line_fails(tmp_path):
     r = run_game_tests(GODOT, godot_game(tmp_path / "none", "pass", 0), 300)
     assert not r["ok"] and r["error"] == "the test runner printed no RESULT line"
+
+
+@needs_godot
+def test_real_godot_crash_comes_back_with_the_test_it_was_on(tmp_path):
+    body = 'print("FAIL test_b.gd::test_two (2 ms) - expected 3")\n\tprint("RUN test_c.gd::test_bed")\n\tOS.crash("boom")'
+    r = run_game_tests(GODOT, godot_game(tmp_path / "crash", body, 0), 300)
+    assert not r["ok"] and r["error"] == "Godot crashed during test_c.gd::test_bed", r
+    assert r["failures"] == ["FAIL test_b.gd::test_two (2 ms) - expected 3"]
+    problems = tk.tests_problems(r)
+    assert problems.startswith("Godot crashed during test_c.gd::test_bed") and "expected 3" in problems
+
+
+def test_hung_crash_and_silent_runs_are_stopped_early(tmp_path, monkeypatch):
+    """A crashed Godot that hangs (as on Windows) is stopped seconds after its crash report, not at the timeout."""
+    monkeypatch.setattr(proc, "STOP_GRACE_S", 0.5)
+    game = tmp_path / "g"
+    (game / "tests").mkdir(parents=True)
+    (game / "project.godot").write_text("")
+    (game / "tests" / "test_runner.tscn").write_text("")
+    hang = "import sys,time\nif '--import' in sys.argv: sys.exit(0)\n%s\ntime.sleep(120)\n"
+    crash = "print('RUN a.gd::test_x', flush=True)\nprint('CrashHandlerException: Program crashed', flush=True)"
+    fake = tmp_path / "fake.py"
+    real_run = proc.run
+    monkeypatch.setattr(godot_mod, "run_app", lambda cmd, **kw: real_run([sys.executable, str(fake), *cmd[1:]], **kw))
+    fake.write_text(hang % crash)
+    start = time.monotonic()
+    r = run_game_tests("godot", game, 300)
+    assert r["error"] == "Godot crashed during a.gd::test_x" and time.monotonic() - start < 30, r
+    monkeypatch.setattr(tk, "TEST_QUIET_S", 1)
+    fake.write_text(hang % "print('RUN a.gd::test_y', flush=True)")
+    r = run_game_tests("godot", game, 300)
+    assert r["error"].endswith("printed nothing for 1 seconds during a.gd::test_y"), r
 
 
 def test_no_suite_or_no_godot(tmp_path):

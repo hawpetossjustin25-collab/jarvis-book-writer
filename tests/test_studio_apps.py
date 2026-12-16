@@ -548,6 +548,29 @@ def test_a_cancelled_app_command_is_killed():
         run(SLEEP, timeout=0.5)
 
 
+def test_a_watched_app_command_stops_on_what_it_prints_or_on_silence(monkeypatch):
+    from jarvis_books.studio_apps import proc
+    from jarvis_books.writer.pipeline import Cancelled
+    import threading
+    monkeypatch.setattr(proc, "STOP_GRACE_S", 0.3)
+    crash = [sys.executable, "-c", "import time; print('a', flush=True); print('CRASH', flush=True); time.sleep(30)"]
+    t = time.monotonic()
+    with pytest.raises(proc.Halted) as halted:
+        proc.run(crash, stop=lambda text: "it crashed" if "CRASH" in text else None, timeout=60)
+    assert time.monotonic() - t < 10 and halted.value.reason == "it crashed" and halted.value.stdout == "a\nCRASH\n"
+    with pytest.raises(proc.Halted) as quiet:
+        proc.run(SLEEP, quiet_s=0.5, timeout=60)
+    assert "printed nothing for 0 seconds" in quiet.value.reason and time.monotonic() - t < 20
+    done = proc.run([sys.executable, "-c", "print('hi')"], stop=lambda text: None, quiet_s=30)
+    assert (done.returncode, done.stdout) == (0, "hi\n")
+    with pytest.raises(subprocess.TimeoutExpired):
+        proc.run(SLEEP, quiet_s=30, timeout=0.5)
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    with proc.cancelling(cancel), pytest.raises(Cancelled):
+        proc.run(SLEEP, stop=lambda text: None, timeout=60)
+
+
 def test_stopping_a_studio_job_stops_the_app(box, monkeypatch):
     from jarvis_books.studio_apps.proc import run
     monkeypatch.setattr(StudioApps, "call", lambda self, n, a=None: {"ok": run(SLEEP).returncode == 0})

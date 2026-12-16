@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from jarvis_books.studio_apps.proc import run as run_app
+from jarvis_books.studio_apps.proc import Halted, run as run_app
 
 MARK = "JARVIS_RESULT:"
 SCRATCH = ".jarvis"
@@ -19,6 +19,7 @@ NODE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_ ]{0,63}$")
 CLASS_NAME = re.compile(r"^[A-Z][A-Za-z0-9]{1,63}$")
 RES_PATH = re.compile(r"^res://[A-Za-z0-9_./ -]+$")
 PRESETS = {"Windows Desktop": "Windows Desktop", "Linux": "Linux"}
+CRASH_MARKS = ("Program crashed with signal", "CrashHandlerException: Program crashed")
 
 
 class GodotError(Exception):
@@ -58,15 +59,22 @@ class GodotControl:
         if not self.project or not (self.project / "project.godot").is_file():
             raise GodotError("the game project (project.godot) wasn't found")
 
-    def _run(self, args: list[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
+    def _run(self, args: list[str], timeout: Optional[int] = None, **watch) -> subprocess.CompletedProcess:
+        """`watch` (stop, quiet_s) goes to proc.run, which raises proc.Halted when it stops Godot early."""
         self._need()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
         try:
             return run_app([self.exe, "--headless", "--path", str(self.project), *args], capture_output=True,
                                   text=True, encoding="utf-8", errors="replace", timeout=timeout or self.timeout_s,
-                                  creationflags=flags)
+                                  creationflags=flags, **watch)
         except subprocess.TimeoutExpired:
             raise GodotError(f"Godot didn't finish within {timeout or self.timeout_s} seconds")
+
+    @staticmethod
+    def crashed(text: str) -> Optional[str]:
+        """A reason when Godot printed its crash handler's report. On Windows a crashed Godot can hang instead of
+        exiting, so a run that is watched with this is stopped in seconds instead of at its timeout."""
+        return "Godot crashed" if any(m in text for m in CRASH_MARKS) else None
 
     @staticmethod
     def _errors(text: str) -> list[str]:

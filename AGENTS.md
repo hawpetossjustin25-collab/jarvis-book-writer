@@ -363,7 +363,9 @@ one-at-a-time line (`LONG_KINDS` in `jobs.py`). It reads the numbered items unde
 (`plan_steps`, items marked "(done)" skipped) and gives Zubzero one step at a time in the session
 `takeover-<name>`. After every turn Jarvis runs the game's whole suite itself (`run_game_tests`: import, then
 `tests/test_runner.tscn` headless at 60 fps; ok needs a RESULT line with passes, 0 failed, exit 0 and no script
-errors). A step is done only when the answer's last line is STEP DONE and the suite passes; failures go back with no
+errors). Godot's crash report (`GodotControl.crashed`) or 15 minutes without output (`TEST_QUIET_S`) stops the run
+within seconds (`proc.run` `stop`/`quiet_s`, `proc.Halted`): a crashed Godot on Windows hangs instead of exiting, and the
+failure names the last `RUN` test and carries the GDScript backtrace. A step is done only when the answer's last line is STEP DONE and the suite passes; failures go back with no
 round limit. Then `refine_rounds` (default 10) refinement rounds; one still failing after `REFINE_FIXES` fixes is
 undone with git. Progress is saved after every turn in `JarvisBooks\openclaw_takeovers\*.json`; when Jarvis closes it
 stays unfinished and `Studio._start_openclaw` starts it again (`resume_takeovers`); only cancelling ends it. Commits
