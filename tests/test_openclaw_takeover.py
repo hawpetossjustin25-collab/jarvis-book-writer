@@ -420,6 +420,13 @@ def test_a_crash_report_shows_the_crash_backtrace_first():
     assert "res://bed.gd:9" in r["output"] and "res://a.gd:1" not in r["output"]
 
 
+def test_many_failures_dont_crowd_out_the_crash_backtrace():
+    fails = "".join(f"FAIL t.gd::test_{i} (1 ms) - expected {'x' * 120}\n" for i in range(30))
+    crash = "RUN c.gd::test_bed\nProgram crashed with signal 11\nGDScript backtrace (most recent call first):\n    [0] bed (res://bed.gd:9)\n"
+    problems = tk.tests_problems(tk._halted(proc.Halted(["godot"], "Godot crashed", fails + crash, "")))
+    assert problems.startswith("Godot crashed during c.gd::test_bed") and "res://bed.gd:9" in problems
+
+
 def test_no_suite_or_no_godot(tmp_path):
     (tmp_path / "project.godot").write_text("")
     assert run_game_tests(None, tmp_path)["setup"]

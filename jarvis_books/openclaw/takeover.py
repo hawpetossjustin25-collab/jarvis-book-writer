@@ -210,10 +210,8 @@ def tests_summary(r: dict) -> str:
 
 def tests_problems(r: dict) -> str:
     lines = list(r.get("failures") or []) + list(r.get("errors") or [])
-    if not lines or "passed" not in r and r.get("error"):
-        lines = [r.get("error") or tests_summary(r)] + lines
-        if r.get("output"):
-            lines.append(r["output"][-1500:])
+    if not lines or "passed" not in r and r.get("error"):  # the error and its output first, before the 3000 cut
+        lines = [r.get("error") or tests_summary(r)] + ([r["output"][-1500:]] if r.get("output") else []) + lines
     return "\n".join(str(x) for x in lines)[:3000]
 
 
