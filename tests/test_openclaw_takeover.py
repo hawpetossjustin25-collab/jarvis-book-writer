@@ -557,6 +557,21 @@ def test_a_repository_in_the_home_folder_isnt_used_for_a_game(tmp_path, monkeypa
     assert GameGit(tmp_path).root == tmp_path
 
 
+@needs_git
+def test_a_takeover_in_the_home_folder_gets_its_own_repository_for_its_checkpoints(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    game = tmp_path / "Games" / "G"
+    game.mkdir(parents=True)
+    (game / "project.godot").write_text("config_version=5\n")
+    (game / "HANDOFF.md").write_text(HANDOFF)
+    t, _ = make(tmp_path, Turns(game=game), Results())
+    t.store.save(refining(game, 1))
+    out, _ = run(t, game)
+    assert out["ok"] and (game / ".git").is_dir() and GameGit(game).head()
+    assert subprocess.run(["git", "-C", str(tmp_path), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
+
+
 def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
     class NoCommits(GameGit):
         def commit(self, message):

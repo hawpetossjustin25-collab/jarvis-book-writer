@@ -426,6 +426,7 @@ class GameTakeover:
         state = self.prepare(game)
         game = Path(state["game"])
         plan = plan_path(game)
+        self.git(game).init()  # finished steps and refinement checkpoints need a repository of the game's own
         try:
             with cancelling(cancel):
                 while state["phase"] in ("steps", "refine"):
