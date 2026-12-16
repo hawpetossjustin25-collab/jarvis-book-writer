@@ -1520,23 +1520,12 @@ class ComponentEngine:
             n += 1
         return n
 
-    def queue_unchecked(self, limit: int = 1) -> int:
-        """Puts found parts that haven't had their real Godot check yet in the line, oldest first."""
-        with self._lock:
-            rows = self.db.execute(
-                "SELECT c.id FROM components c WHERE c.reuse='unchecked' AND c.category IN "
-                "('CODE','MECHANIC','ADAPTER','SCENE','ASSEMBLY') AND NOT EXISTS (SELECT 1 FROM component_jobs j "
-                "WHERE j.kind='check' AND j.target=c.id) ORDER BY c.created, c.id LIMIT ?", (limit,)).fetchall()
-        for row in rows:
-            self.enqueue("check", row["id"])
-        return len(rows)
-
     def find_work(self) -> bool:
-        """Lines up the next bounded piece of background work when the line is empty: repository assets not taken
-        apart yet first, then found parts that still need their check. True when there's work waiting."""
+        """Lines up repository assets not taken apart yet when the line is empty. True when there's work waiting.
+        Found code is never run in the background: checks run only when someone asks (component_check)."""
         if self.waiting():
             return True
-        return bool(self.queue_unscanned(limit=10) or self.queue_unchecked(limit=1))
+        return bool(self.queue_unscanned(limit=10))
 
     def jobs(self, status: str = "", limit: int = 50) -> list[dict]:
         with self._lock:

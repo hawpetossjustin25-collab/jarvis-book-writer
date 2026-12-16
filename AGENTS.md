@@ -434,7 +434,8 @@ outside its own game are warnings. `compose_code` (renames clashes, chains `_rea
 their checks, with `built_from` links; parts are never changed. `use` copies a part into a game's
 `res://components/<id>/`, reusing the game's own classes and autoloads. Work queue: `component_jobs`
 (`scan_asset`, `scan_project` in batches, `check`), a crash puts `working` jobs back in line; `AssetFactory.tick`
-runs one component job when no asset request is waiting (unscanned assets first, then one unchecked part), and a
+runs one component job when no asset request is waiting (unscanned assets; found code is never run in the
+background, checks only run when asked through `component_check`), and a
 slot change that's kept lines up a scan of that game (`AssetFactory.learn`). Tools: `component_scan` (Change),
 `component_search`/`show`/`compatible`/`plan`/`jobs` (Read), `component_check`/`combine`/`variation` (Outside
 world: they run found code in Godot), `component_use`/`component_license` (Change). Zubzero's rules tell it to look

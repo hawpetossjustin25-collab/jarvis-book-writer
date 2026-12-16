@@ -470,7 +470,7 @@ def test_queued_work_survives_a_restart_and_runs_in_bounded_steps(repo, game, fa
         engine.enqueue("format_disk", "C:")
 
 
-def test_the_factory_takes_assets_apart_and_checks_parts_between_requests(repo, game, fake, tmp_path):
+def test_the_factory_takes_assets_and_games_apart_between_requests(repo, game, fake, tmp_path):
     engine = ComponentEngine(repo)
     f = AssetFactory(repo, Kit(), lambda name: None, components=engine, godot=lambda: G)
     assert f.waiting() == 0 and f.tick() is None
@@ -481,8 +481,8 @@ def test_the_factory_takes_assets_apart_and_checks_parts_between_requests(repo, 
     f.learn(game)
     while f.waiting():
         f.tick()
-    assert engine.count()["reuse"].get("unchecked", 0) == 0  # every found part had its check
-    assert ["--script", "res://ucce_check.gd"] in fake.calls
+    assert engine.jobs("done")[0]["kind"] == "scan_project"
+    assert engine.count()["reuse"]["unchecked"] > 0 and fake.calls == []  # found code never runs in the background
 
 
 # ---- Jarvis and Zubzero ----------------------------------------------------------------------------------------------

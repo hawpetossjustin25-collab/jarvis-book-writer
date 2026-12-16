@@ -71,8 +71,8 @@ class AssetFactory:
         return self.components.enqueue("scan_project", str(project), {"license": license})
 
     def tick(self) -> Optional[dict]:
-        """Fills the next request, or else does one bounded piece of component work (take one asset apart, scan
-        the next batch of a project, or check one found part in Godot); None when there's nothing to do."""
+        """Fills the next request, or else does one bounded piece of component work (take one asset apart or scan
+        the next batch of a project); None when there's nothing to do."""
         req = self.repo.take_request()
         if req is None:
             if self.components is not None and self.components.find_work():
