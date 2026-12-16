@@ -280,9 +280,11 @@ class GameGit:
             return True
         if shutil.which("git") is None:
             return False
-        if self._run(["git", "init", "-q", str(self.folder)], capture_output=True, text=True, timeout=120).returncode:
+        plan = plan_path(self.folder)  # the hand-off plan beside the Godot folder rolls back with the game
+        own = plan.parent if plan and not _too_wide(plan.parent, self.folder) else self.folder
+        if self._run(["git", "init", "-q", str(own)], capture_output=True, text=True, timeout=120).returncode:
             return False
-        self.root, self.scope = self.folder, "."
+        self.root, self.scope = own, "."
         return True
 
     def tag(self, name: str, commit: str) -> bool:
@@ -295,8 +297,9 @@ class GameGit:
         """Throws away everything changed since `commit` (only ever a commit this job made or started from)."""
         if not self.available or not commit:
             return False
-        ok = self._git("restore", f"--source={commit}", "--staged", "--worktree", "--", self.scope).returncode == 0
-        return self._git("clean", "-q", "-fd", "--", self.scope).returncode == 0 and ok
+        if self._git("restore", f"--source={commit}", "--staged", "--worktree", "--", self.scope).returncode:
+            return False  # e.g. a commit from another repository: cleaning would delete the game's untracked files
+        return self._git("clean", "-q", "-fd", "--", self.scope).returncode == 0
 
 
 # ---- saved progress ------------------------------------------------------------------------------------------------
@@ -426,7 +429,10 @@ class GameTakeover:
         state = self.prepare(game)
         game = Path(state["game"])
         plan = plan_path(game)
-        self.git(game).init()  # finished steps and refinement checkpoints need a repository of the game's own
+        git = self.git(game)
+        if not git.available and git.init():  # a new repository of the game's own: older checkpoints aren't in it
+            state["round_base"] = ""
+            self.store.save(state)
         try:
             with cancelling(cancel):
                 while state["phase"] in ("steps", "refine"):

@@ -572,6 +572,49 @@ def test_a_takeover_in_the_home_folder_gets_its_own_repository_for_its_checkpoin
     assert subprocess.run(["git", "-C", str(tmp_path), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
 
 
+@needs_git
+def test_a_new_repository_includes_the_hand_off_plan_beside_the_godot_folder(tmp_path):
+    godot = tmp_path / "Starship Outbreak" / "godot"
+    godot.mkdir(parents=True)
+    (godot / "project.godot").write_text("config_version=5\n")
+    plan = godot.parent / "HANDOFF.md"
+    plan.write_text(HANDOFF)
+    git = GameGit(godot)
+    assert git.init() and git.root == godot.parent
+    base = git.commit("first")
+    plan.write_text(HANDOFF + "\n## Refinement 1\n")
+    (godot / "new.gd").write_text("# new\n")
+    assert GameGit(godot).undo_to(base)
+    assert plan.read_text() == HANDOFF and not (godot / "new.gd").exists()
+
+
+@needs_git
+def test_undoing_to_a_commit_the_repository_doesnt_have_deletes_nothing(tmp_path):
+    folder = tmp_path / "G"
+    folder.mkdir()
+    (folder / "project.godot").write_text("config_version=5\n")
+    git = GameGit(folder)
+    assert git.init()
+    assert not git.undo_to("0123456789abcdef0123456789abcdef01234567")
+    assert (folder / "project.godot").exists()
+
+
+@needs_git
+def test_a_resumed_round_from_a_home_folder_repository_never_rolls_back_into_the_new_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    game = tmp_path / "Games" / "G"
+    game.mkdir(parents=True)
+    (game / "project.godot").write_text("config_version=5\n")
+    (game / "HANDOFF.md").write_text(HANDOFF)
+    state = refining(game, 1)
+    state.update(round_started=True, round_base="0123456789abcdef0123456789abcdef01234567", round_fixes=5)
+    t, _ = make(tmp_path, Turns(), Results(failing("r1"), failing("r1"), PASS), refine_fixes=1)
+    t.store.save(state)
+    out, _ = run(t, game)
+    assert out["ok"] and out["undone"] == 0 and (game / "project.godot").exists() and (game / "HANDOFF.md").exists()
+
+
 def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
     class NoCommits(GameGit):
         def commit(self, message):
