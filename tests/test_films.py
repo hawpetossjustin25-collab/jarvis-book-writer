@@ -178,6 +178,13 @@ def test_film_slots_hold_five_films_with_their_own_kinds_of_work(tmp_path):
         GameSlots(tmp_path / "x", kind="book")
 
 
+def test_shared_film_slots_are_film_slots(tmp_path):
+    films = GameSlots.shared(tmp_path / "shared_films", kind="film")
+    assert films.kind == "film" and films.focus == FILM_FOCUS and films.label == "Film slot"
+    assert GameSlots.shared(tmp_path / "shared_films", kind="film") is films
+    assert GameSlots.shared(tmp_path / "shared_games").focus == FOCUS
+
+
 def test_a_film_visit_asks_for_film_work_and_keeps_it_only_when_its_tests_pass(tmp_path):
     film = create_film(tmp_path / "films", "Night Shift", "series")
     slots = GameSlots(tmp_path / "film_slots", kind="film")

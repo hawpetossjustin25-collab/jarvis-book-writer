@@ -137,7 +137,7 @@ class GameSlots:
         key = str(Path(folder).resolve())
         with _SHARED_LOCK:
             if key not in _SHARED:
-                _SHARED[key] = cls(Path(folder))
+                _SHARED[key] = cls(Path(folder), kind=kind)
             return _SHARED[key]
 
     def __init__(self, folder: Path, clock: Callable[[], float] = time.time, kind: str = "game"):
