@@ -54,7 +54,10 @@ FOCUS = (
      "run smoothly on Justin's laptop (2 cores, no graphics card, GL Compatibility), and add tests for what you fix."),
     ("builds", "build and release readiness",
      "Get the game ready to ship: settings, menus, saving, the Windows export preset, version text and a short "
-     "changelog in the game folder; check the asset licences listed in assets/library/library.json."),
+     "changelog in the game folder; check the asset licences listed in assets/library/library.json. Menus, HUDs and "
+     "settings come from the Menu & Interface Studio: pick finished ones first (menu_finished, then menu_install "
+     "with the game's title and theme), make new ones with menu_create (menu_concept for a background picture) and "
+     "run menu_check on each, so the finished ones are kept for the next game."),
 )
 VISIT = ("You are working on the game {name} in {game} (Godot 4.8, GDScript) in Jarvis's game slot {n}. Read its "
          "hand-off notes and design documents if it has them.\n\nThis visit: {task}\n\n" + RULES + "\n\nDo one real, "
@@ -455,6 +458,11 @@ class SlotRunner:
             s.update(last_tests=last, last_problems="", failed_visits=0)
             s["history"] = (s["history"] + [record])[-KEEP_HISTORY:]
         g.update(n, key, change)
+        if commit and self.factory is not None and hasattr(self.factory, "learn"):
+            try:
+                self.factory.learn(Path(key))  # its new tested parts join the component catalog
+            except Exception:  # noqa: BLE001 - the catalog never stops a slot
+                pass
         if queued or commit:
             self._say(f"{g.label} {n} ({slot['name']}): {title} - kept ({tests_summary(last)}"
                       f"{', development version ' + record['version'] if 'version' in record else ''}).\n\n"

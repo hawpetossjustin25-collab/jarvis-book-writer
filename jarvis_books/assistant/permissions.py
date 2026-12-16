@@ -82,6 +82,12 @@ TOOL_LEVELS = MappingProxyType({
     # slots run Zubzero on a game by themselves, so starting them is System
     "asset_repo_search": READ, "asset_repo_info": READ, "asset_repo_status": READ, "asset_repo_add": CHANGE,
     "asset_repo_version": CHANGE, "asset_repo_use": CHANGE, "asset_repo_request": CHANGE,
+    "menu_create": CHANGE, "menu_revise": CHANGE, "menu_show": READ, "menu_finished": READ, "menu_install": CHANGE,
+    "menu_check": OUTSIDE, "menu_concept": CHANGE,
+    # the component engine: checks and combinations run found code in Godot, so they are Outside world like menu_check
+    "component_scan": CHANGE, "component_search": READ, "component_show": READ, "component_compatible": READ,
+    "component_plan": READ, "component_check": OUTSIDE, "component_combine": OUTSIDE, "component_variation": OUTSIDE,
+    "component_use": CHANGE, "component_license": CHANGE, "component_jobs": READ,
     "game_slots_status": READ, "game_slot_assign": SYSTEM, "game_slot_control": CHANGE, "game_slot_task": SAFE,
     "game_slot_promote": CHANGE,
     # film slots (AceBot Films) work the same way; rendering runs the film project's code in Godot

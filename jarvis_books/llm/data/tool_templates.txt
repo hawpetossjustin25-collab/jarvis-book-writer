@@ -882,6 +882,26 @@ film_slot_task | [have|tell] film slot {slot:n} [to|] {task:instructions}
 film_slot_control | pause film slot {slot:n} | {"action": "pause"}
 film_slot_control | resume film slot {slot:n} | {"action": "resume"}
 film_render | render [the film|the movie|the series|] {film:title}
+menu_finished | [show|list|what are] [the|] finished menus
+menu_create | [make|create|save] [a|] menu [from|with] {spec:text}
+menu_revise | save {spec:text} as the next version of menu {asset_id:text}
+menu_show | [show|open] menu {asset_id:text}
+menu_install | [install|put|use] menu {asset_id:text} in {game:title}
+menu_finished | [show|list|what are] [the|] finished {menu_type:text} menus
+menu_check | [check|test] the menus [in|of|for] {game:title}
+menu_concept | [make|draw|create] [a|] menu [background|picture|concept] [of|showing|with] {description:text} for {game:title}
+component_scan | [scan|take apart|extract parts from|mine] [the game|] {game:title} [for parts|for components|]
+component_search | [find|search for|look for] [reusable|] [parts|components] [for|with|like] {text:text}
+component_show | [show|open] component {component_id:text}
+component_plan | [plan|how do I make] {request:text} from [existing|] parts
+component_check | [check|test] component {component_id:text}
+component_use | [put|use|install] component {component_id:text} in {game:title}
+component_compatible | [can|do] [the|] [parts|components] {ids:text} [fit|go|work] together
+component_combine | [combine|merge|recombine] [the|] code [parts|components] {ids:text} into {name:text} | {"kind": "code"}
+component_combine | [combine|merge|recombine] [the|] scene [parts|pieces] {ids:text} into {name:text} | {"kind": "scene"}
+component_variation | [make|build] a variation of [component|] {component_id:text} with {changes:text}
+component_license | set [the|] [licence|license] of [component|] {component_id:text} to {license:text}
+component_jobs | [show|list] [the|] component [jobs|queue|line]
 openclaw_setup | install openclaw [agent|] | {"action": "install"}
 openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
 openclaw_setup | [stop|shut down] openclaw [agent|] | {"action": "stop"}

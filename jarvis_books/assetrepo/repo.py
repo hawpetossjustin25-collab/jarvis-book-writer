@@ -30,6 +30,7 @@ KINDS = {
     "material": (".ptex",),
     "doc": (".md", ".txt", ".json"),
     "video": (".mp4", ".webm", ".mov", ".mkv"),  # film clips (AceBot Films)
+    "menu": (".zmenu",),  # Menu & Interface Studio menus (menus.py)
 }
 REVIEW = "license_review_required"
 # Licences that may ship in a game Justin sells. "original" is made on this computer by Jarvis's own makers or by hand.

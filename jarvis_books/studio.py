@@ -234,6 +234,7 @@ class Studio:
         self.telegram.take_over = lambda text: self.tools.call("openclaw_take_over_game", {"game": text},
                                                                source=GATE_OPENCLAW)
         self.tools.openclaw = self.war_tools.openclaw = self.openclaw
+        self.tools.ergo = self.war_tools.ergo = self.ergo  # the component engine writes stories with Ergo only
         from jarvis_books.steam.steamcmd import SteamCmd
         self.tools.steam = self.war_tools.steam = SteamCmd(self.home)
         self.tools.openclaw_notify = self.war_tools.openclaw_notify = lambda text: self.telegram_relay.send_all(text, OPENCLAW)

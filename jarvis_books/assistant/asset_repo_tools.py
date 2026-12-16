@@ -3,6 +3,7 @@ slots (mixed into the ToolBox).
 They don't start with openclaw_, so Zubzero sees them through the bridge too and can manage the slots and assets."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +19,11 @@ ASSET_WORDS = ("asset", "assets", "model", "models", "texture", "picture", "repo
 FILM_WORDS = ("film", "films", "movie", "movies", "series", "tv", "show", "episode", "acebot", "render", "slot",
               "slots", "shot", "shots", "storyboard")
 FILMS_FOLDER = "AceBot Films"
+MENU_WORDS = ("menu", "menus", "hud", "settings", "interface", "ui", "pause", "main menu", "start screen", "button",
+              "buttons", "theme", "loading screen", "inventory")
+COMPONENT_WORDS = ("component", "components", "part", "parts", "reuse", "reusable", "combine", "recombine",
+                   "extract", "take apart", "mechanic", "mechanics", "module", "adapter", "variation", "catalog",
+                   "rebuild", "hybrid", "compatible", "provenance")
 SLOT_WORDS = ("slot", "slots", "five games", "5 games", "keep working", "keep improving", "continuous", "zubzero",
               "subzero", "stable", "version")
 
@@ -86,6 +92,88 @@ ASSET_REPO_DECLARATIONS = [
           "renders/<title>.mp4. shot: render only that shot (its scene name). film: the film's name or folder.",
           {"film": S, "shot": S}, ["film"]),
 ]
+MENU_SPEC = ("the menu as JSON: name, type (start, main, pause, settings, loading, hud, inventory, character, "
+             "multiplayer, map, mission, weapon, perk, upgrade, save_load, credits, dialog, developer or custom), title, "
+             "layout (vertical, horizontal, grid), align (center, left, right), buttons [{text, action: start_game, "
+             "open_menu (target: the other menu's name), main_menu, resume, close, restart, reset_settings, quit or "
+             "signal, target}], back (what the controller's B does: resume, close, open_menu or main_menu, with "
+             "back_target), settings (preset names such as audio.master_volume, graphics.fullscreen, graphics.vsync, "
+             "graphics.max_fps, graphics.camera_shake, controls.look_sensitivity, controls.invert_y, "
+             "accessibility.reduce_motion, interface.subtitles, or full definitions {setting_id: category.name, "
+             "display_name, type: bool, int, float, choice, text or color, default, minimum, maximum, step, choices, "
+             "description, runtime_binding: audio_bus:<bus>, window:fullscreen|vsync|max_fps or "
+             "group:<group>.<property>}), background (a repository picture's asset ID), theme_overrides")
+MENU_DECLARATIONS = [
+    _decl("menu_create", "Menu & Interface Studio: make a new game menu, HUD or settings screen and keep it in the "
+          "asset repository (an ID, versions, licence and where it's used). It's built from real Godot buttons, "
+          "sliders and tabs that fit any screen, and works with the Xbox controller alone. spec: " + MENU_SPEC +
+          ". description: what it's for.", {"spec": S, "description": S, "tags": S}, ["spec"]),
+    _decl("menu_revise", "Save a changed menu as its next version in the repository (earlier versions stay). spec: "
+          "the whole changed menu JSON (menu_show gives the current one).", {"asset_id": S, "spec": S, "note": S,
+                                                                             "major": B}, ["asset_id", "spec"]),
+    _decl("menu_show", "A repository menu's full description (its menu JSON), to reuse or change it.",
+          {"asset_id": S}, ["asset_id"]),
+    _decl("menu_finished", "Finished menus in the repository (their real Godot check passed), to pick from and "
+          "rebuild in a new game with menu_install. text: words to look for; menu_type: main, pause, settings, hud, "
+          "...", {"text": S, "menu_type": S}),
+    _decl("menu_install", "Rebuild a repository menu in a game: real Godot controls in ui/zubzero_menus, fitted to "
+          "the game (title, its theme, Start opening its first scene), its settings saved per player by the "
+          "GameSettings autoload. theme: JSON {name, colors {background, panel, text, accent as #rrggbb}, font_size, "
+          "corner_radius, panel_opacity} that every menu in the game shares; make_main: open the game with this menu. "
+          "Run menu_check after.", {"asset_id": S, "game": S, "title": S, "theme": S, "make_main": B},
+          ["asset_id", "game"]),
+    _decl("menu_check", "Open an installed menu in real Godot and check it: something has focus, the controller's "
+          "D-pad moves between controls, buttons match, every setting saves and loads back. Passing marks that menu "
+          "version finished in the repository. Also lists the game's installed menus when menu is empty.",
+          {"game": S, "menu": S}, ["game"]),
+    _decl("menu_concept", "Ask the asset factory for a menu picture (background, concept art, panel or icon) with "
+          "the free picture maker. It's kept in the asset repository and put in the game; use its asset ID as a "
+          "menu's background. Write a detailed description (scene, mood, colours, where the menu panel goes).",
+          {"description": S, "game": S, "project": S}, ["description"]),
+]
+COMPONENT_DECLARATIONS = [
+    _decl("component_scan", "Universal Creative Component Engine: take a game, a project folder or a repository asset "
+          "apart into reusable parts (scene pieces with their collision and scripts, single meshes inside a 3D model, "
+          "GDScript modules and the mechanics inside them, menu buttons, settings panels and themes, story blocks). "
+          "Originals are never changed. The first batch runs now and the rest waits in the background line. "
+          "license: the licence of what's scanned ('original' for Justin's own games; empty means unknown, which keeps "
+          "the parts out of release builds).", {"game": S, "folder": S, "asset_id": S, "license": S}),
+    _decl("component_search", "Search the component catalog for reusable parts. category: code, mechanic, adapter, "
+          "scene, mesh, image, menu, narrative or assembly; needs: a dependency it must have (an input action, node, "
+          "autoload...); approved_only: only parts that passed their real Godot check.",
+          {"text": S, "category": S, "needs": S, "approved_only": B}),
+    _decl("component_show", "A component's whole manifest: what it is, its files, what it needs, where it came from "
+          "(source, licence, the parts it was built from), its versions, checks and every game that uses it.",
+          {"component_id": S}, ["component_id"]),
+    _decl("component_compatible", "Can these parts be combined? Says compatible, compatible after an adapter or "
+          "change, or not compatible, with the reasons (engine, base class, missing dependencies, clashing names, "
+          "licence). ids: comma-separated component IDs; purpose: code, scene, menu or story; release: for a build "
+          "that will be sold.", {"ids": S, "purpose": S, "release": B}, ["ids"]),
+    _decl("component_plan", "Plan how to make something from existing parts: which tested parts fit the request, "
+          "what each brings and what's still missing (to make from scratch).", {"request": S, "kind": S},
+          ["request"]),
+    _decl("component_check", "Check a part in real Godot in a throw-away project (code compiles and runs a few frames; "
+          "scenes open). Passing approves it for reuse; failing says why.", {"component_id": S}, ["component_id"]),
+    _decl("component_combine", "Build something new from parts, saved as a new component only after it passes its "
+          "checks (the parts stay unchanged). kind: code (one GDScript feature from code parts, adapters made where "
+          "they don't match), scene (parts JSON list [{component_id, position [x,y,z], rotation_y, scale, name}]), "
+          "menu (through the Menu & Interface Studio, with title and menu_type) or story (a new mission written with "
+          "Ergo 1.0 from story parts; request says what to write). ids: comma-separated component IDs.",
+          {"kind": S, "ids": S, "name": S, "parts": S, "title": S, "menu_type": S, "request": S}, ["kind", "name"]),
+    _decl("component_variation", "Make a variant of a code part with different starting values. changes: JSON "
+          "{variable or constant: new value}. Saved as a new part that remembers what it varies; the original stays.",
+          {"component_id": S, "changes": S, "name": S}, ["component_id", "changes"]),
+    _decl("component_use", "Put an approved part into a game (res://components/<id>/, its own copies of what it needs; "
+          "the game's own classes and autoloads are used where it already has them) and record the use. release: "
+          "for a build that will be sold (only releasable licences).", {"component_id": S, "game": S, "release": B},
+          ["component_id", "game"]),
+    _decl("component_license", "Set a part's licence after checking where it came from (e.g. original, CC0-1.0, "
+          "MIT). Unknown licences keep it out of release builds.", {"component_id": S, "license": S},
+          ["component_id", "license"]),
+    _decl("component_jobs", "The component engine's background line (scans and checks waiting, done or failed) and "
+          "the catalog's totals.", {"status": S}),
+]
+ASSET_REPO_DECLARATIONS += MENU_DECLARATIONS + COMPONENT_DECLARATIONS
 ASSET_REPO_TOOLS = tuple(d["name"] for d in ASSET_REPO_DECLARATIONS)
 
 
@@ -93,6 +181,8 @@ class AssetRepoTools:
     """Mixed into ToolBox. Needs `self.insaneprime` (the StudioHub) and `self.openclaw` for the slots."""
 
     _asset_repo = None
+    _menu_studio = None
+    _components = None
     _game_slots = None
     _film_slots = None
 
@@ -103,6 +193,25 @@ class AssetRepoTools:
         if self._asset_repo is None:
             self._asset_repo = AssetRepository(hub.home)
         return self._asset_repo
+
+    def menu_studio(self):
+        from jarvis_books.assetrepo.menus import MenuStudio
+        if self._menu_studio is None:
+            self._menu_studio = MenuStudio(self.asset_repo())
+        return self._menu_studio
+
+    def components(self):
+        from jarvis_books.assetrepo.components import ComponentEngine
+        if self._components is None:
+            self._components = ComponentEngine(self.asset_repo(), self.menu_studio())
+        return self._components
+
+    def _godot_path(self) -> Optional[str]:
+        try:
+            path = self._studio_hub().app_path("godot")
+        except Exception:  # noqa: BLE001 - no Godot found: the checks say so
+            return None
+        return str(path) if path else None
 
     def game_slots(self):
         from jarvis_books.openclaw.slots import GameSlots
@@ -260,6 +369,200 @@ class AssetRepoTools:
         return {**repo.count(), "requests": [{k: r.get(k) for k in keep} for r in repo.requests(limit=15)],
                 "folder": str(repo.root)}
 
+    # ---- Menu & Interface Studio
+    @staticmethod
+    def _json(text, what: str):
+        from jarvis_books.assetrepo.menus import MenuError
+        if isinstance(text, dict):
+            return text
+        try:
+            value = json.loads(text or "")
+        except ValueError as exc:
+            raise MenuError(f"{what} isn't valid JSON: {exc}") from exc
+        if not isinstance(value, dict):
+            raise MenuError(f"{what} must be a JSON object")
+        return value
+
+    def _t_menu_create(self, spec: str, description: str = "", tags: str = "") -> dict:
+        def create():
+            out = self.menu_studio().create(self._json(spec, "spec"), description,
+                                            [t.strip() for t in (tags or "").split(",") if t.strip()])
+            out.pop("asset", None)
+            return out
+        return self._repo_call(create)
+
+    def _t_menu_revise(self, asset_id: str, spec: str, note: str = "", major: bool = False) -> dict:
+        def revise():
+            out = self.menu_studio().revise(asset_id.strip(), self._json(spec, "spec"), note, bool(major))
+            out.pop("asset", None)
+            return out
+        return self._repo_call(revise)
+
+    def _t_menu_show(self, asset_id: str) -> dict:
+        return self._repo_call(lambda: {"asset_id": asset_id.strip(), "menu": self.menu_studio().read(asset_id.strip())})
+
+    def _t_menu_finished(self, text: str = "", menu_type: str = "") -> dict:
+        found = self.menu_studio().finished(text, (menu_type or "").strip().lower())
+        return {"menus": found, "count": len(found)}
+
+    def _t_menu_install(self, asset_id: str, game: str, title: str = "", theme: str = "",
+                        make_main: bool = False) -> dict:
+        def install():
+            folder = self._need_game(game)
+            look = self._json(theme, "theme") if (theme or "").strip() else None
+            return self.menu_studio().install(asset_id.strip(), folder, title, look, bool(make_main),
+                                              requester=STUDIO)
+        return self._repo_call(install)
+
+    def _t_menu_check(self, game: str, menu: str = "") -> dict:
+        def check():
+            from jarvis_books.openclaw.takeover import TEST_LOCK
+            folder = self._need_game(game)
+            if not (menu or "").strip():
+                return {"menus": self.menu_studio().installed(folder)}
+            with TEST_LOCK:  # one heavy Godot run at a time on the 2-core laptop
+                return self.menu_studio().check(self._studio_hub().app_path("godot"), folder, menu.strip())
+        return self._repo_call(check)
+
+    def _t_menu_concept(self, description: str, game: str = "", project: str = "") -> dict:
+        return self._t_asset_repo_request(f"game menu art: {description}", game, project, "image", "menu_concept")
+
+    # ---- Universal Creative Component Engine
+    def _component_call(self, fn, *args, **kw) -> dict:
+        from jarvis_books.assetrepo.components import ComponentError
+        from jarvis_books.assetrepo.menus import MenuError
+        try:
+            return self._repo_call(fn, *args, **kw)
+        except (ComponentError, MenuError) as exc:
+            return {"error": str(exc)}
+
+    @staticmethod
+    def _ids(text) -> list[str]:
+        items = text if isinstance(text, list) else str(text or "").replace(";", ",").split(",")
+        return [i.strip() for i in items if str(i).strip()]
+
+    def _t_component_scan(self, game: str = "", folder: str = "", asset_id: str = "", license: str = "") -> dict:
+        from jarvis_books.assetrepo.components import ComponentError
+
+        def scan():
+            engine = self.components()
+            if asset_id.strip():
+                return engine.scan_asset(asset_id.strip())
+            target = self._game_folder(game) if game.strip() else None
+            if target is None and folder.strip():
+                target = Path(folder.strip().strip('"')).expanduser()
+            if target is None or not target.is_dir():
+                raise ComponentError(f"there's no game or folder {game or folder!r} to scan")
+            out = engine.scan_project(target, license.strip())
+            if out.get("left"):
+                engine.enqueue("scan_project", str(target), {"license": license.strip()})
+                out["say"] = (f"Took apart {out['files']} files; the other {out['left']} wait in the background line "
+                              "(the asset factory works through it between slot visits).")
+            return out
+        return self._component_call(scan)
+
+    def _t_component_search(self, text: str = "", category: str = "", needs: str = "",
+                            approved_only: bool = False) -> dict:
+        def search():
+            found = self.components().search(text, category.strip(), needs=needs.strip())
+            if approved_only:
+                found = [c for c in found if c["reuse"] == "approved"]
+            return {"components": found, "count": len(found)}
+        return self._component_call(search)
+
+    def _t_component_show(self, component_id: str) -> dict:
+        return self._component_call(self.components().manifest, component_id.strip())
+
+    def _t_component_compatible(self, ids: str, purpose: str = "", release: bool = False) -> dict:
+        return self._component_call(self.components().compatibility, self._ids(ids), purpose.strip(), bool(release))
+
+    def _t_component_plan(self, request: str, kind: str = "") -> dict:
+        return self._component_call(self.components().plan, request, kind.strip())
+
+    def _t_component_check(self, component_id: str) -> dict:
+        return self._component_call(self.components().check, component_id.strip(), self._godot_path())
+
+    def _t_component_combine(self, kind: str, name: str, ids: str = "", parts: str = "", title: str = "",
+                             menu_type: str = "", request: str = "") -> dict:
+        from jarvis_books.assetrepo.components import ComponentError
+
+        def combine():
+            engine, what = self.components(), (kind or "").strip().lower()
+            if what == "code":
+                return engine.compose_code(self._ids(ids), name, self._godot_path())
+            if what == "scene":
+                try:
+                    placed = json.loads(parts) if parts.strip() else [{"component_id": i} for i in self._ids(ids)]
+                except ValueError as exc:
+                    raise ComponentError(f"parts isn't valid JSON: {exc}") from exc
+                if not isinstance(placed, list) or not all(isinstance(p, dict) and p.get("component_id")
+                                                           for p in placed):
+                    raise ComponentError("parts must be a JSON list of {component_id, position, rotation_y, scale}")
+                return engine.compose_scene(placed, name, self._godot_path())
+            if what == "menu":
+                return engine.compose_menu(self._ids(ids), name, title or name, menu_type.strip() or "custom")
+            if what == "story":
+                return engine.compose_story(self._ids(ids), request or name, self._story_writer(), name)
+            raise ComponentError("kind must be code, scene, menu or story")
+        return self._component_call(combine)
+
+    def _story_writer(self):
+        """Ergo 1.0 writes stories from parts (Justin's pick), and nothing stands in for it."""
+        from jarvis_books.assetrepo.components import ComponentError
+        from jarvis_books.llm.errors import LLMError
+        from jarvis_books.llm.models import LLMRequest
+        ergo = getattr(self, "ergo", None)
+        if ergo is None or not getattr(ergo, "available", False):
+            raise ComponentError("writing a story from parts needs Ergo 1.0, and no Ergo key is saved")
+
+        def write(system: str, prompt: str, schema: dict) -> dict:
+            try:
+                answer = ergo.generate(LLMRequest(role="component_story", system=system, instruction=prompt,
+                                                  json_schema=schema, purpose="component story",
+                                                  allow_fallback=False))
+            except LLMError as exc:
+                raise ComponentError(f"Ergo 1.0 didn't write it: {exc}") from exc
+            if isinstance(answer.data, dict):
+                return answer.data
+            try:
+                return json.loads(answer.text)
+            except ValueError:
+                return {}
+        return write
+
+    def _t_component_variation(self, component_id: str, changes: str, name: str = "") -> dict:
+        from jarvis_books.assetrepo.components import ComponentError
+
+        def vary():
+            try:
+                values = json.loads(changes) if isinstance(changes, str) else changes
+            except ValueError as exc:
+                raise ComponentError(f"changes isn't valid JSON: {exc}") from exc
+            if not isinstance(values, dict) or not values:
+                raise ComponentError("changes must be a JSON object of {variable: new value}")
+            return self.components().variation(component_id.strip(), values, name, self._godot_path())
+        return self._component_call(vary)
+
+    def _t_component_use(self, component_id: str, game: str, release: bool = False) -> dict:
+        from jarvis_books.assetrepo.components import ComponentError
+
+        def use():
+            folder = self._game_folder(game)
+            if folder is None:
+                raise ComponentError(f"there's no game {game!r}")
+            return self.components().use(component_id.strip(), folder, bool(release), requester="Jarvis")
+        return self._component_call(use)
+
+    def _t_component_license(self, component_id: str, license: str) -> dict:
+        return self._component_call(self.components().set_license, component_id.strip(), license.strip())
+
+    def _t_component_jobs(self, status: str = "") -> dict:
+        def jobs():
+            engine = self.components()
+            keep = ("id", "kind", "target", "status", "tries", "error", "updated")
+            return {**engine.count(), "jobs": [{k: j.get(k) for k in keep} for j in engine.jobs(status.strip(), 20)]}
+        return self._component_call(jobs)
+
     # ---- game slots
     def _t_game_slots_status(self) -> dict:
         out = self.game_slots().status()
@@ -375,7 +678,8 @@ class AssetRepoTools:
         hub = self._studio_hub()
         notify = self.openclaw_notify or None
         kit = self._studio().assets()
-        factory = AssetFactory(self.asset_repo(), kit, self._delivery_folder, notify=notify)
+        factory = AssetFactory(self.asset_repo(), kit, self._delivery_folder, notify=notify,
+                               components=self.components(), godot=self._godot_path)
         return SlotRunner(self.game_slots(), self._openclaw(), lambda game: run_game_tests(hub.app_path("godot"), game),
                           notify, factory=factory, busy=self._slot_busy, films=self.film_slots())
 

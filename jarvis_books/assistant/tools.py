@@ -36,8 +36,8 @@ from jarvis_books.assistant.tutor_tools import TUTOR_DECLARATIONS, TUTOR_WORDS, 
 from jarvis_books.assistant.million_tools import MILLION_DECLARATIONS, MILLION_WORDS, MillionTools
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.assistant.openclaw_tools import OPENCLAW_DECLARATIONS, OPENCLAW_WORDS, OpenClawTools
-from jarvis_books.assistant.asset_repo_tools import (ASSET_REPO_DECLARATIONS, ASSET_WORDS, FILM_WORDS, SLOT_WORDS,
-                                                     AssetRepoTools)
+from jarvis_books.assistant.asset_repo_tools import (ASSET_REPO_DECLARATIONS, ASSET_WORDS, COMPONENT_WORDS, FILM_WORDS,
+                                                     MENU_WORDS, SLOT_WORDS, AssetRepoTools)
 from jarvis_books.assistant.steam_tools import STEAM_DECLARATIONS, STEAM_WORDS, SteamTools
 from jarvis_books.audio.narrator import EDGE_VOICES, GEMINI_VOICES
 from jarvis_books.audio.voices import AGES, ANOTHER, GEMINI_CATALOG, GENDERS, NARRATOR, another_edge, \
@@ -490,7 +490,9 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
             **{d["name"]: MILLION_WORDS for d in MILLION_DECLARATIONS},
             **{d["name"]: OPENCLAW_WORDS for d in OPENCLAW_DECLARATIONS},
             **{d["name"]: (SLOT_WORDS if d["name"].startswith("game_slot") else
-                           FILM_WORDS if d["name"].startswith("film_") else ASSET_WORDS)
+                           FILM_WORDS if d["name"].startswith("film_") else
+                           MENU_WORDS if d["name"].startswith("menu_") else
+                           COMPONENT_WORDS if d["name"].startswith("component_") else ASSET_WORDS)
                for d in ASSET_REPO_DECLARATIONS},
             **{d["name"]: STEAM_WORDS for d in STEAM_DECLARATIONS},
             **{d["name"]: NEXUS_WORDS + WEB_WORDS for d in NEXUS_DECLARATIONS},

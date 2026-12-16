@@ -396,6 +396,52 @@ Other projects use the repository too: `use()` and `asset_repo_request`/`asset_r
 path, e.g. an AceBot Films film) instead of a game, and the factory delivers there (`_delivery_folder`). Kind `video`
 holds film clips.
 
+**Menu & Interface Studio** (`assetrepo/menus.py`): menus, HUDs and settings screens are kind `menu` assets (`.zmenu`,
+a zip with `menu.json`; category `MENU-<type>`), so they get ids, versions, licence and usage like the rest, plus the
+working folder `asset_repository\Menu_Interface_Studio`. `check_menu` / `check_setting` / `check_theme` validate a
+menu: type, layout, buttons with real actions (start_game, open_menu, main_menu, resume, close, restart,
+reset_settings, quit, signal), what B does, settings (bool, int, float, choice, text, color; limits, step, default,
+`runtime_binding` only where the game can really do it: `audio_bus:`, `window:fullscreen|vsync|max_fps`,
+`group:<group>.<property>`; server-scope settings refused) and `PRESETS`. `MenuStudio.install` rebuilds a menu in a
+game: `menu_runtime/menu.gd` builds real controls in containers from `ui/zubzero_menus/menus/<slug>/menu.json`
+(themed from the game's shared `theme.json` plus the menu's `theme_overrides`; first control focused; D-pad, left
+stick, A and B work it), `menu_runtime/settings.gd` is the `GameSettings` autoload (ConfigFile `user://settings.cfg`,
+validated values, defaults, migration, a broken file kept as `.bad`, runtime bindings). Install adapts the title,
+theme and Start's scene, merges settings into `settings_schema.json` (players keep their values) and holds a per-game
+lock. `MenuStudio.check` opens the menu in real Godot (focus, D-pad moves focus, buttons match, every setting saves and
+loads back); passing marks that version approved, and `finished()` lists approved menus for the next game. Tools
+`menu_create`, `menu_revise`, `menu_show`, `menu_finished`, `menu_install`, `menu_check` (Outside world, holds
+`TEST_LOCK`), `menu_concept` (an asset-factory picture request). The slots' builds focus and Zubzero's rules say to
+reuse finished menus first. Not built yet: reading a layout out of a generated picture, menu animations and sounds,
+key/controller rebinding controls. Tests: tests/test_menu_studio.py.
+
+**Universal Creative Component Engine** (`assetrepo/components.py`, with `gdscript.py`, `tscn.py`, `gltf_parts.py`):
+reusable parts found inside games, repository assets, menus and story documents, in the same `assets.db`
+(`components`, `component_versions`, `component_dependencies`, `component_relationships`, `component_provenance`,
+`component_usage`, `component_validations`, `component_scans`, `component_jobs`, FTS5 `component_search`; meta
+`component_schema`). Ids look like `ZG-UCC-<CATEGORY>-000001` (CODE, MECHANIC, ADAPTER, SCENE, MESH, IMAGE, MENU,
+STORY, ASSEMBLY); files go under `asset_repository\components\files`, manifests under `components\manifests`. Nothing
+is executed to find parts: GDScript is read statically (members, the closure a mechanic needs, input actions, node
+paths, `class_name` classes and autoloads it uses; files that look like they hold a key are skipped), text scenes
+are split into branches with only the resources they use, glTF/GLB models into single meshes. A part keeps copies
+of the project files it needs under `deps/` at their original `res://` paths. The same content is kept once (sha256
+over the files), unchanged files are skipped on rescans, and parts with an unknown licence never go into release
+builds (`use(..., release=True)`). `check` runs a part in a throw-away Godot project (its autoloads, input actions and
+classes declared); code with `OS.execute` and similar calls is never run. Compile errors fail; errors from running
+outside its own game are warnings. `compose_code` (renames clashes, chains `_ready`/`_physics_process`),
+`adapter`, `variation`, `compose_scene`, `compose_menu` (through the Menu & Interface Studio) and `compose_story`
+(Ergo 1.0 only, `allow_fallback=False`, and every given story part must be used) save new components only after
+their checks, with `built_from` links; parts are never changed. `use` copies a part into a game's
+`res://components/<id>/`, reusing the game's own classes and autoloads. Work queue: `component_jobs`
+(`scan_asset`, `scan_project` in batches, `check`), a crash puts `working` jobs back in line; `AssetFactory.tick`
+runs one component job when no asset request is waiting (unscanned assets first, then one unchecked part), and a
+slot change that's kept lines up a scan of that game (`AssetFactory.learn`). Tools: `component_scan` (Change),
+`component_search`/`show`/`compatible`/`plan`/`jobs` (Read), `component_check`/`combine`/`variation` (Outside
+world: they run found code in Godot), `component_use`/`component_license` (Change). Zubzero's rules tell it to look
+in the catalog before writing systems from scratch. Not built yet: cutting objects out of generated 2D pictures
+(it needs a segmentation model), binary `.scn` scenes and skinned/animated meshes as separate parts.
+Tests: tests/test_components.py.
+
 ## AceBot Films and the five film slots
 
 `jarvis_books/films/`: a movie or TV series is a Godot 4.8 project in `Documents\AceBot Films\<title>`

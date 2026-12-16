@@ -47,20 +47,36 @@ def fits(request: str, asset: dict) -> float:
 class AssetFactory:
     def __init__(self, repo: AssetRepository, kit, game_folder: Callable[[str], Optional[Path]],
                  check: Callable[[Path], tuple[bool, str]] = check_file,
-                 notify: Optional[Callable[[str], object]] = None):
+                 notify: Optional[Callable[[str], object]] = None, components=None,
+                 godot: Callable[[], Optional[str]] = lambda: None):
         self.repo = repo
         self.kit = kit
         self.game_folder = game_folder
         self.check = check
         self.notify = notify
+        self.components = components  # the Universal Creative Component Engine (components.py), when connected
+        self.godot = godot
 
     def waiting(self) -> int:
-        return len(self.repo.requests("queued"))
+        """Requests in line, plus one when the component engine has (or just lined up) work."""
+        queued = len(self.repo.requests("queued"))
+        if queued or self.components is None:
+            return queued
+        return int(self.components.find_work())
+
+    def learn(self, project: Path, license: str = "") -> Optional[dict]:
+        """Lines up a game or film the slots just improved, so its new parts join the component catalog."""
+        if self.components is None:
+            return None
+        return self.components.enqueue("scan_project", str(project), {"license": license})
 
     def tick(self) -> Optional[dict]:
-        """Fills the next request; None when there's nothing to do."""
+        """Fills the next request, or else does one bounded piece of component work (take one asset apart, scan
+        the next batch of a project, or check one found part in Godot); None when there's nothing to do."""
         req = self.repo.take_request()
         if req is None:
+            if self.components is not None and self.components.find_work():
+                return self.components.tick(self.godot())
             return None
         try:
             return self._fill(req)
@@ -99,6 +115,8 @@ class AssetFactory:
             used = self.repo.use(asset_id, game, requester=req["requester"])
         self.repo.finish_request(req["id"], asset_id=asset_id,
                                  error="" if checked["state"] == "approved" else checked["detail"])
+        if self.components is not None and checked["state"] == "approved":
+            self.components.enqueue("scan_asset", asset_id)
         out = {"request_id": req["id"], "made": asset_id, "check": checked, "used": used}
         if self.notify is not None:
             try:

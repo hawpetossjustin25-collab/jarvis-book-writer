@@ -329,8 +329,13 @@ RULES = ("Justin's rules: real, finished, production-quality code with real test
          "(nothing copied from Star Trek, Call of Duty or any other game); save everything in the game folder; never "
          "push to GitHub; every game plays with Justin's Xbox controller (an Xbox-licensed REMATCH Advanced, standard Xbox "
          "layout): every action has a controller button or stick next to its key, every menu works with the "
-         "controller alone, and tests cover the controller inputs. Assets: you (thinking with Ergo) write a detailed description of each asset (what it is, "
-         "shape, materials, colours, wear, scale in metres), then make it with Jarvis's free tools image_make, "
+         "controller alone, and tests cover the controller inputs. Menus, HUDs and settings: reuse finished ones from "
+         "Jarvis's Menu & Interface Studio (menu_finished, menu_install) or make them there (menu_create, menu_check), "
+         "so every finished menu is kept for later games. Before writing a system, scene or story from scratch, look in "
+         "Jarvis's component catalog (component_search, component_plan) for tested parts from earlier games to reuse "
+         "or combine (component_combine, component_use); never copy a part whose licence isn't releasable into a "
+         "game for sale. Assets: you (thinking with Ergo) write a detailed "
+         "description of each asset (what it is, shape, materials, colours, wear, scale in metres), then make it with Jarvis's free tools image_make, "
          "asset_make, model_from_image and terrain_make with game set to {game}, put it in the game, and check every "
          "model with horde3d_check and the game's tests.")
 WORK = ("You are taking over the game {name} in {game} (Godot 4.8, GDScript). Read {plan} first: it says what already "
@@ -394,8 +399,11 @@ class GameTakeover:
         plan = plan_path(game)
         try:
             with cancelling(cancel):
-                self._steps(state, game, plan, progress, cancel)
-                self._refine(state, game, plan, progress, cancel)
+                while state["phase"] in ("steps", "refine"):
+                    self._steps(state, game, plan, progress, cancel)
+                    self._refine(state, game, plan, progress, cancel)
+                    if state["phase"] == "refine":
+                        break
         except Cancelled:
             if not closing():  # Jarvis closing isn't Justin stopping it: it carries on at the next start
                 state["phase"] = "cancelled"
@@ -413,8 +421,9 @@ class GameTakeover:
 
     def _steps(self, state: dict, game: Path, plan: Optional[Path], progress: Callable,
                cancel: threading.Event) -> None:
-        total = len(state["steps"])
         while state["phase"] == "steps":
+            self._new_steps(state, plan)
+            total = len(state["steps"])
             todo = [i for i, s in enumerate(state["steps"]) if not s["done"]]
             if not todo:
                 state["phase"] = "refine"
@@ -452,6 +461,10 @@ class GameTakeover:
                 cancel: threading.Event) -> None:
         git = self.git(game)
         while state["phase"] == "refine" and state["refined"] < state["refine_rounds"]:
+            if not state["round_started"] and self._new_steps(state, plan):
+                state["phase"] = "steps"  # steps added to the plan come before more refining
+                self.store.save(state)
+                return
             r, total = state["refined"] + 1, state["refine_rounds"]
             progress(state["refined"] / max(total, 1), f"refining round {r}/{total}")
             fmt = dict(name=state["name"], game=str(game), plan=plan.name if plan else PLAN_FILE, r=r, total=total,
@@ -498,6 +511,27 @@ class GameTakeover:
                           "row, so it was undone and the game is back to where it was.")
 
     # ---- helpers
+    def _new_steps(self, state: dict, plan: Optional[Path]) -> int:
+        """Steps Justin adds to the plan while the takeover runs join the end of the list (matched by title, so a step
+        Zubzero reworded or marked done isn't added twice)."""
+        if plan is None or not plan.is_file():
+            return 0
+        try:
+            steps = plan_steps(plan.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return 0
+        known = {s["title"].lower() for s in state["steps"]}
+        added = [s for s in steps if step_title(s).lower() not in known]
+        for text in added:
+            state["steps"].append({"text": text, "title": step_title(text), "done": False, "turns": 0})
+            known.add(step_title(text).lower())
+        if added:
+            self.store.save(state)
+            self._say(f"{STUDIO} found {len(added)} new step{'s' if len(added) > 1 else ''} in '{state['name']}''s "
+                      f"plan and added {'them' if len(added) > 1 else 'it'} to the end: "
+                      + "; ".join(step_title(t) for t in added) + ".")
+        return len(added)
+
     def _fix_prompt(self, state: dict, fmt: dict, task: str) -> str:
         last = state.get("last_tests")
         if not last or last.get("ok"):
