@@ -351,7 +351,10 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
 OpenClaw in the laptop chat or on Telegram, or Jarvis's tool `openclaw_make_game` (System), starts `GameBuild` as a
 job: a new InsanePrime workspace named from the idea (`game_name`), then one OpenClaw turn per stage (`STAGES`:
 design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
-(headless Godot) with up to `MAX_FIXES` fix turns. In the assets stage Zubzero only answers with the asset plan (`plan_from`; Jarvis saves it as `design/assets.json`) (style, terrain,
+(headless Godot) and fix turns until it opens: no round limit (Justin's rule), a "same problem" turn asks for
+the real cause and a different fix, every `STILL_FIXING_EVERY` rounds Justin is told, and cancelling the job stops it.
+Justin's coding rules are in the workspace AGENTS.md (`openclaw/guide.py` `WORKSPACE_GUIDE`), rewritten by `configure()`.
+In the assets stage Zubzero only answers with the asset plan (`plan_from`; Jarvis saves it as `design/assets.json`) (style, terrain,
 sky, textures, objects; `asset_jobs` reads it, at most `MAX_TEXTURES`/`MAX_OBJECTS`); Jarvis then makes each asset
 with one StudioApps call outside OpenClaw's turns (a model takes minutes on the laptop, more than a turn's 30 minutes
 allows for a whole game), and the models stage is told what was made and what wasn't, for Blender. A change to a game ("make the snails faster") stays one normal
@@ -415,6 +418,12 @@ tests/test_gamedata.py (the real Godot test needs Godot 4.8).
 - Researcher: the laptop's internet address is treated as a robot by DuckDuckGo (202 robot check), Bing
   (results for the first word only), Google, Startpage and Mojeek, so web search falls back to Groq's
   browser_search tool (GroqSearch in llm/groq.py) and rests Bing after junk. Notes on the laptop still need checking.
+- Sites that turn plain requests away (Reddit's 403 and JavaScript check, rate limits 401/403/429/503, or an HTML
+  page with almost no text) are opened in a real hidden browser: `computer/browser_read.py` `BrowserReader`
+  (Playwright driving the installed Edge on Windows, no download, so Smart App Control allows it; the browser's only
+  way out is `Gate`, a 127.0.0.1 proxy that connects only to `public_addresses` hosts, redirects and frames included). `Web.read_page` (and so `research_web` and Zubzero's reads) falls back to it, and
+  `Web.search` tries DuckDuckGo, Startpage, then Bing in that browser before Groq (on the laptop Bing asks it for a robot check). Reddit `.json` links are read as their pages. One browser at a
+  time. Tests: tests/test_browser_read.py (real browser, skips without one), tests/test_computer.py.
 - Character voices stage 3 is done and checked on the laptop with real Gemini speech (recast, swap, samples),
   and in the real app window: a recast while the audiobook plays carries on, and later passages use the new
   voices (Gemini or the Edge backup; a recast changes both). Laptop check: DevinConnect\jb_recast_play.py.

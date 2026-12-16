@@ -17,10 +17,10 @@ from jarvis_books.studio_apps.api import slug
 from jarvis_books.studio_apps.proc import cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
-MAX_FIXES = 5
 MAX_OBJECTS = 8
 MAX_TEXTURES = 6
 PLAN = "design/assets.json"
+STILL_FIXING_EVERY = 5
 SAY_CHARS = 700
 NEW_GAME = re.compile(r"\b(make|build|create|design)\s+(?:me\s+|us\s+)?(?:a|an)\s+(?:new\s+)?"
                       r"(?:[\w'\-]+\s+){0,6}?(?:video\s*)?game\b(?!['’])"
@@ -114,6 +114,8 @@ STAGES = (
 )
 FIX = ("Jarvis opened '{name}' in headless Godot and it failed:\n{errors}\n\nFix it with the same tools "
        "(game='{name}'), check the scripts again, and answer with what you changed.")
+SAME = ("\n\nThis is the same problem as last time, so that fix didn't work. Find the real cause first (read the "
+        "script and the scene it names, and studio_guide for the Godot setting) and try a different fix.")
 
 
 def _text(item: dict, key: str) -> str:
@@ -195,7 +197,7 @@ def _short(text: str) -> str:
 
 class GameBuild:
     def __init__(self, openclaw, hub: StudioHub, notify: Optional[Callable[[str], object]] = None,
-                 max_fixes: int = MAX_FIXES, assets: Optional[AssetKit] = None, studio=None):
+                 max_fixes: Optional[int] = None, assets: Optional[AssetKit] = None, studio=None):
         self.openclaw, self.hub, self.notify, self.max_fixes = openclaw, hub, notify, max_fixes
         self.assets = assets  # the free picture and 3D makers, installed here before the asset stage needs them
         self.studio = studio  # StudioApps: makes the assets in Zubzero's plan
@@ -274,7 +276,14 @@ class GameBuild:
         try:
             return self.hub.check_game(project)
         except InsanePrimeError as exc:
-            return {"ok": False, "errors": [str(exc)]}
+            return {"ok": False, "errors": [str(exc)], "setup": not self._has_godot()}
+
+    def _has_godot(self) -> bool:
+        """False when no Godot is chosen or found: the check can't run, so fixing the game can't make it pass."""
+        try:
+            return bool(self.hub.app_path("godot"))
+        except (AttributeError, InsanePrimeError):
+            return True
 
     def run(self, idea: str, name: str, progress: Callable[[float, str], None], cancel: threading.Event) -> dict:
         project = self.hub.create(name, idea)
@@ -310,15 +319,23 @@ class GameBuild:
             return {"ok": False, "game": name, "folder": str(project.root), "error": f"{STUDIO} saved no game files",
                     "fix_rounds": 0, "answers": {k: _short(v) for k, v in answers.items()}}
         progress(total / (total + 1), f"Stage {total}/{total}: opening the game in Godot")
-        check, fixes = self._check(project), 0
-        while not check.get("ok") and fixes < self.max_fixes:
+        # Justin's rule: a failure is fixed and checked again until it passes, so there is no round limit
+        # (max_fixes is for tests); only cancelling the job stops it
+        check, fixes, last = self._check(project), 0, None
+        while not check.get("ok") and not check.get("setup") and (self.max_fixes is None or fixes < self.max_fixes):
             if cancel.is_set():
-                raise Cancelled("stopped while fixing")
+                raise Cancelled(f"stopped while fixing (after {fixes} rounds)")
             fixes += 1
             errors = "\n".join(str(e) for e in (check.get("errors") or [check.get("error") or "it didn't open"]))[:3000]
-            self._say(f"'{name}' didn't open in Godot yet; {STUDIO} is fixing it (round {fixes}/{self.max_fixes}).")
+            if fixes % STILL_FIXING_EVERY == 0:
+                self._say(f"'{name}' still doesn't open after {fixes - 1} fixes; {STUDIO} keeps fixing it until it "
+                          "does. Cancel the job to stop it.")
+            else:
+                self._say(f"'{name}' didn't open in Godot yet; {STUDIO} is fixing it (round {fixes}).")
+            prompt = FIX.format(name=name, errors=errors) + (SAME if errors == last else "")
+            last = errors
             try:
-                answers[f"fix{fixes}"] = self.openclaw.ask(FIX.format(name=name, errors=errors), session)
+                answers[f"fix{fixes}"] = self.openclaw.ask(prompt, session)
             except OpenClawError as exc:
                 self._say(f"'{name}' stopped while fixing: {exc}")
                 raise
@@ -326,6 +343,9 @@ class GameBuild:
         if check.get("ok"):
             self._say(f"'{name}' is made and opens in Godot ({len(check.get('nodes') or [])} parts in "
                       f"{check.get('scene')}). It's in {project.root}.")
+        elif check.get("setup"):
+            self._say(f"'{name}' is saved but couldn't be opened to check it: "
+                      f"{_short(chr(10).join(map(str, check.get('errors') or [])))}")
         else:
             self._say(f"'{name}' still doesn't open after {fixes} fixes. The last problem: "
                       f"{_short(chr(10).join(map(str, check.get('errors') or [])))}")

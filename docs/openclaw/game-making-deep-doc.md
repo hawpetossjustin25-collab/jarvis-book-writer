@@ -87,7 +87,7 @@ and yes/no gate, to build a real game that opens and passes its checks.
       Jarvis opens the game in headless Godot (`StudioHub.check_game`) and hands failures back up to 5 times.
 - [x] Tool `openclaw_make_game` (System, hidden from OpenClaw itself), started from Jarvis's chat, the laptop chat
       while talking to OpenClaw ("make me a ... game") and Telegram ("OpenClaw make me a ... game").
-- [x] Tests: stage order and session, messages, fix rounds, giving up after 5, a failed stage, a real Godot check
+- [x] Tests: stage order and session, messages, fix rounds until it opens (no limit; cancelling stops it), a failed stage, a real Godot check
       that sends a broken script back and opens after the fix, the three ways to start.
 
 ### Stage 6: talk to OpenClaw on the laptop

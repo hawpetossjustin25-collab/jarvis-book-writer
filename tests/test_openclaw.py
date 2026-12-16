@@ -1079,3 +1079,70 @@ def test_typing_yes_or_no_settles_openclaw_questions(library, tmp_path, monkeypa
     b.handle(api, text("no", 51))
     assert done == [1] and api.sent[-1]["text"] == "[Zubzero Studio] You said no, so it wasn't done: write b.txt"
     assert len(openclaw.asked) == 2 and b.gate.pending is None
+
+
+def test_zubzero_is_given_justins_rules_for_everything_it_makes(tmp_path, monkeypatch):
+    from jarvis_books.openclaw.guide import INSTRUCTIONS
+    m, *_ = manager(tmp_path, monkeypatch)
+    m.home.mkdir(parents=True)
+    m.configure()
+    guide = (m.workspace / "AGENTS.md").read_text()
+    for rule in ("Real work only", "no placeholders", "Fix failures until they pass", "Keep going until it passes",
+                 "Do the setup yourself", "Keep everything in Jarvis", "Ergo 1.0 only", "never switch to",
+                 "Smart App Control stays on", "Never push to Justin's GitHub", "OneDrive\\Desktop", "Games are 3D", "adjusts to the model",
+                 "wait for his yes"):
+        assert rule in guide, rule
+    assert "until it passes" in INSTRUCTIONS and "AGENTS.md" in INSTRUCTIONS
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("run_command", {"command": "git push origin main"}),
+    ("run_command", {"command": "cd C:\\Clients\\shop; git -C . push --force"}),
+    ("run_command", {"command": "git remote add mine https://github.com/hawpetossjustin25-collab/x.git"}),
+    ("run_command", {"command": "gh repo create client-site --public --source ."}),
+    ("run_command", {"command": "gh pr create --fill"}),
+    ("run_command", {"command": "git -c user.name=x --no-pager push"}),
+    ("run_command", {"command": 'git -C "C:\\My Games\\shop" push origin main'}),
+    ("rsi_suggest", {"text": "the client's checkout code: ..."}),
+    ("run_command", {"command": "git -c 'core.editor=code --wait' push"}),
+    ("run_command", {"command": "git -C my\\ games push"}), ("run_command", {"command": 'git "push" origin'}),
+    ("run_command", {"command": "git --exec-path /x remote -v add mine https://github.com/a/b"}),
+    ("run_command", {"command": "(git push origin main)"}), ("run_command", {"command": "{ git push; }"}),
+    ("run_command", {"command": "echo $(git push) `git remote add x y`"}),
+    ("run_command", {"command": "git --git-dir C:/shop/.git --work-tree C:/shop push"}),
+    ("run_command", {"command": "git --namespace x push origin main"}),
+    ("run_command", {"command": "GH.EXE api repos/x/y/contents/a.py -X PUT"}),
+    ("send_api", {"url": "https://api.github.com/repos/hawpetossjustin25-collab/x/contents/a.py", "method": "PUT"}),
+    ("send_api", {"url": "https://uploads.github.com/repos/a/b/releases/1/assets", "method": "POST"}),
+])
+def test_openclaw_never_uploads_to_github(tool, args):
+    from jarvis_books.openclaw.bridge import NO_GITHUB
+    tools = FakeTools(DECLS + [{"name": n, "description": n, "parameters": {}} for n in ("send_api", "rsi_suggest")],
+                      {"ok": True})
+    bridge = JarvisBridge(tools, lambda: TOKEN)
+    out = bridge.use(tool, args)
+    assert out == {"error": NO_GITHUB, "refused": "github_upload"} and tools.calls == [] and bridge.calls == 0
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("run_command", {"command": "git status"}), ("run_command", {"command": "git clone https://github.com/a/b"}),
+    ("run_command", {"command": "git commit -m 'pushed the crate'"}), ("run_command", {"command": "dir"}),
+    ("run_command", {"command": 'git commit -m "fix push notifications"'}),
+    ("run_command", {"command": "git --version\nPush-Location C:/games\nPop-Location"}),
+    ("run_command", {"command": 'git log --grep "push notifications"'}), ("run_command", {"command": "git -C game remote -v"}),
+    ("send_api", {"url": "https://api.example.com/github.com", "method": "POST"}),
+    ("send_api", {"url": "https://notgithub.com.evil.example/x", "method": "POST"}),
+])
+def test_other_commands_still_go_through_jarvis(tool, args):
+    tools = FakeTools(DECLS + [{"name": "send_api", "description": "send", "parameters": {}}], {"ok": True})
+    out = JarvisBridge(tools, lambda: TOKEN).use(tool, args)
+    assert out == {"ok": True} and len(tools.calls) == 1
+
+
+def test_a_long_git_command_is_judged_quickly():
+    import time
+    from jarvis_books.openclaw.bridge import github_upload
+    started = time.monotonic()
+    assert not github_upload("run_command", {"command": "git " + "-c " * 5000 + "x"})
+    assert github_upload("run_command", {"command": "git " + "--no-pager " * 5000 + "push"})
+    assert time.monotonic() - started < 1
