@@ -247,7 +247,7 @@ def test_the_job_visits_every_slot_skips_busy_games_fills_asset_requests_and_sto
                   busy=lambda g: "the takeover is finished" if g.name == "Ball" else "")
     real = r.visit
 
-    def visit(n, c):
+    def visit(n, c, g=None):
         visited.append(n)
         if len(visited) == 3:
             cancel.set()
@@ -439,3 +439,12 @@ def test_a_game_without_git_gets_its_own_repository_so_failures_can_be_undone(tm
     assert (folder / ".git").is_dir() and (folder / "main.gd").read_text() == "# start\n"
     r.tests = Results()
     assert r.visit(1, threading.Event())["version"] == "0.1.1"
+
+
+def test_films_can_ask_the_asset_factory_with_their_project_folder(box, tmp_path):
+    film = tmp_path / "AceBot Films" / "Night Shift"
+    film.mkdir(parents=True)
+    out = box._t_asset_repo_request("a hangar background at night", project=str(film), kind="image")
+    assert out["queued"] and box.asset_repo().requests()[0]["game"] == str(film.resolve())
+    assert box._delivery_folder(str(film.resolve())) == film.resolve()
+    assert box._t_asset_repo_request("x", project="not/a/full/path")["error"]

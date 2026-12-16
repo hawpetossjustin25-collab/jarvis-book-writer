@@ -261,3 +261,28 @@ def test_how_well_an_asset_fits_a_request():
     asset = {"name": "Medical cabinet", "description": "dented, red cross", "tags": ["medical"]}
     assert fits("a dented medical cabinet", asset) == 1.0
     assert fits("a pulse rifle", asset) == 0.0
+
+
+def test_films_get_assets_too_in_their_own_project_folder(repo, tmp_path):
+    film = tmp_path / "AceBot Films" / "Night Shift"
+    film.mkdir(parents=True)
+    frame = repo.add(png(tmp_path / "frame.png"), "Storyboard frame: hangar at night", "Storyboard",
+                     license="original")["asset_id"]
+    used = repo.use(frame, film, requester="AceBot Films")
+    assert used["path"] == str(film / "assets/library" / frame / "frame.png") and Path(used["file"]).is_file()
+    assert repo.usage(frame)[0]["game"] == str(film.resolve())
+    clip = tmp_path / "shot.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+    assert repo.add(clip, "Shot 1", "Shots", license="original")["asset"]["kind"] == "video"
+    with pytest.raises(AssetRepoError):
+        repo.use(frame, Path("relative/folder"))
+
+
+def test_the_factory_delivers_a_film_request_into_the_film_folder(repo, tmp_path):
+    film = tmp_path / "AceBot Films" / "Night Shift"
+    film.mkdir(parents=True)
+    f = AssetFactory(repo, Kit(), lambda name: Path(name) if Path(name).is_dir() else None)
+    repo.request(str(film), "a rain-soaked city street background at night", "image", "Backgrounds",
+                 requester="AceBot Films")
+    out = f.tick()
+    assert out["check"]["state"] == "approved" and Path(out["used"]["file"]).parent.parent == film / "assets/library"

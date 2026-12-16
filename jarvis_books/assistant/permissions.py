@@ -84,6 +84,9 @@ TOOL_LEVELS = MappingProxyType({
     "asset_repo_version": CHANGE, "asset_repo_use": CHANGE, "asset_repo_request": CHANGE,
     "game_slots_status": READ, "game_slot_assign": SYSTEM, "game_slot_control": CHANGE, "game_slot_task": SAFE,
     "game_slot_promote": CHANGE,
+    # film slots (AceBot Films) work the same way; rendering runs the film project's code in Godot
+    "film_slot_new": SYSTEM, "film_slots_status": READ, "film_slot_control": CHANGE, "film_slot_task": SAFE,
+    "film_render": OUTSIDE,
     "steam_status": READ, "steam_setup": CHANGE, "steam_install": SYSTEM, "steam_signin": SYSTEM,
     "steam_upload": OUTSIDE, "openclaw_setup": SYSTEM,
     "brain_lab_status": READ, "brain_lab_switch": SAFE, "brain_lab_round": SAFE, "drop_research": CHANGE,

@@ -60,6 +60,36 @@ VISIT = ("You are working on the game {name} in {game} (Godot 4.8, GDScript) in 
          "hand-off notes and design documents if it has them.\n\nThis visit: {task}\n\n" + RULES + "\n\nDo one real, "
          "finished piece of this now. Jarvis runs the game's whole test suite after your turn; your change is kept "
          "only if every test passes. End with a few sentences saying what you changed.")
+# AceBot Films: a film or TV series is a Godot 4.8 project (one scene per shot) that Godot's movie recorder renders
+FILM_FOCUS = (
+    ("story", "story and script",
+     "Write or improve the story: film.json's logline, story/outline.md and story/script.md (for a series: the season "
+     "arc in story/outline.md and story/episodes/episode_NN.md, one per episode). Original characters, names and "
+     "world only."),
+    ("look", "characters, sets and storyboards",
+     "Design the look: for each character, set and prop the script needs, search the asset repository "
+     "(asset_repo_search), use what fits (asset_repo_use with project set to {game}) and ask the asset factory for "
+     "what's missing (asset_repo_request with project set to {game}: kind image for storyboard frames, character "
+     "sheets and backgrounds, kind 3d for sets, props and characters, with a detailed description). Keep "
+     "storyboard/boards.md listing each shot's frame."),
+    ("shots", "shots and animation",
+     "Build the script's next shots as Godot scenes in shots/ (one .tscn per shot with a Camera3D, lights, the sets, "
+     "props and characters from assets/library, and an AnimationPlayer for camera and character moves), and add each "
+     "to film.json's shots list with its seconds. Every shot needs a camera."),
+    ("render", "rendering",
+     "Render the finished shots to video with film_render (film set to {game}), then fix the shots that fail or look "
+     "wrong (framing, lighting, timing)."),
+    ("edit", "edit and release readiness",
+     "Get the film ready: shot order and timing in film.json, title and credits shots, story/credits.md listing "
+     "every asset's licence from assets/library/library.json, and the assembled video from film_render."),
+)
+FILM_VISIT = ("You are working on the {form} {name} in {game} for AceBot Films, in Jarvis's film slot {n}. It is a "
+              "Godot 4.8 project: each shot is a scene in shots/, film.json lists the shots, and Godot's movie "
+              "recorder renders them to video. Read film.json and story/ first.\n\nThis visit: {task}\n\n" + RULES +
+              "\nOnly original stories, characters and art, nothing copied from existing films, shows or games.\n\n"
+              "Do one real, finished piece of this now. Jarvis runs the project's test suite (every shot loads and "
+              "has a camera, plus your own checks in tests/checks/) after your turn; your change is kept only if it "
+              "passes. End with a few sentences saying what you changed.")
 FIX = ("Jarvis ran {name}'s whole test suite after your turn and it didn't pass ({summary}):\n{problems}\n\nFind the "
        "cause and fix it, in the code or in a test that is wrong, never by deleting or skipping a test.")
 AGAIN = ("\n\nThe last visit tried this and the tests failed, so its changes were undone: {problems}\nFind the real "
@@ -73,6 +103,14 @@ class SlotError(Exception):
 
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "game"
+
+
+def project_form(folder: Path) -> str:
+    """'movie' or 'series' from a film project's film.json."""
+    try:
+        return str(json.loads((Path(folder) / "film.json").read_text(encoding="utf-8")).get("form") or "film")
+    except (OSError, ValueError, AttributeError):
+        return "film"
 
 
 def next_version(version: str) -> str:
@@ -94,7 +132,7 @@ class GameSlots:
     """The five slots, their queues and history, saved atomically in `JarvisBooks\\game_slots\\slots.json`."""
 
     @classmethod
-    def shared(cls, folder: Path) -> "GameSlots":
+    def shared(cls, folder: Path, kind: str = "game") -> "GameSlots":
         """One GameSlots per folder in this Jarvis, so the chat, the War Room and the running job see one state."""
         key = str(Path(folder).resolve())
         with _SHARED_LOCK:
@@ -102,7 +140,13 @@ class GameSlots:
                 _SHARED[key] = cls(Path(folder))
             return _SHARED[key]
 
-    def __init__(self, folder: Path, clock: Callable[[], float] = time.time):
+    def __init__(self, folder: Path, clock: Callable[[], float] = time.time, kind: str = "game"):
+        if kind not in ("game", "film"):
+            raise SlotError("slots hold games or films")
+        self.kind = kind
+        film = kind == "film"
+        self.label, self.session = ("Film slot", "film") if film else ("Slot", "slot")
+        self.focus, self.intro = (FILM_FOCUS, FILM_VISIT) if film else (FOCUS, VISIT)
         self.folder = Path(folder)
         self.path = self.folder / "slots.json"
         self.clock = clock
@@ -173,7 +217,7 @@ class GameSlots:
                               "waiting_for": s["waiting_for"], "version": s["version"],
                               "stable": s["stable"]["version"] if s["stable"] else None, "visits": s["visits"],
                               "queued_tasks": [t["text"] for t in s["queue"]][:10],
-                              "next_focus": FOCUS[s["focus"] % len(FOCUS)][1],
+                              "next_focus": self.focus[s["focus"] % len(self.focus)][1],
                               "last_tests": tests_summary(s["last_tests"]) if s["last_tests"] else "not run yet",
                               "failed_visits_in_a_row": s["failed_visits"],
                               "last": s["history"][-1] if s["history"] else None})
@@ -291,36 +335,41 @@ class SlotRunner:
                  notify: Optional[Callable[[str], object]] = None, git: Callable[[Path], GameGit] = GameGit,
                  factory=None, busy: Callable[[Path], str] = lambda game: "", fixes: int = SLOT_FIXES,
                  idle_s: float = IDLE_S, retry_first_s: float = RETRY_FIRST_S, retry_most_s: float = RETRY_MOST_S,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, films: Optional[GameSlots] = None):
         self.slots, self.openclaw, self.tests, self.notify = slots, openclaw, tests, notify
+        self.groups = [slots] + ([films] if films is not None else [])  # the game slots, then the film slots
         self.git, self.factory, self.busy, self.fixes = git, factory, busy, fixes
         self.idle_s, self.retry_first_s, self.retry_most_s, self.clock = idle_s, retry_first_s, retry_most_s, clock
 
     def run(self, progress: Callable, cancel: threading.Event, closing: Callable[[], bool] = lambda: False) -> dict:
-        self.slots.set_running(True)
+        for g in self.groups:
+            g.set_running(True)
         visits = 0
         try:
             while True:
                 self._check(cancel)
                 worked = False
-                for slot in self.slots.active():
-                    self._check(cancel)
-                    why = self.busy(Path(slot["game"]))
-                    self.slots.update(slot["n"], slot["game"], lambda s: s.update(waiting_for=why))
-                    if why:
-                        continue
-                    progress(0.5, f"slot {slot['n']}: {slot['name']} (visit {slot['visits'] + 1})")
-                    self.visit(slot["n"], cancel)
-                    visits += 1
-                    worked = True
-                    self._factory(progress, cancel)
+                for g in self.groups:
+                    for slot in g.active():
+                        self._check(cancel)
+                        why = self.busy(Path(slot["game"]))
+                        g.update(slot["n"], slot["game"], lambda s: s.update(waiting_for=why))
+                        if why:
+                            continue
+                        progress(0.5, f"{g.label.lower()} {slot['n']}: {slot['name']} (visit {slot['visits'] + 1})")
+                        self.visit(slot["n"], cancel, g)
+                        visits += 1
+                        worked = True
+                        self._factory(progress, cancel)
                 if not worked and not self._factory(progress, cancel):
-                    progress(0.0, "waiting for a game in a slot" if not self.slots.active() else "slots are waiting")
+                    anything = any(g.active() for g in self.groups)
+                    progress(0.0, "slots are waiting" if anything else "waiting for a game or film in a slot")
                     if cancel.wait(self.idle_s):
                         self._check(cancel)
         except Cancelled:
             if not closing():  # Justin stopped it; Jarvis closing isn't that, so it starts again next time
-                self.slots.set_running(False)
+                for g in self.groups:
+                    g.set_running(False)
             raise
 
     def _check(self, cancel: threading.Event) -> None:
@@ -338,47 +387,48 @@ class SlotRunner:
         return bool(done) and not done.get("waiting")
 
     # ---- one visit
-    def visit(self, n: int, cancel: threading.Event) -> dict:
-        slot = self.slots.get(n)
+    def visit(self, n: int, cancel: threading.Event, group: Optional["GameSlots"] = None) -> dict:
+        g = group or self.slots
+        slot = g.get(n)
         if not slot["game"] or slot["paused"]:  # released or paused since the round started
             return {"result": "skipped"}
         key, game = slot["game"], Path(slot["game"])
         git = self.git(game)
         git.init()
-        git.commit(f"{STUDIO} slot {n}: work saved before a visit")
+        git.commit(f"{STUDIO} {g.label.lower()} {n}: work saved before a visit")
         base = git.head() if git.clean() else ""
         try:
-            return self._work(n, key, game, slot, git, base, cancel)
+            return self._work(g, n, key, game, slot, git, base, cancel)
         except Cancelled:
             if base:  # stopped mid-visit: untested changes never become the next visit's starting point
                 git.undo_to(base)
             raise
 
-    def _work(self, n: int, key: str, game: Path, slot: dict, git: GameGit, base: str,
+    def _work(self, g: "GameSlots", n: int, key: str, game: Path, slot: dict, git: GameGit, base: str,
               cancel: threading.Event) -> dict:
         queued = bool(slot["queue"])
-        focus = FOCUS[slot["focus"] % len(FOCUS)]
-        task = slot["queue"][0]["text"] if queued else focus[2]
+        focus = g.focus[slot["focus"] % len(g.focus)]
+        task = slot["queue"][0]["text"] if queued else focus[2].format(game=key)
         title = (task if queued else focus[1])[:100]
-        prompt = VISIT.format(name=slot["name"], game=key, n=n, task=task)
+        prompt = g.intro.format(name=slot["name"], game=key, n=n, task=task, form=project_form(game))
         if queued and slot["last_problems"] and slot["history"] and slot["history"][-1].get("task") == title:
             prompt += AGAIN.format(problems=slot["last_problems"][:1500])
-        session = f"slot-{n}-{slug(slot['name'])}"
-        self.slots.update(n, key, lambda s: s.update(turns=s["turns"] + 1, visits=s["visits"] + 1))
+        session = f"{g.session}-{n}-{slug(slot['name'])}"
+        g.update(n, key, lambda s: s.update(turns=s["turns"] + 1, visits=s["visits"] + 1))
         answer = self._ask(prompt, session, slot["name"], cancel)
         result = self._test(game, cancel)
         fixes = 0
         while not result["ok"] and fixes < self.fixes:
             fixes += 1
-            self.slots.update(n, key, lambda s: s.update(turns=s["turns"] + 1))
+            g.update(n, key, lambda s: s.update(turns=s["turns"] + 1))
             answer = self._ask(FIX.format(name=slot["name"], summary=tests_summary(result),
                                           problems=tests_problems(result)), session, slot["name"], cancel)
             result = self._test(game, cancel)
         last = {k: result.get(k) for k in ("ok", "passed", "failed", "skipped", "exit", "failures", "errors", "error")
                 if k in result}
         if result["ok"]:
-            commit = git.commit(f"{STUDIO} slot {n}: {title}")
-            return self._kept(n, key, slot, title, queued, commit, last, answer)
+            commit = git.commit(f"{STUDIO} {g.label.lower()} {n}: {title}")
+            return self._kept(g, n, key, slot, title, queued, commit, last, answer)
         undone = git.undo_to(base) if base else False
         broken_before = False
         if undone:
@@ -386,16 +436,16 @@ class SlotRunner:
             broken_before = not again["ok"]
             if broken_before:
                 last = {k: again.get(k) for k in last}
-        return self._failed(n, key, slot, title, queued, undone, broken_before, last, tests_problems(result))
+        return self._failed(g, n, key, slot, title, queued, undone, broken_before, last, tests_problems(result))
 
-    def _kept(self, n, key, slot, title, queued, commit, last, answer) -> dict:
+    def _kept(self, g, n, key, slot, title, queued, commit, last, answer) -> dict:
         record = {"time": self.clock(), "task": title, "result": "kept", "commit": commit, "tests": tests_summary(last)}
 
         def change(s):
             if queued and s["queue"]:
                 s["queue"].pop(0)
             if not queued:
-                s["focus"] = (s["focus"] + 1) % len(FOCUS)
+                s["focus"] = (s["focus"] + 1) % len(g.focus)
             if commit:
                 s["version"] = next_version(s["version"])
                 s["builds"] = (s["builds"] + [{"version": s["version"], "commit": commit, "ok": True,
@@ -404,14 +454,14 @@ class SlotRunner:
                 record["version"] = s["version"]
             s.update(last_tests=last, last_problems="", failed_visits=0)
             s["history"] = (s["history"] + [record])[-KEEP_HISTORY:]
-        self.slots.update(n, key, change)
+        g.update(n, key, change)
         if queued or commit:
-            self._say(f"Slot {n} ({slot['name']}): {title} - kept ({tests_summary(last)}"
+            self._say(f"{g.label} {n} ({slot['name']}): {title} - kept ({tests_summary(last)}"
                       f"{', development version ' + record['version'] if 'version' in record else ''}).\n\n"
                       f"{(answer or '')[:SAY_CHARS]}")
         return record
 
-    def _failed(self, n, key, slot, title, queued, undone, broken_before, last, problems) -> dict:
+    def _failed(self, g, n, key, slot, title, queued, undone, broken_before, last, problems) -> dict:
         record = {"time": self.clock(), "task": title, "result": "undone" if undone else "failed",
                   "tests": tests_summary(last)}
         failed = slot["failed_visits"] + 1
@@ -422,12 +472,12 @@ class SlotRunner:
                 if not (s["queue"] and s["queue"][0]["text"].startswith("Repair the game")):
                     s["queue"].insert(0, {"text": repair, "added": self.clock()})
             elif not queued:
-                s["focus"] = (s["focus"] + 1) % len(FOCUS)
+                s["focus"] = (s["focus"] + 1) % len(g.focus)
             s.update(last_tests=last, last_problems=problems, failed_visits=failed)
             s["history"] = (s["history"] + [record])[-KEEP_HISTORY:]
-        self.slots.update(n, key, change)
+        g.update(n, key, change)
         if failed % TELL_EVERY == 0:
-            self._say(f"Slot {n} ({slot['name']}): {failed} visits in a row couldn't make the tests pass "
+            self._say(f"{g.label} {n} ({slot['name']}): {failed} visits in a row couldn't make the tests pass "
                       f"(last: {title}; {tests_summary(last)}). {'Each was undone, so the game still works. ' if undone and not broken_before else ''}"
                       f"{STUDIO} keeps trying; pause the slot to stop it.")
         return record

@@ -392,6 +392,23 @@ tag `stable-<version>`); it never moves by itself. `run_game_tests` holds `TEST_
 Jarvis closes the slots stay marked running and `Studio._start_openclaw` resumes them (`resume_game_slots`);
 cancelling the job stops them. Never pushed. Tests: tests/test_asset_repo.py, tests/test_game_slots.py.
 
+Other projects use the repository too: `use()` and `asset_repo_request`/`asset_repo_use` take `project` (a full folder
+path, e.g. an AceBot Films film) instead of a game, and the factory delivers there (`_delivery_folder`). Kind `video`
+holds film clips.
+
+## AceBot Films and the five film slots
+
+`jarvis_books/films/`: a movie or TV series is a Godot 4.8 project in `Documents\AceBot Films\<title>`
+(`create_film`): `film.json` (title, form movie/series, fps 24, 1280x720, `shots` with scene and seconds), story/,
+storyboard/, shots/ (one scene per shot), assets/library/, renders/, and a test suite (`tests/test_runner.tscn`: every
+shot loads and has a camera, every listed shot exists, plus `tests/checks/*.gd` with `check() -> String`).
+`render.py` renders each shot with Godot's movie recorder (`--write-movie`, `--fixed-fps`, `--quit-after`, opengl3,
+xvfb-run on a screenless Linux) and joins them with FFmpeg into `renders/<title>.mp4`. Five film slots are
+`GameSlots(kind="film")` in `JarvisBooks\film_slots`, worked by the same `game_slots` job after the game slots, with
+their own focus (story, look, shots, render, edit) and prompt. Tools: `film_slot_new` (System), `film_slots_status`,
+`film_slot_control`, `film_slot_task`, `film_render` (Outside world, holds `TEST_LOCK`). Zubzero reaches all of them
+and `asset_repo_*` through the bridge (area "Asset repository and factory..."). Tests: tests/test_films.py.
+
 ## Free pictures and 3D assets
 
 `jarvis_books/assets3d/` (deep doc `docs/openclaw/asset-making-deep-doc.md`): `AssetKit` installs into

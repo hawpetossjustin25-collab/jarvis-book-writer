@@ -29,6 +29,7 @@ KINDS = {
     "shader": (".gdshader", ".shader"),
     "material": (".ptex",),
     "doc": (".md", ".txt", ".json"),
+    "video": (".mp4", ".webm", ".mov", ".mkv"),  # film clips (AceBot Films)
 }
 REVIEW = "license_review_required"
 # Licences that may ship in a game Justin sells. "original" is made on this computer by Jarvis's own makers or by hand.
@@ -372,12 +373,16 @@ class AssetRepository:
 
     # ---- using in a game
     def use(self, asset_id: str, game: Path, release: bool = False, requester: str = "") -> dict:
-        """Copies the asset's current version into the game's Godot project (`assets/library/<id>/`) and records it.
-        A release build only takes assets with a releasable licence that didn't fail their check."""
+        """Copies the asset's current version into a project's `assets/library/<id>/` and records it: a game's Godot
+        project (path given as res://), or any other project folder, like an AceBot Films film (path given as the
+        file). A release only takes assets with a releasable licence that didn't fail their check."""
         from jarvis_books.openclaw.takeover import godot_dir
         project = godot_dir(Path(game))
-        if project is None:
-            raise AssetRepoError(f"{game} isn't a Godot game folder (no project.godot)")
+        godot = project is not None
+        if not godot:
+            project = Path(game)
+            if not (project.is_absolute() and project.is_dir()):
+                raise AssetRepoError(f"{game} isn't a game or project folder")
         record = self.get(asset_id)
         if release and not record["releasable"]:
             why = ("its licence needs checking first" if record["license"] not in RELEASABLE
@@ -393,8 +398,8 @@ class AssetRepository:
             self.db.execute("INSERT INTO asset_usage VALUES (?,?,?,?,?,?)",
                             (asset_id, record["version"], str(project.resolve()), rel, int(bool(release)), self.clock()))
         _log_in_game(project, record, rel, requester)
-        return {"used": True, "asset_id": asset_id, "version": record["version"], "path": f"res://{rel}",
-                "file": str(dest)}
+        return {"used": True, "asset_id": asset_id, "version": record["version"],
+                "path": f"res://{rel}" if godot else str(dest), "file": str(dest)}
 
     def usage(self, asset_id: str = "", game: str = "") -> list[dict]:
         where, args = [], []

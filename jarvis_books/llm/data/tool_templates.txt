@@ -870,6 +870,18 @@ game_slot_task | [have|tell] slot {slot:n} [to|] {task:instructions}
 game_slot_control | pause [game|] slot {slot:n} | {"action": "pause"}
 game_slot_control | resume [game|] slot {slot:n} | {"action": "resume"}
 game_slot_promote | make slot {slot:n} [stable|the stable version]
+asset_repo_info | [tell me about|show] [repository|] asset {asset_id:text}
+asset_repo_add | [add|put] {path:text} [to|in|into] the asset [repository|library] as {name:text}
+asset_repo_version | save {path:text} as [a new|the next] version of asset {asset_id:text}
+asset_repo_use | [use|put] asset {asset_id:text} in {game:title}
+asset_repo_request | [have the asset factory make|ask the asset factory for] {description:text} for the film {project:text}
+film_slot_new | [make|start|create] [a|an] [new|] [movie|film] [called|named] {title:title} | {"form": "movie"}
+film_slot_new | [make|start|create] [a|an] [new|] [tv series|series|tv show|show] [called|named] {title:title} | {"form": "series"}
+film_slots_status | [how are|check on|what are] the film slots [doing|]
+film_slot_task | [have|tell] film slot {slot:n} [to|] {task:instructions}
+film_slot_control | pause film slot {slot:n} | {"action": "pause"}
+film_slot_control | resume film slot {slot:n} | {"action": "resume"}
+film_render | render [the film|the movie|the series|] {film:title}
 openclaw_setup | install openclaw [agent|] | {"action": "install"}
 openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
 openclaw_setup | [stop|shut down] openclaw [agent|] | {"action": "stop"}

@@ -1,4 +1,5 @@
-"""Jarvis's tools for the asset repository, the asset factory and the five game slots (mixed into the ToolBox).
+"""Jarvis's tools for the asset repository, the asset factory, the five game slots and the five AceBot Films film
+slots (mixed into the ToolBox).
 They don't start with openclaw_, so Zubzero sees them through the bridge too and can manage the slots and assets."""
 from __future__ import annotations
 
@@ -14,6 +15,9 @@ SLOT_ACTIONS = ("pause", "resume", "release")
 SLOT_JOB = f"{STUDIO} works on the game slots"
 SLOT_KIND = "game_slots"
 ASSET_WORDS = ("asset", "assets", "model", "models", "texture", "picture", "repository", "library", "factory", "3d")
+FILM_WORDS = ("film", "films", "movie", "movies", "series", "tv", "show", "episode", "acebot", "render", "slot",
+              "slots", "shot", "shots", "storyboard")
+FILMS_FOLDER = "AceBot Films"
 SLOT_WORDS = ("slot", "slots", "five games", "5 games", "keep working", "keep improving", "continuous", "zubzero",
               "subzero", "stable", "version")
 
@@ -40,13 +44,15 @@ ASSET_REPO_DECLARATIONS = [
     _decl("asset_repo_version", "Save a changed file as an asset's next version (every earlier version is kept). "
           "major: a new design rather than an improvement.", {"asset_id": S, "path": S, "note": S, "major": B},
           ["asset_id", "path"]),
-    _decl("asset_repo_use", "Copy a repository asset into a game (assets/library/<id>/ in its Godot project) and "
-          "record it. release: only allow assets that may ship.", {"asset_id": S, "game": S, "release": B},
-          ["asset_id", "game"]),
+    _decl("asset_repo_use", "Copy a repository asset into a game (assets/library/<id>/ in its Godot project), or into "
+          "another project's folder such as an AceBot Films film (project: the folder), and record it. release: only "
+          "allow assets that may ship.", {"asset_id": S, "game": S, "project": S, "release": B}, ["asset_id"]),
     _decl("asset_repo_request", "Ask the asset factory for an asset a game needs. It reuses an approved repository "
           "asset that fits, otherwise makes one with the free picture and 3D makers, checks it and puts it in the "
           "game. kind: 3d, image, texture or sky. Write a detailed description (shape, materials, colours, wear, size "
-          "in metres).", {"game": S, "description": S, "kind": S, "category": S}, ["description"]),
+          "in metres). Films (AceBot Films) use it too: project is the film's folder, kind image for storyboard frames, "
+          "backgrounds and characters, 3d for sets, props and characters.",
+          {"game": S, "project": S, "description": S, "kind": S, "category": S}, ["description"]),
     _decl("asset_repo_status", "The asset repository at a glance: how many assets of each kind, how many need a "
           "licence check or failed their check, and the asset factory's requests."),
     _decl("game_slots_status", "The five game slots: which game is in each, paused or working, its development and "
@@ -62,6 +68,23 @@ ASSET_REPO_DECLARATIONS = [
           {"slot": I, "task": S, "first": B}, ["slot", "task"]),
     _decl("game_slot_promote", "Make a slot's latest development version that passed every test its stable version "
           "(a local git tag). The stable version never changes by itself.", {"slot": I}, ["slot"]),
+    _decl("film_slot_new", f"Start a new AceBot Films movie or TV series and put it in one of the five film slots "
+          f"(slot 1-5, or the first free one; with all full it waits for one). It's a Godot 4.8 project in "
+          f"Documents\\{FILMS_FOLDER} (one scene per shot, rendered to video by Godot's movie recorder). From then "
+          f"on {STUDIO} keeps working on it by itself: queued tasks first, otherwise story and script, characters, "
+          "sets and storyboards (from the asset repository and factory), shots and animation, rendering, and the "
+          "edit in turn, keeping only changes that pass its tests. form: movie or series; idea: what it's about.",
+          {"title": S, "form": {"type": "STRING", "enum": ["movie", "series"]}, "idea": S, "slot": I}, ["title"]),
+    _decl("film_slots_status", "The five film slots (AceBot Films): which movie or series is in each, paused or "
+          "working, its version, queued tasks, last test result and what it did last; films waiting for a slot."),
+    _decl("film_slot_control", "Pause, resume or release (empty, keeping its history) a film slot.",
+          {"slot": I, "action": {"type": "STRING", "enum": list(SLOT_ACTIONS)}}, ["slot", "action"]),
+    _decl("film_slot_task", "Queue a task for a film slot (first: put it at the front), e.g. 'write episode 2'.",
+          {"slot": I, "task": S, "first": B}, ["slot", "task"]),
+    _decl("film_render", "Render an AceBot Films movie or series to video: every shot in its film.json becomes an "
+          ".avi in renders/ with Godot's movie recorder (no graphics card needed), then FFmpeg joins them into "
+          "renders/<title>.mp4. shot: render only that shot (its scene name). film: the film's name or folder.",
+          {"film": S, "shot": S}, ["film"]),
 ]
 ASSET_REPO_TOOLS = tuple(d["name"] for d in ASSET_REPO_DECLARATIONS)
 
@@ -71,6 +94,7 @@ class AssetRepoTools:
 
     _asset_repo = None
     _game_slots = None
+    _film_slots = None
 
     # ---- shared pieces
     def asset_repo(self):
@@ -86,6 +110,31 @@ class AssetRepoTools:
         if self._game_slots is None:
             self._game_slots = GameSlots.shared(hub.home / "game_slots")
         return self._game_slots
+
+    def film_slots(self):
+        from jarvis_books.openclaw.slots import GameSlots
+        hub = self._studio_hub()
+        if self._film_slots is None:
+            self._film_slots = GameSlots.shared(hub.home / "film_slots", kind="film")
+        return self._film_slots
+
+    def films_folder(self) -> Path:
+        """Documents\\AceBot Films, next to the InsanePrime Games folder."""
+        return self._studio_hub().projects_folder().parent / FILMS_FOLDER
+
+    def _film_folder(self, film: str) -> Optional[Path]:
+        """The film named (a folder in AceBot Films) or given as a full path; None when nothing matches."""
+        from jarvis_books.films import FILM_FILE
+        raw = (film or "").strip().strip('"')
+        if not raw:
+            return None
+        given = Path(raw).expanduser()
+        candidates = [given] if given.is_absolute() else [self.films_folder() / raw]
+        if not given.is_absolute() and self.films_folder().is_dir():
+            said = raw.lower().replace("-", " ").replace("_", " ")
+            candidates += [d for d in sorted(self.films_folder().iterdir())
+                           if d.is_dir() and d.name.lower().replace("-", " ").replace("_", " ") == said]
+        return next((c.resolve() for c in candidates if (c / FILM_FILE).is_file()), None)
 
     def _studio_hub(self):
         from jarvis_books.errors import NotFound
@@ -117,12 +166,37 @@ class AssetRepoTools:
             raise AssetRepoError(f"there's no game called or at {game!r}")
         return folder
 
+    def _target(self, game: str = "", project: str = "") -> Optional[Path]:
+        """Where assets go: a game, or another project's folder (an AceBot Films film) given as a full path."""
+        from jarvis_books.assetrepo import AssetRepoError
+        if (project or "").strip():
+            folder = Path(project.strip().strip('"')).expanduser()
+            if not (folder.is_absolute() and folder.is_dir()):
+                raise AssetRepoError(f"{project} isn't a folder on this computer (give the project's full path)")
+            return folder.resolve()
+        return self._need_game(game) if (game or "").strip() else None
+
+    def _need_film(self, film: str) -> Path:
+        from jarvis_books.films import FilmError
+        folder = self._film_folder(film)
+        if folder is None:
+            raise FilmError(f"there's no film called or at {film!r} in {self.films_folder()}")
+        return folder
+
+    def _delivery_folder(self, name: str) -> Optional[Path]:
+        """The asset factory's way back from a request to its folder: a game, or a project folder."""
+        folder = self._game_folder(name)
+        if folder is None and name and Path(name).is_absolute() and Path(name).is_dir():
+            return Path(name)
+        return folder
+
     def _repo_call(self, fn, *args, **kw) -> dict:
         from jarvis_books.assetrepo import AssetRepoError
+        from jarvis_books.films import FilmError
         from jarvis_books.openclaw.slots import SlotError
         try:
             return fn(*args, **kw)
-        except (AssetRepoError, SlotError, OSError, ValueError) as exc:
+        except (AssetRepoError, SlotError, FilmError, OSError, ValueError) as exc:
             return {"error": str(exc)}
 
     # ---- asset repository
@@ -160,13 +234,18 @@ class AssetRepoTools:
             return out
         return self._repo_call(version)
 
-    def _t_asset_repo_use(self, asset_id: str, game: str, release: bool = False) -> dict:
-        return self._repo_call(lambda: self.asset_repo().use(asset_id.strip(), self._need_game(game), bool(release),
-                                                             requester="Jarvis"))
+    def _t_asset_repo_use(self, asset_id: str, game: str = "", project: str = "", release: bool = False) -> dict:
+        def use():
+            target = self._target(game, project)
+            if target is None:
+                return {"error": "say which game or project folder it goes in"}
+            return self.asset_repo().use(asset_id.strip(), target, bool(release), requester="Jarvis")
+        return self._repo_call(use)
 
-    def _t_asset_repo_request(self, description: str, game: str = "", kind: str = "3d", category: str = "") -> dict:
+    def _t_asset_repo_request(self, description: str, game: str = "", project: str = "", kind: str = "3d",
+                              category: str = "") -> dict:
         def request():
-            folder = self._need_game(game) if (game or "").strip() else None
+            folder = self._target(game, project)
             out = self.asset_repo().request(str(folder) if folder else "", description, kind or "3d", category,
                                             requester=STUDIO)
             out["say"] = ("The asset factory has it in line. It fills one request between game-slot visits while the "
@@ -227,6 +306,52 @@ class AssetRepoTools:
     def _t_game_slot_promote(self, slot: int) -> dict:
         return self._repo_call(self.game_slots().promote, slot)
 
+    # ---- film slots (AceBot Films)
+    def _t_film_slot_new(self, title: str, form: str = "movie", idea: str = "", slot: Optional[int] = None) -> dict:
+        def new():
+            from jarvis_books.films import create_film
+            folder = create_film(self.films_folder(), title, form, idea)
+            out = self.film_slots().assign(folder, slot or None)
+            out.update(folder=str(folder), job=self.start_game_slots())
+            if out.get("waiting"):
+                out["say"] = (f"{out['game']} is made, and every film slot is full, so it's number {out['place']} in "
+                              "line for the next one.")
+            else:
+                out["say"] = (f"{out['game']} is in film slot {out['slot']}. {STUDIO} keeps working on it by itself, "
+                              "keeping only changes that pass its tests.")
+            return out
+        return self._repo_call(new)
+
+    def _t_film_slots_status(self) -> dict:
+        out = self.film_slots().status()
+        out["job_running"] = bool(self._slot_job())
+        out["folder"] = str(self.films_folder())
+        return out
+
+    def _t_film_slot_control(self, slot: int, action: str) -> dict:
+        slots = self.film_slots()
+        if action not in SLOT_ACTIONS:
+            return {"error": f"action must be one of: {', '.join(SLOT_ACTIONS)}"}
+        if action == "release":
+            return self._repo_call(slots.release, slot)
+        out = self._repo_call(slots.pause, slot, action == "pause")
+        if action == "resume" and "error" not in out:
+            out["job"] = self.start_game_slots()
+        return out
+
+    def _t_film_slot_task(self, slot: int, task: str, first: bool = False) -> dict:
+        return self._repo_call(self.film_slots().add_task, slot, task, bool(first))
+
+    def _t_film_render(self, film: str, shot: str = "") -> dict:
+        def render():
+            from jarvis_books.audio.export import ffmpeg_path
+            from jarvis_books.films import render_film
+            from jarvis_books.openclaw.takeover import TEST_LOCK
+            folder = self._need_film(film)
+            with TEST_LOCK:  # one heavy Godot run at a time on the 2-core laptop
+                return render_film(self._studio_hub().app_path("godot"), ffmpeg_path(), folder, (shot or "").strip())
+        return self._repo_call(render)
+
     # ---- the never-ending slot job
     def _slot_job(self):
         return next((j for j in self.jobs.active() if j.kind == SLOT_KIND), None)
@@ -246,9 +371,9 @@ class AssetRepoTools:
         hub = self._studio_hub()
         notify = self.openclaw_notify or None
         kit = self._studio().assets()
-        factory = AssetFactory(self.asset_repo(), kit, self._game_folder, notify=notify)
+        factory = AssetFactory(self.asset_repo(), kit, self._delivery_folder, notify=notify)
         return SlotRunner(self.game_slots(), self._openclaw(), lambda game: run_game_tests(hub.app_path("godot"), game),
-                          notify, factory=factory, busy=self._slot_busy)
+                          notify, factory=factory, busy=self._slot_busy, films=self.film_slots())
 
     def start_game_slots(self) -> dict:
         """Starts the slot job unless it's already going (or there's no Zubzero to do the work)."""
@@ -270,7 +395,6 @@ class AssetRepoTools:
         """At start-up: carries on the slots if they were running when Jarvis closed (Justin already said yes)."""
         if getattr(self, "openclaw", None) is None or getattr(self, "insaneprime", None) is None:
             return None
-        slots = self.game_slots()
-        if not slots.running or not slots.active():
+        if not any(g.running and g.active() for g in (self.game_slots(), self.film_slots())):
             return None
         return self.start_game_slots()

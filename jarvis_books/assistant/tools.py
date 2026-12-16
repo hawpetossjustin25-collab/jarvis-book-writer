@@ -36,7 +36,7 @@ from jarvis_books.assistant.tutor_tools import TUTOR_DECLARATIONS, TUTOR_WORDS, 
 from jarvis_books.assistant.million_tools import MILLION_DECLARATIONS, MILLION_WORDS, MillionTools
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.assistant.openclaw_tools import OPENCLAW_DECLARATIONS, OPENCLAW_WORDS, OpenClawTools
-from jarvis_books.assistant.asset_repo_tools import (ASSET_REPO_DECLARATIONS, ASSET_WORDS, SLOT_WORDS,
+from jarvis_books.assistant.asset_repo_tools import (ASSET_REPO_DECLARATIONS, ASSET_WORDS, FILM_WORDS, SLOT_WORDS,
                                                      AssetRepoTools)
 from jarvis_books.assistant.steam_tools import STEAM_DECLARATIONS, STEAM_WORDS, SteamTools
 from jarvis_books.audio.narrator import EDGE_VOICES, GEMINI_VOICES
@@ -489,7 +489,8 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
             **{d["name"]: TUTOR_WORDS for d in TUTOR_DECLARATIONS},
             **{d["name"]: MILLION_WORDS for d in MILLION_DECLARATIONS},
             **{d["name"]: OPENCLAW_WORDS for d in OPENCLAW_DECLARATIONS},
-            **{d["name"]: (SLOT_WORDS if d["name"].startswith("game_slot") else ASSET_WORDS)
+            **{d["name"]: (SLOT_WORDS if d["name"].startswith("game_slot") else
+                           FILM_WORDS if d["name"].startswith("film_") else ASSET_WORDS)
                for d in ASSET_REPO_DECLARATIONS},
             **{d["name"]: STEAM_WORDS for d in STEAM_DECLARATIONS},
             **{d["name"]: NEXUS_WORDS + WEB_WORDS for d in NEXUS_DECLARATIONS},
@@ -648,6 +649,11 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
                     "after visit, for as long as Jarvis runs (queued tasks first, then world, assets, gameplay, bugs "
                     "and speed, and release readiness), keeping only changes that pass every test. Saved on this "
                     "computer, never pushed; pause the slot to stop it")
+        if name == "film_slot_new":
+            where = f"film slot {args['slot']}" if args.get("slot") else "the first free film slot"
+            return (f"Make the {args.get('form') or 'movie'} {args.get('title')} for AceBot Films and put it in "
+                    f"{where}: {STUDIO} then keeps working on it by itself (story, look, shots, rendering, edit), "
+                    "keeping only changes that pass its tests. Saved on this computer, never pushed")
         if name == "send_api":
             body = (args.get("body") or "").strip()
             sent = f" with: {body[:400]}{'...' if len(body) > 400 else ''}" if body else ""
