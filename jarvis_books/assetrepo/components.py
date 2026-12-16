@@ -1122,7 +1122,8 @@ class ComponentEngine:
                     files[prefix + rel] = _rewrite_res(f, r, prefix, redirect)
             for k, v in _autoloads(r["needs"], r["main"]).items():
                 rel = v[len("res://"):]
-                own = rel == r["main"] or (Path(r["folder"]) / rel).is_file()  # e.g. inside a nested assembly's part
+                own = rel == r["main"] or (r["category"] == CATEGORIES["assembly"]  # inside a nested assembly's part
+                                           and (Path(r["folder"]) / rel).is_file())
                 autoloads.setdefault(k, redirect.get(v) or (f"res://{prefix}{rel}" if own
                                                              else f"res://{prefix}deps/{rel}"))
             placed.append({"res_path": f"res://{prefix}{r['main']}", "name": p.get("name") or r["name"],

@@ -647,3 +647,16 @@ def test_a_dependency_that_reaches_outside_the_game_stops_the_check(engine, game
     blaster = one(engine, "blaster", "code")
     out = engine.check(blaster["id"], G)
     assert not out["ok"] and "OS.execute" in out["problems"][0] and fake.calls == []
+
+
+def test_a_part_whose_autoload_lives_under_deps_registers_that_script(engine, game, fake):
+    (game / "deps" / "core").mkdir(parents=True)
+    (game / "deps" / "core" / "bus.gd").write_text(BUS)
+    (game / "project.godot").write_text((game / "project.godot").read_text().replace(
+        "res://core/bus.gd", "res://deps/core/bus.gd"))
+    (game / "props" / "crate.gd").write_text(CRATE_GD + '\n\nconst OLD_BUS = preload("res://core/bus.gd")\n')
+    engine.scan_project(game, "original")
+    crate = one(engine, "Crate (crate)", "scene")
+    made = engine.compose_scene([{"component_id": crate["id"]}], "Deps yard", G)
+    bus = {d["name"]: d["detail"] for d in engine.get(made["component_id"])["needs"] if d["kind"] == "autoload"}
+    assert bus["Bus"] == f"res://parts/{crate['id']}/deps/deps/core/bus.gd"
