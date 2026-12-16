@@ -336,7 +336,7 @@ class MenuStudio:
     def read(self, asset_id: str) -> dict:
         record = self._menu_record(asset_id)
         with zipfile.ZipFile(record["file"]) as z:
-            return json.loads(z.read("menu.json").decode("utf-8"))
+            return check_menu(json.loads(z.read("menu.json").decode("utf-8")))  # an imported bundle isn't trusted
 
     def finished(self, text: str = "", menu_type: str = "", limit: int = 20) -> list[dict]:
         """Menus whose last real check passed, ready to rebuild in a new game."""
