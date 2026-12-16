@@ -271,6 +271,8 @@ def test_films_get_assets_too_in_their_own_project_folder(repo, tmp_path):
     used = repo.use(frame, film, requester="AceBot Films")
     assert used["path"] == str(film / "assets/library" / frame / "frame.png") and Path(used["file"]).is_file()
     assert repo.usage(frame)[0]["game"] == str(film.resolve())
+    listed = json.loads((film / "assets/library/library.json").read_text())
+    assert listed[frame]["path"] == used["path"]
     clip = tmp_path / "shot.mp4"
     clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
     assert repo.add(clip, "Shot 1", "Shots", license="original")["asset"]["kind"] == "video"

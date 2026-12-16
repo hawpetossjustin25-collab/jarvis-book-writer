@@ -397,9 +397,9 @@ class AssetRepository:
         with self._lock, self.db:
             self.db.execute("INSERT INTO asset_usage VALUES (?,?,?,?,?,?)",
                             (asset_id, record["version"], str(project.resolve()), rel, int(bool(release)), self.clock()))
-        _log_in_game(project, record, rel, requester)
-        return {"used": True, "asset_id": asset_id, "version": record["version"],
-                "path": f"res://{rel}" if godot else str(dest), "file": str(dest)}
+        path = f"res://{rel}" if godot else str(dest)
+        _log_in_game(project, record, path, requester)
+        return {"used": True, "asset_id": asset_id, "version": record["version"], "path": path, "file": str(dest)}
 
     def usage(self, asset_id: str = "", game: str = "") -> list[dict]:
         where, args = [], []
@@ -496,7 +496,7 @@ class AssetRepository:
         self.db.close()
 
 
-def _log_in_game(project: Path, record: dict, rel: str, requester: str) -> None:
+def _log_in_game(project: Path, record: dict, path: str, requester: str) -> None:
     """The game keeps its own list of the repository assets it uses (with licence and source) for credits and
     Valve's AI-content question."""
     notes = project / USE_FOLDER / "library.json"
@@ -504,7 +504,7 @@ def _log_in_game(project: Path, record: dict, rel: str, requester: str) -> None:
         data = json.loads(notes.read_text(encoding="utf-8")) if notes.is_file() else {}
     except ValueError:
         data = {}
-    data[record["id"]] = {"name": record["name"], "version": record["version"], "path": f"res://{rel}",
+    data[record["id"]] = {"name": record["name"], "version": record["version"], "path": path,
                           "license": record["license"], "source_url": record.get("source_url", ""),
                           "generator": record.get("generator", ""), "requested_by": requester}
     notes.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
