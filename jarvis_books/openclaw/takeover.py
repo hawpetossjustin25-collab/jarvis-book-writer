@@ -122,6 +122,8 @@ def find_game(games_folder: Path, text: str = "") -> Path:
         given = godot_dir(Path(raw).expanduser())
         if given is not None:
             return given
+        if "/" in raw or "\\" in raw or Path(raw).expanduser().is_absolute():
+            raise TakeoverError(f"{raw} isn't a Godot game folder (no project.godot there)")
     folders = sorted(d for d in games_folder.iterdir() if d.is_dir()) if games_folder.is_dir() else []
     games = [(d, godot_dir(d)) for d in folders]
     games = [(d, g) for d, g in games if g is not None]
@@ -196,6 +198,8 @@ class GameGit:
         while not (root / ".git").exists() and root.parent != root:
             root = root.parent
         self.root = root if (root / ".git").exists() else None
+        rel = self.folder.resolve().relative_to(root.resolve()).as_posix() if self.root else "."
+        self.scope = rel if rel not in ("", ".") else "."  # only the game's own files, even in a shared checkout
 
     @property
     def available(self) -> bool:
@@ -217,18 +221,25 @@ class GameGit:
         """Commits everything changed; the new commit, or "" when nothing changed or git isn't there."""
         if not self.available:
             return ""
-        self._git("add", "-A")
-        if self._git("diff", "--cached", "--quiet").returncode == 0:
+        self._git("add", "-A", "--", self.scope)
+        if self._git("diff", "--cached", "--quiet", "--", self.scope).returncode == 0:
             return ""
-        r = self._git("commit", "-q", "--no-verify", "-m", message)
+        r = self._git("commit", "-q", "--no-verify", "-m", message, "--", self.scope)
         return self.head() if r.returncode == 0 else ""
+
+    def clean(self) -> bool:
+        """True when nothing in the game is left uncommitted (so going back to HEAD loses nothing)."""
+        if not self.available:
+            return False
+        r = self._git("status", "--porcelain", "--", self.scope)
+        return r.returncode == 0 and not r.stdout.strip()
 
     def undo_to(self, commit: str) -> bool:
         """Throws away everything changed since `commit` (only ever a commit this job made or started from)."""
         if not self.available or not commit:
             return False
-        ok = self._git("reset", "-q", "--hard", commit).returncode == 0
-        return self._git("clean", "-q", "-fd").returncode == 0 and ok
+        ok = self._git("restore", f"--source={commit}", "--staged", "--worktree", "--", self.scope).returncode == 0
+        return self._git("clean", "-q", "-fd", "--", self.scope).returncode == 0 and ok
 
 
 # ---- saved progress ------------------------------------------------------------------------------------------------
@@ -417,13 +428,18 @@ class GameTakeover:
                        summary=tests_summary(state["last_tests"] or {}))
             if not state["round_started"]:
                 git.commit(f"{STUDIO}: work before refinement round {r}")
-                state.update(round_base=git.head(), round_fixes=0, round_started=True, last_problems="")
+                base = git.head() if git.clean() else ""  # not saved: never undo back past it
+                state.update(round_base=base, round_fixes=0, round_started=True, last_problems="")
                 state["turns"] += 1
                 self.store.save(state)
                 answer = self._ask(REFINE.format(**fmt), state, cancel)
                 result = self._test(state, game, cancel)
-            else:  # carrying on after a restart: test what the round left before going on
-                answer, result = "", self._test(state, game, cancel)
+            else:  # carrying on after a restart: the interrupted turn is asked again
+                state["turns"] += 1
+                self.store.save(state)
+                prompt = self._fix_prompt(state, fmt, f"refinement round {r}") or REFINE.format(**fmt)
+                answer = self._ask(prompt, state, cancel)
+                result = self._test(state, game, cancel)
             kept = True
             while not result["ok"]:
                 if git.available and state["round_base"] and state["round_fixes"] >= self.refine_fixes:

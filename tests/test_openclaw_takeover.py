@@ -453,3 +453,75 @@ def test_asking_on_telegram_starts_a_takeover(library, tmp_path):
     assert started == ["pick up the work and make sure it doesn't stop"]
     assert api.sent[-1]["text"] == "[Zubzero Studio] Taking over 'Starship Outbreak'."
     assert b.openclaw.asked == []
+
+
+# ---- review fixes ----------------------------------------------------------------------------------------------------
+def test_a_folder_that_isnt_a_game_is_refused_instead_of_picking_another(tmp_path, game):
+    with pytest.raises(TakeoverError, match="isn't a Godot game folder"):
+        find_game(game.parent, str(tmp_path / "games" / "Starshp Outbreak"))
+
+
+@needs_git
+def test_git_in_a_shared_checkout_only_commits_and_undoes_the_games_files(tmp_path):
+    repo = tmp_path / "work"
+    game = repo / "games" / "Starship Outbreak"
+    game.mkdir(parents=True)
+    (game / "project.godot").write_text("config_version=5\n")
+    (repo / "notes.txt").write_text("Justin's notes\n")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "s"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    git = GameGit(game)
+    assert git.root == repo and git.scope == "games/Starship Outbreak"
+    base = git.head()
+    (repo / "notes.txt").write_text("edited outside the game\n")
+    (repo / "draft.txt").write_text("not the game's\n")
+    (game / "level.gd").write_text("x")
+    assert git.commit("level") and git.clean()
+    shown = subprocess.run(["git", "-C", str(repo), "show", "--name-only", "--format=", "HEAD"],
+                           capture_output=True, text=True).stdout.split()
+    assert shown == ["games/Starship", "Outbreak/level.gd"]
+    (game / "scratch.gd").write_text("y")
+    assert git.undo_to(base)
+    assert not (game / "level.gd").exists() and not (game / "scratch.gd").exists()
+    assert (repo / "draft.txt").read_text() == "not the game's\n"
+    assert (repo / "notes.txt").read_text() == "edited outside the game\n"
+
+
+@needs_git
+def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
+    class NoCommits(GameGit):
+        def commit(self, message):
+            return ""
+    (game / "before.gd").write_text("Justin's edit, not saved yet\n")
+    oc = Turns()
+    t, said = make(tmp_path, oc, Results(failing("r1"), failing("r1"), failing("r1"), PASS), refine_fixes=1,
+                   git=NoCommits)
+    t.store.save(tk.new_state(game, [], refine_rounds=1))
+    out, _ = run(t, game)
+    assert out["refined"] == 1 and out["undone"] == 0 and len(oc.asked) == 4
+    assert (game / "before.gd").read_text() == "Justin's edit, not saved yet\n"
+
+
+def test_a_restart_during_a_refinement_asks_again_instead_of_counting_the_round(tmp_path, game):
+    oc = Turns()
+    t, _ = make(tmp_path, oc, Results())
+    state = tk.new_state(game, [], refine_rounds=1)
+    state.update(round_started=True, round_base="", turns=1)
+    t.store.save(state)
+    out, _ = run(t, game)
+    assert out["refined"] == 1 and len(oc.asked) == 1 and "Refinement round 1 of 1" in oc.asked[0][0]
+
+
+def test_a_refused_second_takeover_isnt_saved_to_start_later(box, game):
+    other = game.parent / "Ball Game"
+    other.mkdir()
+    (other / "project.godot").write_text("config_version=5\n")
+    (other / "HANDOFF.md").write_text(HANDOFF)
+    release = threading.Event()
+    box.openclaw.answers = {1: lambda text: release.wait(10) and "STEP DONE", 2: "STEP DONE", 3: "STEP DONE"}
+    first = box._t_openclaw_take_over_game("Starship Outbreak", 0)
+    assert "already taking over" in box._t_openclaw_take_over_game("Ball Game", 0)["error"]
+    assert [s["name"] for s in box._takeover().store.unfinished()] == ["Starship Outbreak"]
+    release.set()
+    assert wait_job(box, first["job_id"]).status == "done"
+    assert box.resume_takeovers() == []
