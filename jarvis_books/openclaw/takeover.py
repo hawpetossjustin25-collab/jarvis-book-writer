@@ -21,6 +21,7 @@ from typing import Callable, Optional
 
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.openclaw.manager import OpenClawError
+from jarvis_books.proc import quiet_kwargs
 from jarvis_books.studio_apps.proc import cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
@@ -246,12 +247,17 @@ class GameGit:
         return r.returncode == 0 and not r.stdout.strip()
 
     def init(self) -> bool:
-        """Makes the game folder its own local repository when it isn't in one, so its changes can be undone."""
-        if self.available:
+        """Make the game folder its own local repository when it has no `.git`, so its changes can be undone.
+
+        A parent folder may be a repository (a home folder or a monorepo checkout), but the game must never
+        commit its files into that unrelated repository. A folder that already has its own `.git` is left alone.
+        """
+        if (self.folder / ".git").exists():
             return True
         if shutil.which("git") is None:
             return False
-        if self._run(["git", "init", "-q", str(self.folder)], capture_output=True, text=True, timeout=120).returncode:
+        if self._run(["git", "init", "-q", str(self.folder)], capture_output=True, text=True, timeout=120,
+                     **quiet_kwargs()).returncode:
             return False
         self.root, self.scope = self.folder, "."
         return True

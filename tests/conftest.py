@@ -47,6 +47,7 @@ def no_tool_brain_training(monkeypatch):
     monkeypatch.setattr("jarvis_books.studio.PHONE_AUTOSTART", False)  # no phone server or cloudflared download
     monkeypatch.setattr("jarvis_books.studio.OPENCLAW_AUTOSTART", False)  # never start a real OpenClaw gateway
     monkeypatch.setattr("jarvis_books.studio.MATTER_AUTOSTART", False)  # no background world clock
+    monkeypatch.setattr("jarvis_books.studio.TERMINAL_WATCHDOG_AUTOSTART", False)  # no process watcher thread
 
 
 @pytest.fixture

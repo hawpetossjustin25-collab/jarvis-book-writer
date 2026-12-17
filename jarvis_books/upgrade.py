@@ -29,6 +29,7 @@ from typing import Callable, Optional
 
 from jarvis_books.errors import NotFound, ValidationError
 from jarvis_books.llm.models import LLMRequest, PromptSection
+from jarvis_books.proc import quiet_kwargs
 
 log = logging.getLogger(__name__)
 

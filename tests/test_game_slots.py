@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from jarvis_books.assistant.permissions import CHANGE, READ, SYSTEM, PermissionGate, level_of
+from jarvis_books.proc import quiet_kwargs
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.insaneprime.workspace import StudioHub
 from jarvis_books.jobs import JobManager
@@ -26,15 +27,19 @@ FAIL = {"ok": False, "passed": 76, "failed": 1, "skipped": 0, "exit": 1, "failur
         "errors": []}
 
 
+def git(*args, check=True):
+    return subprocess.run(["git", *args], check=check, capture_output=True, **quiet_kwargs())
+
+
 def make_game(parent: Path, name: str) -> Path:
     folder = parent / name
     folder.mkdir(parents=True)
     (folder / "project.godot").write_text("config_version=5\n")
     (folder / "main.gd").write_text("# start\n")
     if shutil.which("git"):
-        for args in (["init", "-q"], ["add", "-A"],
-                     ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "start"]):
-            subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
+        for args in (["-C", str(folder), "init", "-q"], ["-C", str(folder), "add", "-A"],
+                     ["-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "start"]):
+            git(*args)
     return folder
 
 

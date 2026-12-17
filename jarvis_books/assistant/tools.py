@@ -20,6 +20,8 @@ from jarvis_books.assistant.self_fix import LIMIT
 from jarvis_books.studio_apps.api import CODE_CALLS as STUDIO_CODE_CALLS
 from jarvis_books.assistant.studio_app_tools import STUDIO_DECLARATIONS, STUDIO_WORDS, StudioAppTools
 from jarvis_books.assistant.scout_tools import SCOUT_DECLARATIONS, SCOUT_WORDS, ScoutTools
+from jarvis_books.assistant.terminal_watchdog_tools import (
+    TERMINAL_WATCHDOG_DECLARATIONS, TERMINAL_WATCHDOG_WORDS, TerminalWatchdogTools)
 from jarvis_books.assistant.suggestion_tools import SUGGESTION_DECLARATIONS, SUGGESTION_WORDS, SuggestionTools
 from jarvis_books.assistant.betting_tools import BETTING_DECLARATIONS, BETTING_WORDS, BettingTools
 from jarvis_books.assistant.matter_tools import MATTER_DECLARATIONS, MATTER_WORDS, MatterTools
@@ -88,7 +90,7 @@ SETTING_KEYS = ("voice", "edge_voice", "jarvis_voice", "author", "wake_word", "n
                 "dialogue_tags", "memory", "brain", "brain_auto", "full_control", "researcher", "research_pace",
                 "research_brain", "tool_brain", "rsi", "telegram", "phone", "nexus_api", "collective", "self_fix", "scout",
                 "voice_helper", "betting_learner", "game_tests", "million", "million_pace", "openclaw",
-                "openclaw_full_control")
+                "openclaw_full_control", "terminal_watchdog")
 SETTING_CHOICES = {"voice": GEMINI_VOICES, "jarvis_voice": GEMINI_VOICES, "edge_voice": EDGE_VOICES,
                    "brain": ("gemini", "groq", "local", "ergo"), "research_brain": ("local", "groq", "gemini", "ergo"),
                    "researcher": ("0", "1"), "million": ("0", "1")}
@@ -355,7 +357,7 @@ DECLARATIONS = [
           {"book": BOOK, "character": S}, ["character"]),
 ]
 
-DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS + OPENCLAW_DECLARATIONS + STEAM_DECLARATIONS + ASSET_REPO_DECLARATIONS
+DECLARATIONS += COMPUTER_DECLARATIONS + PLANNER_DECLARATIONS + DESKTOP_DECLARATIONS + RESEARCH_DECLARATIONS + GAME_DECLARATIONS + IMAGINATION_DECLARATIONS + AGENT_S_DECLARATIONS + STUDIO_DECLARATIONS + SCOUT_DECLARATIONS + TERMINAL_WATCHDOG_DECLARATIONS + SUGGESTION_DECLARATIONS + BETTING_DECLARATIONS + MATTER_DECLARATIONS + INSANEPRIME_DECLARATIONS + WORK_DECLARATIONS + NEXUS_DECLARATIONS + PHONE_DECLARATIONS + PHONE_DEVICE_DECLARATIONS + TUTOR_DECLARATIONS + MILLION_DECLARATIONS + OPENCLAW_DECLARATIONS + STEAM_DECLARATIONS + ASSET_REPO_DECLARATIONS
 _BY_NAME = {d["name"]: d for d in DECLARATIONS}
 
 
@@ -367,7 +369,7 @@ def _check(decl: Optional[dict], name: str, args: dict) -> str:
     return "invalid arguments: " + "; ".join(errors) if errors else ""
 
 
-class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, OpenClawTools, AssetRepoTools, SteamTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
+class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTools, OpenClawTools, AssetRepoTools, SteamTools, GameTools, ImaginationTools, AgentSTools, StudioAppTools, ScoutTools, TerminalWatchdogTools, SuggestionTools, BettingTools, MatterTools, InsanePrimeTools, WorkTools, NexusTools, PhoneTools, PhoneDeviceTools):
     def __init__(self, library: Library, writer: BookWriter, index: StoryIndex, jobs: JobManager,
                  gate: Optional[PermissionGate] = None, undo: Optional[list] = None):
         self.library = library
@@ -393,6 +395,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
         self.self_fix = None  # SelfFixer, set by the Studio
         self.web = None  # set by the Studio
         self.api_keys = None
+        self.terminal_watchdog = None  # set by the Studio (terminal-flash watchdog)
         self.undo = undo if undo is not None else []  # shared by every Jarvis, newest last
         self._undo_ids = itertools.count(1)
 
@@ -485,6 +488,7 @@ class ToolBox(PlannerTools, DesktopTools, ResearchTools, TutorTools, MillionTool
             "hear_voice": ("hear", "sound", "sample", "voice", "listen to"),
             **{d["name"]: PLANNER_WORDS for d in PLANNER_DECLARATIONS},
             **{d["name"]: DESKTOP_WORDS for d in DESKTOP_DECLARATIONS},
+            **{d["name"]: TERMINAL_WATCHDOG_WORDS for d in TERMINAL_WATCHDOG_DECLARATIONS},
             **{d["name"]: RESEARCH_WORDS for d in RESEARCH_DECLARATIONS},
             **{d["name"]: TUTOR_WORDS for d in TUTOR_DECLARATIONS},
             **{d["name"]: MILLION_WORDS for d in MILLION_DECLARATIONS},
