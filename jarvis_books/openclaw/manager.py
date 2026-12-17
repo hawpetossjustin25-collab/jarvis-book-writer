@@ -32,7 +32,7 @@ import requests
 
 from jarvis_books.openclaw.guide import WORKSPACE_GUIDE
 from jarvis_books.keystore import unseal, write_sealed
-from jarvis_books.llm.ergo import CONTEXT_TOKENS, ERGO_URL, LABEL, MODEL, OUTPUT_TOKENS
+from jarvis_books.llm.ergo import CONTEXT_TOKENS, ENV_VARS, ERGO_URL, LABEL, MODEL, OUTPUT_TOKENS
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,9 @@ INSTALL_TIMEOUT_S = 3600
 PROCESS_SCAN_TIMEOUT_S = 20
 PORT_FREE_WAIT_S = 30.0
 START_WAIT_S = 240.0  # measured 8 s on a fast machine; the 2-core laptop is far slower
+# A start that still writes start-up steps to its log is waited for this long in all. The laptop at 100% CPU
+# took 225 s and 3+ minutes, so a fixed 240 s cut good starts off and began them again.
+START_MOST_S = 1200.0
 ASK_TIMEOUT_S = 1800.0
 KEY_ENV = "ERGO_API_KEY"
 TOKEN_ENV = "JARVIS_BRIDGE_TOKEN"
@@ -159,6 +162,14 @@ def ergo_only(config: dict, bridge_url: str, workspace: Path, port: int = PORT) 
     return cfg
 
 
+def ergo_refused() -> str:
+    """What to do when Amazon refuses the Ergo key, naming where that key really comes from."""
+    var = next((v for v in ENV_VARS if os.environ.get(v)), None)  # load_ergo_key prefers these over Settings
+    where = f"the {var} environment variable on this computer" if var else "Jarvis's Settings under Ergo key"
+    return (f"Amazon refused the Ergo 1.0 key (it has probably expired); save a new key in {where}, "
+            "then restart OpenClaw from the OpenClaw tab")
+
+
 class OpenClawClient:
     """The gateway's OpenAI-style endpoint."""
 
@@ -193,6 +204,8 @@ class OpenClawClient:
         except requests.RequestException:
             raise OpenClawError("Jarvis couldn't reach OpenClaw on this computer") from None
         if resp.status_code == 401:
+            if self.ours():  # the gateway still takes Jarvis's token, so the refusal came from Amazon
+                raise OpenClawError(ergo_refused())
             raise OpenClawError("OpenClaw refused Jarvis's key; restart OpenClaw from the OpenClaw tab")
         try:
             body = resp.json()
@@ -216,12 +229,14 @@ class OpenClawManager:
                  finder: Callable[[Path], Optional[list[str]]] = find_openclaw, popen=subprocess.Popen,
                  run=subprocess.run, http=requests, client: Optional[OpenClawClient] = None, port: int = PORT,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 start_wait_s: float = START_WAIT_S, pid_alive: Callable[[int], bool] = None):
+                 start_wait_s: float = START_WAIT_S, pid_alive: Callable[[int], bool] = None,
+                 start_most_s: float = START_MOST_S):
         self.root = Path(home)
         self.home = self.root / "openclaw"
         self.ergo_key, self.bridge, self.enabled = ergo_key, bridge, enabled
         self.finder, self.popen, self.run, self.http = finder, popen, run, http
         self.port, self.clock, self.sleep, self.start_wait_s = port, clock, sleep, start_wait_s
+        self.start_most_s = start_most_s
         self.client = client or OpenClawClient(self.api_key, port)
         self.pid_alive = pid_alive or _pid_alive
         self.history: deque = deque(maxlen=200)
@@ -230,6 +245,7 @@ class OpenClawManager:
         self._proc: Optional[subprocess.Popen] = None
         self._version: Optional[str] = None
         self._lock = threading.RLock()
+        self._quit = threading.Event()  # stop() asks a start that's waiting (on another thread) to give up
 
     # ---- keys and files ------------------------------------------------------------------------------------
     def api_key(self) -> str:
@@ -253,6 +269,10 @@ class OpenClawManager:
     @property
     def workspace(self) -> Path:
         return self.home / "workspace"
+
+    @property
+    def gateway_log(self) -> Path:
+        return self.home / "jarvis-gateway.log"
 
     @property
     def _state_path(self) -> Path:
@@ -414,7 +434,7 @@ class OpenClawManager:
             if self.client.healthy() and not self._end_stale_own_gateway():
                 raise OpenClawError(f"another program is using OpenClaw's port {self.port}; close it and try again")
             env = gateway_env(dict(os.environ), self.home, key, self.api_key(), self.bridge.token())
-            logf = open(self.home / "jarvis-gateway.log", "a", encoding="utf-8", errors="replace")
+            logf = open(self.gateway_log, "a", encoding="utf-8", errors="replace")
             try:
                 kw = ({"creationflags": CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS} if sys.platform == "win32"
                       else {"start_new_session": True})
@@ -425,8 +445,10 @@ class OpenClawManager:
                 logf.close()
             self._state_path.write_text(json.dumps({"pid": self._proc.pid, "port": self.port,
                                                     "started": self.clock()}), encoding="utf-8")
-            deadline = self.clock() + self.start_wait_s
-            while self.clock() < deadline:
+            begun = self.clock()
+            deadline, size = begun + self.start_wait_s, _size(self.gateway_log)
+            self._quit.clear()
+            while self.clock() < deadline and not self._quit.is_set():
                 if self._proc.poll() is not None:
                     self._proc, self.error = None, "OpenClaw stopped while starting (see openclaw\\jarvis-gateway.log)"
                     self._state_path.unlink(missing_ok=True)
@@ -436,11 +458,16 @@ class OpenClawManager:
                     log.info("openclaw: gateway running (pid %s)", self._proc.pid)
                     return {"running": True, "adopted": False}
                 self.sleep(1.0)
+                grown = _size(self.gateway_log)
+                if grown != size:  # still writing start-up steps: a busy computer, not a stuck gateway
+                    size = grown
+                    deadline = min(max(deadline, self.clock() + self.start_wait_s), begun + self.start_most_s)
             self.stop()
             self.error = "OpenClaw didn't start in time (see openclaw\\jarvis-gateway.log)"
             raise OpenClawError(self.error)
 
     def stop(self) -> None:
+        self._quit.set()
         with self._lock:
             proc, self._proc = self._proc, None
             if proc is not None:
@@ -613,6 +640,13 @@ class OpenClawManager:
                 "running": running, "installing": self.installing, "model": f"{MODEL} (Ergo 1.0, no fallback)",
                 "ergo_key": bool(self.ergo_key()), "enabled": bool(self.enabled()), "error": self.error,
                 "bridge": self.bridge.status(), "home": str(self.home), "port": self.port}
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return -1
 
 
 def _windows_argv(text: str) -> list[str]:

@@ -523,6 +523,43 @@ def test_start_problems_are_plain_and_nothing_is_left_running(tmp_path, monkeypa
     assert ended == [4242] and m._proc is None
 
 
+class SlowProc(FakeProc):
+    """A gateway on a busy laptop: it writes a start-up step to its log every poll and answers after `up_after`."""
+
+    def __init__(self, client, log, up_after):
+        super().__init__(client, comes_up=False)
+        self.log, self.polls, self.up_after = log, 0, up_after
+
+    def poll(self):
+        self.polls += 1
+        with open(self.log, "a") as f:
+            f.write(f"[gateway] startup phase {self.polls}\n")
+        if self.polls >= self.up_after:
+            self.client._healthy = self.client._ours = True
+        return None
+
+
+def test_a_slow_start_that_keeps_logging_is_waited_for_not_cut_off(tmp_path, monkeypatch):
+    """Laptop: the gateway took 225 s at 100% CPU, so a fixed limit stopped good starts and began them again."""
+    m, _, started, ended = manager(tmp_path, monkeypatch, proc=lambda c: SlowProc(c, m.gateway_log, up_after=90))
+    assert m.start() == {"running": True, "adopted": False}
+    assert len(started) == 1 and ended == [] and m.clock() > 1000 + m.start_wait_s
+    m, _, _, ended = manager(tmp_path / "b", monkeypatch, proc=lambda c: SlowProc(c, m.gateway_log, up_after=10 ** 9))
+    m.start_most_s = 100
+    with pytest.raises(OpenClawError, match="in time"):
+        m.start()
+    assert ended == [4242] and 1000 + m.start_most_s <= m.clock() <= 1000 + m.start_most_s + 2
+
+
+def test_stop_from_another_thread_ends_a_start_that_is_still_waiting(tmp_path, monkeypatch):
+    """Quitting Jarvis while a slow start keeps logging doesn't wait up to 20 minutes for it."""
+    m, _, _, ended = manager(tmp_path, monkeypatch, proc=lambda c: SlowProc(c, m.gateway_log, up_after=10 ** 9))
+    m.sleep = lambda s: (m.clock.sleep(s), m.clock() > 1050 and m._quit.set())
+    with pytest.raises(OpenClawError, match="in time"):
+        m.start()
+    assert ended == [4242] and m.clock() < 1060 and m._proc is None
+
+
 def test_autostart_only_when_installed_turned_on_and_keyed(tmp_path, monkeypatch):
     for kw in ({"installed": False}, {"enabled": False}, {"key": None}):
         m, _, started, _ = manager(tmp_path, monkeypatch, **kw)
@@ -762,13 +799,29 @@ def test_client_sends_the_session_and_key_and_reads_the_answer():
 
 
 @pytest.mark.parametrize("answer, said", [
-    (Resp(401, {}), "refused"), (Resp(500, {"error": {"message": "Ergo is busy"}}), "Ergo is busy"),
+    (Resp(500, {"error": {"message": "Ergo is busy"}}), "Ergo is busy"),
     (Resp(502), "status 502"), (Resp(200, {"choices": []}), "couldn't read"),
     (requests.Timeout(), "too long"), (requests.ConnectionError(), "couldn't reach")])
 def test_client_errors_are_plain(answer, said):
     c = OpenClawClient(lambda: "k" * 40, session=Session(answer))
     with pytest.raises(OpenClawError, match=said):
         c.chat("hi", "s")
+
+
+def test_a_401_says_whose_key_was_refused(monkeypatch):
+    """The gateway answers 401 both for a wrong Jarvis token and when Amazon refuses the Ergo key behind it."""
+    for var in ("JARVIS_ERGO_KEY", "AWS_BEARER_TOKEN_BEDROCK"):
+        monkeypatch.delenv(var, raising=False)
+    gateway = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(401)))
+    with pytest.raises(OpenClawError, match="refused Jarvis's key"):
+        gateway.chat("hi", "s")
+    ergo = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(200)))
+    with pytest.raises(OpenClawError, match="Amazon refused the Ergo 1.0 key.*Settings under Ergo key"):
+        ergo.chat("hi", "s")
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "k" * 40)  # this key wins over Settings, so name it
+    ergo = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(200)))
+    with pytest.raises(OpenClawError, match="AWS_BEARER_TOKEN_BEDROCK environment variable"):
+        ergo.chat("hi", "s")
 
 
 def test_client_health_and_ownership():
