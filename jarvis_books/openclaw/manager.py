@@ -47,6 +47,8 @@ INSTALL_TIMEOUT_S = 3600
 START_WAIT_S = 240.0  # measured 8 s on a fast machine; the 2-core laptop is far slower
 ASK_TIMEOUT_S = 1800.0
 KEY_ENV = "ERGO_API_KEY"
+ERGO_REFUSED = ("Amazon refused the Ergo 1.0 key (it has probably expired); save a new key in Jarvis's "
+                "Settings under Ergo key, then restart OpenClaw from the OpenClaw tab")
 TOKEN_ENV = "JARVIS_BRIDGE_TOKEN"
 GATEWAY_TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"
 CREATE_NO_WINDOW = 0x08000000
@@ -191,6 +193,8 @@ class OpenClawClient:
         except requests.RequestException:
             raise OpenClawError("Jarvis couldn't reach OpenClaw on this computer") from None
         if resp.status_code == 401:
+            if self.ours():  # the gateway still takes Jarvis's token, so the refusal came from Amazon
+                raise OpenClawError(ERGO_REFUSED)
             raise OpenClawError("OpenClaw refused Jarvis's key; restart OpenClaw from the OpenClaw tab")
         try:
             body = resp.json()

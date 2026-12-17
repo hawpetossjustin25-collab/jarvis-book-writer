@@ -677,13 +677,23 @@ def test_client_sends_the_session_and_key_and_reads_the_answer():
 
 
 @pytest.mark.parametrize("answer, said", [
-    (Resp(401, {}), "refused"), (Resp(500, {"error": {"message": "Ergo is busy"}}), "Ergo is busy"),
+    (Resp(500, {"error": {"message": "Ergo is busy"}}), "Ergo is busy"),
     (Resp(502), "status 502"), (Resp(200, {"choices": []}), "couldn't read"),
     (requests.Timeout(), "too long"), (requests.ConnectionError(), "couldn't reach")])
 def test_client_errors_are_plain(answer, said):
     c = OpenClawClient(lambda: "k" * 40, session=Session(answer))
     with pytest.raises(OpenClawError, match=said):
         c.chat("hi", "s")
+
+
+def test_a_401_says_whose_key_was_refused():
+    """The gateway answers 401 both for a wrong Jarvis token and when Amazon refuses the Ergo key behind it."""
+    gateway = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(401)))
+    with pytest.raises(OpenClawError, match="refused Jarvis's key"):
+        gateway.chat("hi", "s")
+    ergo = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(200)))
+    with pytest.raises(OpenClawError, match="Amazon refused the Ergo 1.0 key"):
+        ergo.chat("hi", "s")
 
 
 def test_client_health_and_ownership():
