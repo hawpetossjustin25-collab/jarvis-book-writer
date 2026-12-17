@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 PLAY_DIR = "play"
 LATEST = "latest.json"
 READY = ".zubzero_ready"
+PLAYING = ".zubzero_playing"  # a running copy touches it at every check, so pruning leaves that build alone
+PLAYING_FRESH_S = 120
 AUTOLOAD_NAME = "ZubzeroLive"
 AUTOLOAD_FILE = "zubzero_live.gd"
 KEEP_BUILDS = 3
@@ -85,7 +88,15 @@ func _process(delta: float) -> void:
 	if _wait > 0.0:
 		return
 	_wait = check_every
+	_beat()
 	check()
+
+
+## Tells Jarvis this build is being played, so it isn't deleted while it runs.
+func _beat() -> void:
+	var f := FileAccess.open("res://.zubzero_playing", FileAccess.WRITE)
+	if f:
+		f.store_string(str(Time.get_unix_time_from_system()))
 
 
 ## Reads latest.json; true when it names a tested build newer than the one running.
@@ -281,9 +292,8 @@ class PlayBuilds:
         r = _git(project, "archive", "--format=tar", tree, binary=True, timeout=900)
         if r.returncode:
             raise PlayError(f"git couldn't export {commit[:8]}: {r.stderr.decode(errors='replace').strip()[:300]}")
-        tmp = build.with_name(build.name + ".part")
-        shutil.rmtree(tmp, ignore_errors=True)
-        tmp.mkdir(parents=True)
+        build.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=build.name + ".part-", dir=build.parent))  # its own: the icon may publish too
         try:
             _safe_extract(r.stdout, tmp)
             if not (tmp / "project.godot").is_file():
@@ -299,22 +309,37 @@ class PlayBuilds:
             add_autoload(tmp / "project.godot")
             imp = self.run([self.godot, "--headless", "--import", "--path", str(tmp)], capture_output=True, text=True,
                            timeout=IMPORT_TIMEOUT_S, creationflags=NO_WINDOW | BELOW_NORMAL)
-            if imp.returncode:
+            if imp.returncode:  # Godot 4.8's headless import can exit -6 after a good import, so this alone isn't failure
                 log.warning("Godot's import of the play copy ended with %s: %s", imp.returncode,
                             (imp.stderr or imp.stdout or "")[-500:])
             (tmp / READY).write_text(commit, encoding="utf-8")
+            if (build / READY).is_file():  # another publisher finished the same version first
+                shutil.rmtree(tmp, ignore_errors=True)
+                return
             shutil.rmtree(build, ignore_errors=True)
-            os.replace(tmp, build)
+            try:
+                os.replace(tmp, build)
+            except OSError:
+                if not (build / READY).is_file():
+                    raise
+                shutil.rmtree(tmp, ignore_errors=True)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
 
     def _prune(self, game: Path, keep: Path) -> None:
         builds = self.folder(game) / "builds"
-        done = sorted((d for d in builds.iterdir() if d.is_dir() and (d / READY).is_file() and d != keep),
+        done = sorted((d for d in builds.iterdir() if d.is_dir() and (d / READY).is_file() and d != keep
+                       and not self._playing(d)),
                       key=lambda d: d.stat().st_mtime, reverse=True)
         for old in done[KEEP_BUILDS - 1:]:
             shutil.rmtree(old, ignore_errors=True)  # one still being played can't be removed on Windows: next time
+
+    def _playing(self, build: Path) -> bool:
+        try:
+            return self.clock() - (build / PLAYING).stat().st_mtime < PLAYING_FRESH_S
+        except OSError:
+            return False
 
     def saved(self, game: Path, commit: str = "") -> Optional[threading.Thread]:
         """Called after Zubzero saves a tested commit: publishes it in the background for games Justin plays."""

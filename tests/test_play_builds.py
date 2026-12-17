@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis_books.assistant.permissions import CHANGE, READ, PermissionGate, level_of
+from jarvis_books.assistant.permissions import OUTSIDE, READ, PermissionGate, level_of
 from jarvis_books.assistant.tools import ToolBox
 from jarvis_books.insaneprime.workspace import StudioHub
 from jarvis_books.jobs import JobManager
@@ -132,7 +132,8 @@ def test_publishing_exports_only_the_tested_commit_and_points_latest_at_it(tmp_p
     assert "F5" in (build / AUTOLOAD_FILE).read_text()
     assert f'{AUTOLOAD_NAME}' not in (game / "project.godot").read_text()  # the game's own files are untouched
     (imp, kw), = b.run.calls
-    assert imp[1:] == ["--headless", "--import", "--path", str(build.with_name(build.name + ".part"))]
+    assert imp[1:4] == ["--headless", "--import", "--path"] and Path(imp[4]).name.startswith(build.name + ".part-")
+    assert not Path(imp[4]).exists()
     assert kw["timeout"] == play.IMPORT_TIMEOUT_S
     latest = json.loads(b.latest_file(game).read_text())
     assert latest["commit"] == first and latest["run"] == [
@@ -224,7 +225,7 @@ def box(library, tmp_path):
 
 @needs_git
 def test_the_play_icon_tool_makes_the_icon_and_the_first_build(box, game, tmp_path, monkeypatch):
-    assert level_of("insaneprime_play_icon") == CHANGE and level_of("insaneprime_play_status") == READ
+    assert level_of("insaneprime_play_icon") == OUTSIDE and level_of("insaneprime_play_status") == READ
     commit(game, f"{STUDIO}: step 1 of 3 done - Step 2: doors", STUDIO)
     run = Run()
     monkeypatch.setattr(play, "on_windows", lambda: True)
@@ -270,3 +271,43 @@ def test_real_godot_a_running_build_sees_the_newer_tested_build(tmp_path, game):
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     assert f"ZUBZERO UPDATE READY {newer}" in out.stdout, out.stdout[-2000:] + out.stderr[-2000:]
     assert "SCRIPT ERROR" not in out.stderr + out.stdout
+
+
+# ---- review fixes: builds in play, two publishers ------------------------------------------------------
+@needs_git
+def test_the_build_being_played_is_kept_when_old_ones_are_pruned(tmp_path, game):
+    b = builds(tmp_path)
+    commit(game, "start")
+    played = Path(b.publish(game)["build"])
+    (played / play.PLAYING).write_text("1000")
+    import os
+    os.utime(played / play.PLAYING, (1000.0 - 5, 1000.0 - 5))  # touched 5 seconds ago by the running game
+    for n in range(4):
+        (game / "events.gd").write_text(f"extends Node\n# {n}\n")
+        commit(game, f"{STUDIO}: step {n + 1} of 9 done - step {n}", STUDIO)
+        b.publish(game)
+    assert played.is_dir()
+    os.utime(played / play.PLAYING, (1000.0 - play.PLAYING_FRESH_S - 1,) * 2)  # the game was closed
+    (game / "events.gd").write_text("extends Node\n# last\n")
+    commit(game, "last")
+    b.publish(game)
+    assert not played.exists()
+
+
+@needs_git
+def test_two_publishers_of_the_same_version_dont_break_each_other(tmp_path, game):
+    sha = commit(game, "start")
+    other = builds(tmp_path)
+
+    class OtherFinishesFirst(Run):
+        def __call__(self, cmd, **kw):
+            self.calls.append((cmd, kw))
+            if cmd[1:3] == ["--headless", "--import"] and len(self.calls) == 1:
+                other.publish(game)  # the desktop icon's process publishes while this import runs
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    b = builds(tmp_path, run=OtherFinishesFirst())
+    info = b.publish(game)
+    build = Path(info["build"])
+    assert (build / READY).read_text() == sha and (build / "main.tscn").read_text() == MAIN
+    assert [d.name for d in build.parent.iterdir()] == [sha[:12]]
