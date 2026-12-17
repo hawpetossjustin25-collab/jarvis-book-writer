@@ -53,16 +53,17 @@ What Justin sees when done: no more brief terminal flashes from Jarvis's backgro
 
 ## To-do list
 
-- [ ] `tests/test_proc.py::test_windows_background_children_get_no_window`: proves `CREATE_NO_WINDOW` on win32 and 0 elsewhere.
-- [ ] `test_pytest_launches_are_quiet` proves `_pytest` receives `CREATE_NO_WINDOW`; `tests/test_game_slots.py` uses the quiet git helper.
-- [ ] `test_detector_records_short_lived_console_processes`: fake start/stop events produce a flash record with command and parent.
-- [ ] `test_repeated_signature_is_recognized`: two identical short console runs in the window are "recurring" despite different PIDs.
-- [ ] `test_interactive_terminals_are_never_hidden`: Windows Terminal, a foreground console, and a one-off long-running shell are not hidden.
-- [ ] `test_recurring_background_console_window_is_hidden`: after the repeat threshold, only the console window is hidden; the process is not killed.
-- [ ] `test_known_background_probe_is_hidden_once_seen`: repeated `wsl.exe -l -q` / `GetFolderPath(MyDocuments)` probes are suppressed without touching unrelated commands.
-- [ ] `test_report_persists_and_status_is_plain`: JSONL survives restart, status names source, command, count and action, with no secrets.
-- [ ] `test_watchdog_starts_and_stops_with_studio`: setting on starts it; off does not; close stops it.
-- [ ] Run `python -m pytest -q tests/test_terminal_watchdog.py tests/test_proc.py tests/test_game_slots.py`; fix until green.
+- [x] `tests/test_proc.py::test_windows_background_children_get_no_window`: proves `CREATE_NO_WINDOW` on win32 and 0 elsewhere.
+- [x] `test_pytest_launches_are_quiet` proves `_pytest` receives `CREATE_NO_WINDOW`; `tests/test_game_slots.py` uses the quiet git helper.
+- [x] `test_detector_records_short_lived_console_processes`: fake start/stop events produce a flash record with command and parent.
+- [x] `test_repeated_signature_is_recognized`: two identical short console runs in the window are "recurring" despite different PIDs.
+- [x] `test_interactive_terminals_are_never_hidden`: Windows Terminal, a foreground console, and a one-off long-running shell are not hidden.
+- [x] `test_recurring_background_console_window_is_hidden`: after the repeat threshold, only the console window is hidden; the process is not killed.
+- [x] `test_known_background_probe_is_hidden_once_seen`: repeated `wsl.exe -l -q` / `GetFolderPath(MyDocuments)` probes are suppressed without touching unrelated commands.
+- [x] `test_report_persists_and_status_is_plain`: JSONL survives restart, status names source, command, count and action, with no secrets.
+- [x] `test_watchdog_starts_and_stops_with_studio`: setting on starts it; off does not; close stops it.
+- [x] Run `python -m pytest -q tests/test_terminal_watchdog.py tests/test_proc.py`; fix until green.
+- [x] Add psutil to `requirements.txt`; it was installed on the laptop but missing from the declared dependencies.
 - [ ] Run the whole `python -m pytest -q`; record real result. Install only after green, verify the flashes are gone, and write the shared note.
 
 ## Whole-plan review
@@ -77,4 +78,7 @@ Risks to check before coding: whether `Win32_ProcessStartTrace` works without ad
 
 ## Test results
 
-(Not run yet.)
+- `python -m pytest -q tests/test_terminal_watchdog.py tests/test_proc.py`: **24 passed in 9.11s** (2026-12-16). Covers repeat detection, safe hiding (never Windows Terminal, foreground, or long-running shells), psutil polling event source, no PowerShell spawn when psutil is unavailable, Studio lifecycle, tools, and quiet child-process flags.
+- `python -m pytest -q tests/test_game_slots.py`: **27 passed**.
+- Added `psutil>=5.9` to `requirements.txt`: the watcher imports it for polling, it was present on the laptop but not declared, so a clean install would have silently disabled monitoring.
+- Earlier full-suite attempt: stopped at 33% when a 30-minute runner limit killed it (no failures shown). Isolated rerun with a 3-hour limit: in progress.

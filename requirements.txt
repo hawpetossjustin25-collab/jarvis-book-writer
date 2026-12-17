@@ -15,3 +15,4 @@ beautifulsoup4>=4.12  # NEXUS page parsing
 jsonschema>=3.2  # NEXUS message contracts
 cryptography>=42  # 2 a Million cloud sync: the database is locked (Fernet) before it goes on GitHub
 duckdb>=1.5  # Zubzero Studio's game data: play-tests and assets (MIT, in-process, no server)
+psutil>=5.9  # terminal-flash watchdog: light process-table polling without PowerShell windows
