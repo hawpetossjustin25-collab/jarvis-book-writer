@@ -334,6 +334,12 @@ class PlayBuilds:
                       key=lambda d: d.stat().st_mtime, reverse=True)
         for old in done[KEEP_BUILDS - 1:]:
             shutil.rmtree(old, ignore_errors=True)  # one still being played can't be removed on Windows: next time
+        for part in builds.glob("*.part-*"):  # left by a publisher that was stopped mid-import
+            try:
+                if part.is_dir() and self.clock() - part.stat().st_mtime > IMPORT_TIMEOUT_S * 2:
+                    shutil.rmtree(part, ignore_errors=True)
+            except OSError:
+                pass
 
     def _playing(self, build: Path) -> bool:
         try:

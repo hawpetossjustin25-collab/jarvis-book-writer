@@ -311,3 +311,18 @@ def test_two_publishers_of_the_same_version_dont_break_each_other(tmp_path, game
     build = Path(info["build"])
     assert (build / READY).read_text() == sha and (build / "main.tscn").read_text() == MAIN
     assert [d.name for d in build.parent.iterdir()] == [sha[:12]]
+
+
+@needs_git
+def test_a_copy_left_by_a_stopped_publisher_is_cleaned_up_later(tmp_path, game):
+    import os
+    commit(game, "start")
+    b = builds(tmp_path)
+    parts = b.folder(game) / "builds"
+    stale, busy = parts / "abc.part-old", parts / "abc.part-now"
+    for d in (stale, busy):
+        d.mkdir(parents=True)
+    os.utime(stale, (1000.0 - play.IMPORT_TIMEOUT_S * 2 - 1,) * 2)
+    os.utime(busy, (1000.0 - 60,) * 2)  # another process may still be importing it
+    b.publish(game)
+    assert not stale.exists() and busy.exists()
