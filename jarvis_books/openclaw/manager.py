@@ -44,6 +44,8 @@ PORT = 18799  # not OpenClaw's usual 18789, so a separate OpenClaw on this compu
 AGENT = "openclaw/default"
 PROVIDER = "ergo"
 INSTALL_TIMEOUT_S = 3600
+PROCESS_SCAN_TIMEOUT_S = 20
+PORT_FREE_WAIT_S = 30.0
 START_WAIT_S = 240.0  # measured 8 s on a fast machine; the 2-core laptop is far slower
 # A start that still writes start-up steps to its log is waited for this long in all. The laptop at 100% CPU
 # took 225 s and 3+ minutes, so a fixed 240 s cut good starts off and began them again.
@@ -392,7 +394,10 @@ class OpenClawManager:
     @property
     def running(self) -> bool:
         """Jarvis's gateway answers. Jarvis's token and prompts only ever go to a process Jarvis started (this run, or
-        the one its state file names), never to whatever else might be listening on the port."""
+        the one its state file names, or a proven-own orphan reclaimed after a restart), never to whatever else
+        might be listening on the port."""
+        if self._owned_pid() is None:
+            self.adopt()
         return self._owned_pid() is not None and self.client.healthy() and self.client.ours()
 
     def _owned_pid(self) -> Optional[int]:
@@ -423,9 +428,10 @@ class OpenClawManager:
             if not self.bridge.start():
                 raise OpenClawError(f"the Jarvis bridge couldn't start ({self.bridge.error})")
             self.configure()
+            adopted = self._proc is None
             if self.running:
-                return {"running": True, "adopted": self._proc is None}
-            if self.client.healthy():
+                return {"running": True, "adopted": adopted}
+            if self.client.healthy() and not self._end_stale_own_gateway():
                 raise OpenClawError(f"another program is using OpenClaw's port {self.port}; close it and try again")
             env = gateway_env(dict(os.environ), self.home, key, self.api_key(), self.bridge.token())
             logf = open(self.gateway_log, "a", encoding="utf-8", errors="replace")
@@ -464,7 +470,13 @@ class OpenClawManager:
         self._quit.set()
         with self._lock:
             proc, self._proc = self._proc, None
-            pid = proc.pid if proc is not None else (self._saved_pid() if self.running else None)
+            if proc is not None:
+                pid = proc.pid
+            elif self.running:
+                pid = self._saved_pid()
+            else:
+                # A gateway Jarvis started before a restart may still be there with a stale/missing state file.
+                pid = self._saved_pid() if self.adopt() else None
             if pid:
                 _end(pid, self.run)
             if proc is not None:
@@ -479,6 +491,117 @@ class OpenClawManager:
             return int(json.loads(self._state_path.read_text(encoding="utf-8"))["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             return None
+
+    def _write_state(self, pid: int) -> None:
+        self.home.mkdir(parents=True, exist_ok=True)
+        tmp = self._state_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"pid": int(pid), "port": self.port, "started": self.clock()}),
+                       encoding="utf-8")
+        tmp.replace(self._state_path)
+
+    # ---- reclaiming a gateway Jarvis started before a restart ------------------------------------------
+    def _gateway_cmd(self) -> list[str]:
+        """The exact command line Jarvis uses to start its own gateway."""
+        cmd = self.installed()
+        if not cmd:
+            return []
+        return [*cmd, "gateway", "run", "--port", str(self.port), "--bind", "loopback", "--auth", "token"]
+
+    @staticmethod
+    def _norm_arg(arg: str) -> str:
+        text = str(arg or "").strip().strip('"')
+        if "\\" in text or "/" in text:
+            text = os.path.normpath(text)
+        return os.path.normcase(text).lower()
+
+    def _same_gateway_command(self, cmdline) -> bool:
+        """True when `cmdline` is Jarvis's own gateway, not another program on the same port."""
+        want = self._gateway_cmd()
+        if not want or not isinstance(cmdline, (list, tuple)) or len(cmdline) != len(want):
+            return False
+        return all(self._norm_arg(a) == self._norm_arg(b) for a, b in zip(cmdline, want))
+
+    def listener_pids(self, port: Optional[int] = None) -> list[int]:
+        """PIDs listening on the gateway's loopback port (Windows only, one bounded query)."""
+        if sys.platform != "win32":
+            return []
+        port = int(port or self.port)
+        script = (f"Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | "
+                  "Select-Object -ExpandProperty OwningProcess")
+        try:
+            done = self.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                            capture_output=True, text=True, timeout=PROCESS_SCAN_TIMEOUT_S,
+                            encoding="utf-8", errors="replace", **_hidden())
+        except (OSError, subprocess.SubprocessError):
+            return []
+        pids = []
+        for line in (done.stdout or "").splitlines():
+            try:
+                pid = int(line.strip())
+            except ValueError:
+                continue
+            if pid > 0 and pid not in pids:
+                pids.append(pid)
+        return pids
+
+    def process_cmdline(self, pid: int) -> list[str]:
+        """The process's command line as an argument list, or [] when it can't be read."""
+        if sys.platform != "win32" or pid <= 0:
+            return []
+        script = (f"Get-CimInstance Win32_Process -Filter \"ProcessId={int(pid)}\" | "
+                  "Select-Object -ExpandProperty CommandLine")
+        try:
+            done = self.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                            capture_output=True, text=True, timeout=PROCESS_SCAN_TIMEOUT_S,
+                            encoding="utf-8", errors="replace", **_hidden())
+        except (OSError, subprocess.SubprocessError):
+            return []
+        text = (done.stdout or "").strip()
+        return _windows_argv(text) if text else []
+
+    def _matches_own_gateway(self, pid: int) -> bool:
+        return self._same_gateway_command(self.process_cmdline(pid))
+
+    def adopt(self) -> bool:
+        """Make a gateway Jarvis started before (a crash/restart left it running) Jarvis's own again.
+
+        The saved PID is the first record. When it is dead or missing, a listener on Jarvis's port is only
+        adopted when its command line is exactly Jarvis's own gateway command **and** it accepts Jarvis's
+        sealed gateway token. A foreign listener is never sent the token and never stopped.
+        """
+        if self._proc is not None:
+            return True
+        pid = self._saved_pid()
+        if pid and self.pid_alive(pid):
+            return True
+        if not self.client.healthy():
+            return False
+        for candidate in self.listener_pids(self.port):
+            if candidate == pid or not self._matches_own_gateway(candidate):
+                continue
+            if not self.client.ours():
+                return False
+            self._write_state(candidate)
+            log.info("openclaw: adopted Jarvis's own gateway (pid %s)", candidate)
+            return True
+        return False
+
+    def _end_stale_own_gateway(self) -> bool:
+        """Ends Jarvis's own old gateway when it holds the port but no longer takes Jarvis's token (it was started
+        with an older one). Only a process whose command line is exactly Jarvis's gateway command is ended."""
+        own = [pid for pid in self.listener_pids(self.port) if self._matches_own_gateway(pid)]
+        if not own:
+            return False
+        for pid in own:
+            log.info("openclaw: ending Jarvis's old gateway (pid %s) that holds port %s", pid, self.port)
+            _end(pid, self.run)
+        deadline = self.clock() + PORT_FREE_WAIT_S
+        while self.clock() < deadline:
+            if not self.client.healthy():
+                self._state_path.unlink(missing_ok=True)
+                return True
+            self.sleep(1.0)
+        return False
 
     def autostart(self) -> None:
         """Start with Jarvis when it's installed and turned on; problems are kept for the tab, never raised."""
@@ -524,6 +647,52 @@ def _size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return -1
+
+
+def _windows_argv(text: str) -> list[str]:
+    """Split a Windows command line into its arguments (the same rules as CommandLineToArgvW).
+
+    Pure Python on purpose: calling the shell32 API through ctypes with the wrong signature crashes the
+    whole process on Windows, which is not an acceptable risk for an ownership check.
+    """
+    if not text:
+        return []
+    args: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and text[i] in " \t":
+            i += 1
+        if i >= n:
+            break
+        out: list[str] = []
+        in_quotes = False
+        while i < n:
+            ch = text[i]
+            if ch == "\\":
+                j = i
+                while i < n and text[i] == "\\":
+                    i += 1
+                slashes = i - j
+                if i < n and text[i] == '"':
+                    out.append("\\" * (slashes // 2))
+                    if slashes % 2:
+                        out.append('"')
+                    else:
+                        in_quotes = not in_quotes
+                    i += 1
+                else:
+                    out.append("\\" * slashes)
+                continue
+            if ch == '"':
+                in_quotes = not in_quotes
+                i += 1
+                continue
+            if ch in " \t" and not in_quotes:
+                break
+            out.append(ch)
+            i += 1
+        args.append("".join(out))
+    return args
 
 
 def _hidden() -> dict:

@@ -610,6 +610,25 @@ def test_upgrade_tests_run_without_opening_a_console_window(monkeypatch, tmp_pat
     assert seen["creationflags"] == 0x08000000 | 0x00004000  # no console, below normal priority
 
 
+def test_tests_started_from_windowless_jarvis_run_in_python_exe(monkeypatch, tmp_path):
+    """Laptop: Jarvis runs in pythonw.exe, so every git the scout's tests started flashed a terminal window."""
+    from jarvis_books import upgrade
+    (tmp_path / "pythonw.exe").write_bytes(b"")
+    (tmp_path / "python.exe").write_bytes(b"")
+    pythonw = str(tmp_path / "pythonw.exe")
+    assert upgrade.console_python(pythonw) == str(tmp_path / "python.exe")
+    assert upgrade.console_python(str(tmp_path / "python.exe")) == str(tmp_path / "python.exe")
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    (alone / "pythonw.exe").write_bytes(b"")
+    assert upgrade.console_python(str(alone / "pythonw.exe")) == str(alone / "pythonw.exe")  # no twin: keep it
+    seen = []
+    monkeypatch.setattr(upgrade.subprocess, "run",
+                        lambda cmd, **kw: seen.append(cmd) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+    upgrade._pytest(pythonw, tmp_path, {}, [], 5)
+    assert seen[0][0] == str(tmp_path / "python.exe")
+
+
 def test_two_upgrades_run_their_tests_one_after_the_other(monkeypatch, tmp_path):
     """Laptop log: two upgrade jobs ran full test suites at once and the window froze for 20-33 s."""
     from jarvis_books import upgrade

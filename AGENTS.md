@@ -333,7 +333,10 @@ for "say hello", 41,979 vs 61,977 for list-books-and-note). Its gateway uses abo
   Jarvis. The workspace `AGENTS.md` is the guide (`guide.py`). Keys go only in the gateway's environment
   (`ERGO_API_KEY`, `OPENCLAW_GATEWAY_TOKEN` sealed in `openclaw_gateway.key`, `JARVIS_BRIDGE_TOKEN`); Telegram, other
   model keys and other `OPENCLAW_*` settings are removed. The gateway (`openclaw gateway run`) runs hidden at
-  below-normal priority, only a gateway Jarvis started (its pid) gets the token, and it stops with Jarvis. Install
+  below-normal priority, only a gateway Jarvis started (its pid) gets the token, and it stops with Jarvis. A gateway
+  Jarvis started before a restart is taken back (`adopt()`) when its command line is exactly Jarvis's gateway command and it
+  accepts the token; one with that command that refuses the token is ended and a fresh one started, so "another program is
+  using OpenClaw's port" only shows for a real other program, which is never ended. Install
   (Windows): Node.js 24.24.0 zip checked against nodejs.org's SHASUMS256 into `openclaw\node`, then
   `npm install --global --prefix openclaw\npm openclaw@2026.12.11`; Jarvis runs `node.exe ...\openclaw.mjs`.
   `JARVIS_OPENCLAW` overrides. Setting `openclaw` (default on) starts it with Jarvis (`OPENCLAW_AUTOSTART`, off in tests).

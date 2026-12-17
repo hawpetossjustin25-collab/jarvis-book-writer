@@ -335,7 +335,25 @@ def manager(tmp_path, monkeypatch, installed=True, key=ERGO_SECRET, enabled=True
                       finder=lambda home: ["/opt/node", "/opt/openclaw.mjs"] if installed else None, popen=popen,
                       run=lambda *a, **k: subprocess.CompletedProcess(a, 0, "OpenClaw 2026.12.11 (15f856a)\nmore\n"),
                       client=client, clock=clock, sleep=clock.sleep, start_wait_s=20, pid_alive=lambda pid: alive)
+    # Tests never inspect the real process table; individual tests can override these.
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: [])
     return m, client, started, ended
+
+
+def own_gateway_cmdline(m):
+    return m._gateway_cmd()
+
+
+def test_gateway_command_matching_is_exact(tmp_path, monkeypatch):
+    m, *_ = manager(tmp_path, monkeypatch)
+    own = own_gateway_cmdline(m)
+    assert m._same_gateway_command(own)
+    assert m._same_gateway_command([a.upper() if i == 0 else a for i, a in enumerate(own)])
+    assert not m._same_gateway_command([*own, "--extra"])
+    assert not m._same_gateway_command(own[:-1] + ["18790"])
+    assert not m._same_gateway_command(["C:\\Windows\\system32\\not-openclaw.exe"])
+    assert not m._same_gateway_command([])
 
 
 def test_configure_writes_ergo_config_and_the_workspace_guide_but_no_secret(tmp_path, monkeypatch):
@@ -390,6 +408,73 @@ def test_start_adopts_a_gateway_that_takes_jarvis_key_and_stops_it_later(tmp_pat
     assert m.start() == {"running": True, "adopted": True} and started == []
     m.stop()
     assert ended == [99]
+
+
+def test_windows_command_line_parser_reads_quoted_paths_without_crashing():
+    parse = mgr._windows_argv
+    assert parse('node "C:\\Program Files\\app\\x.mjs" gateway run') == [
+        "node", "C:\\Program Files\\app\\x.mjs", "gateway", "run"]
+    assert parse('node C:\\app\\x.mjs --port 18799') == ["node", "C:\\app\\x.mjs", "--port", "18799"]
+    assert parse('"C:\\Program Files\\nodejs\\node.exe" "C:\\Jarvis Books\\openclaw.mjs"') == [
+        "C:\\Program Files\\nodejs\\node.exe", "C:\\Jarvis Books\\openclaw.mjs"]
+    assert parse("") == []
+    # Backslash-quote escaping doesn't leave a stray quote token or crash.
+    assert parse('a "b\\"c" d') == ["a", 'b"c', "d"]
+
+
+def test_start_adopts_a_proven_own_orphan_when_the_saved_pid_is_dead(tmp_path, monkeypatch):
+    m, client, started, ended = manager(tmp_path, monkeypatch, client=FakeClient(True, True), alive=False)
+    m.home.mkdir(parents=True)
+    (m.home / "jarvis-gateway.json").write_text(json.dumps({"pid": 99, "port": mgr.PORT}))
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [5804])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: own_gateway_cmdline(m))
+    m.pid_alive = lambda pid: pid == 5804  # the orphan is alive; the stale PID is not
+    assert m.running and client.checked >= 1  # the token proof, not just the port, says it is ours
+    assert json.loads((m.home / "jarvis-gateway.json").read_text())["pid"] == 5804
+    assert m.start() == {"running": True, "adopted": True} and started == []
+    m.stop()
+    assert ended == [5804] and not (m.home / "jarvis-gateway.json").exists()
+
+
+def test_missing_state_adopts_a_proven_own_orphan(tmp_path, monkeypatch):
+    m, client, started, ended = manager(tmp_path, monkeypatch, client=FakeClient(True, True))
+    m.home.mkdir(parents=True)
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [5804])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: own_gateway_cmdline(m))
+    assert m.running
+    assert json.loads((m.home / "jarvis-gateway.json").read_text())["pid"] == 5804
+    assert m.start() == {"running": True, "adopted": True} and started == []
+
+
+def test_a_stale_pid_does_not_make_a_foreign_listener_ours(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=True)  # a different program answers on the port
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client, alive=False)
+    m.home.mkdir(parents=True)
+    (m.home / "jarvis-gateway.json").write_text(json.dumps({"pid": 99}))
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [666])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: ["C:\\Windows\\system32\\not-openclaw.exe"])
+    assert not m.running and getattr(client, "checked", 0) == 0
+    with pytest.raises(OpenClawError, match="another program"):
+        m.start()
+    assert client.asked == [] and started == [] and ended == []
+    assert json.loads((m.home / "jarvis-gateway.json").read_text())["pid"] == 99  # never rewrote it
+    m.stop()
+    assert ended == []
+
+
+def test_a_dead_saved_pid_is_never_reused_without_the_token_proof(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=False)  # the port is ours-looking, but the token is refused
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client, alive=False)
+    m.home.mkdir(parents=True)
+    (m.home / "jarvis-gateway.json").write_text(json.dumps({"pid": 99}))
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [5804])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: own_gateway_cmdline(m))
+    m.pid_alive = lambda pid: pid == 5804
+    assert not m.running
+    with pytest.raises(OpenClawError, match="another program"):  # it never let go of the port
+        m.start()
+    assert started == [] and ended == [5804]  # Jarvis's own old gateway is ended, never adopted
+    assert json.loads((m.home / "jarvis-gateway.json").read_text())["pid"] == 99
 
 
 def test_jarvis_key_never_goes_to_a_process_jarvis_did_not_start(tmp_path, monkeypatch):
@@ -1199,3 +1284,38 @@ def test_a_long_git_command_is_judged_quickly():
     assert not github_upload("run_command", {"command": "git " + "-c " * 5000 + "x"})
     assert github_upload("run_command", {"command": "git " + "--no-pager " * 5000 + "push"})
     assert time.monotonic() - started < 1
+
+
+def test_jarvis_old_gateway_that_refuses_the_token_is_ended_and_a_fresh_one_started(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=False)  # Jarvis's own gateway from before, started with an older token
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client, alive=False)
+    m.home.mkdir(parents=True)
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [34684] if client.healthy_ else [])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: own_gateway_cmdline(m))
+    killed = []
+
+    def run(cmd, **kw):
+        if cmd[0] == "taskkill":
+            killed.append(cmd[2])
+            client.healthy_ = False  # the port is free once it's gone
+        return subprocess.CompletedProcess(cmd, 0, "OpenClaw 2026.12.11 (15f856a)\n", "")
+
+    m.run = run
+    client.healthy_ = True
+    monkeypatch.setattr(client, "healthy", lambda: client.healthy_)
+    monkeypatch.setattr(mgr, "_end", lambda pid, run: run(["taskkill", "/PID", str(pid), "/T", "/F"]))
+    with pytest.raises(OpenClawError):  # the fake gateway never says it's ready; what matters is what came first
+        m.start()
+    assert killed[0] == "34684" and len(started) == 1  # ended before the fresh one started
+
+
+def test_a_foreign_program_on_the_port_is_never_ended(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=False)
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client, alive=False)
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [666])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: ["C:\\Program Files\\other\\server.exe", "--port", "18799"])
+    killed = []
+    monkeypatch.setattr(mgr, "_end", lambda pid, run: killed.append(pid))
+    with pytest.raises(OpenClawError, match="another program"):
+        m.start()
+    assert killed == [] and started == []
