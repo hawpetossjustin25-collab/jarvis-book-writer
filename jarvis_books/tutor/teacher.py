@@ -71,6 +71,7 @@ def _same(a: str, b: str) -> bool:
 class Teacher:
     def __init__(self, store: TutorStore, brain, web=None, researcher=None):
         self.store, self.brain, self.web, self.researcher = store, brain, web, researcher
+        self.last_shown: Optional[int] = None  # the lesson Jarvis last taught or showed with the tutor tools
 
     def _think(self, system: str, ask: str, schema: dict, purpose: str, temperature: float = 0.4,
                role: str = "writer", sources: Optional[list[dict]] = None) -> dict:
