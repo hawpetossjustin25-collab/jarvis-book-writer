@@ -466,6 +466,15 @@ def test_a_slow_start_that_keeps_logging_is_waited_for_not_cut_off(tmp_path, mon
     assert ended == [4242] and 1000 + m.start_most_s <= m.clock() <= 1000 + m.start_most_s + 2
 
 
+def test_stop_from_another_thread_ends_a_start_that_is_still_waiting(tmp_path, monkeypatch):
+    """Quitting Jarvis while a slow start keeps logging doesn't wait up to 20 minutes for it."""
+    m, _, _, ended = manager(tmp_path, monkeypatch, proc=lambda c: SlowProc(c, m.gateway_log, up_after=10 ** 9))
+    m.sleep = lambda s: (m.clock.sleep(s), m.clock() > 1050 and m._quit.set())
+    with pytest.raises(OpenClawError, match="in time"):
+        m.start()
+    assert ended == [4242] and m.clock() < 1060 and m._proc is None
+
+
 def test_autostart_only_when_installed_turned_on_and_keyed(tmp_path, monkeypatch):
     for kw in ({"installed": False}, {"enabled": False}, {"key": None}):
         m, _, started, _ = manager(tmp_path, monkeypatch, **kw)

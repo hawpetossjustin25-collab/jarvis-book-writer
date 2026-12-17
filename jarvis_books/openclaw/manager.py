@@ -243,6 +243,7 @@ class OpenClawManager:
         self._proc: Optional[subprocess.Popen] = None
         self._version: Optional[str] = None
         self._lock = threading.RLock()
+        self._quit = threading.Event()  # stop() asks a start that's waiting (on another thread) to give up
 
     # ---- keys and files ------------------------------------------------------------------------------------
     def api_key(self) -> str:
@@ -440,7 +441,8 @@ class OpenClawManager:
                                                     "started": self.clock()}), encoding="utf-8")
             begun = self.clock()
             deadline, size = begun + self.start_wait_s, _size(self.gateway_log)
-            while self.clock() < deadline:
+            self._quit.clear()
+            while self.clock() < deadline and not self._quit.is_set():
                 if self._proc.poll() is not None:
                     self._proc, self.error = None, "OpenClaw stopped while starting (see openclaw\\jarvis-gateway.log)"
                     self._state_path.unlink(missing_ok=True)
@@ -459,6 +461,7 @@ class OpenClawManager:
             raise OpenClawError(self.error)
 
     def stop(self) -> None:
+        self._quit.set()
         with self._lock:
             proc, self._proc = self._proc, None
             pid = proc.pid if proc is not None else (self._saved_pid() if self.running else None)
