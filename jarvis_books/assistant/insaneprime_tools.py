@@ -90,6 +90,13 @@ INSANEPRIME_DECLARATIONS = [
           ["review"]),
     _decl("insaneprime_check_updates", "Check GitHub for the newest InsanePrime preview build of Jarvis: the installed "
           "version, the newest preview, whether it's newer, and its release page. It never installs anything."),
+    _decl("insaneprime_play_icon", "Let Justin play a game while it's still being built: puts a desktop icon for it on "
+          "his OneDrive Desktop that plays the newest version whose whole test suite passed (never half-done work). "
+          "From then on every tested version Zubzero saves (a finished step, a kept refinement or slot visit) becomes a "
+          "new play build, and the running game shows a banner: F5 or a right-stick click switches to it. Use it for "
+          "any game Justin wants to play now.", {"game": GAME}),
+    _decl("insaneprime_play_status", "The play builds of a game: the version the desktop icon plays, when it was "
+          "saved, and whether a newer tested version is waiting.", {"game": GAME}),
     _decl("insaneprime_lesson", "Teach how game making works or how to work Godot, Blender, Krita or Material Maker. "
           "topic is one of the lesson topics (leave out for the overview and the list); app picks that app's own "
           "detailed guide. Explain it in plain words, using the author's own game as the example.",
@@ -145,6 +152,59 @@ class InsanePrimeTools:
 
     def _t_insaneprime_open_godot(self, game: str = "") -> dict:
         return self._ip_hub().open_godot(self._ip_game(game))
+
+    # ---- playing a game while it's built
+    def _play_copies(self):
+        from jarvis_books.openclaw.play import PlayBuilds
+        hub = self._ip_hub()
+        builds = getattr(self, "_play_builds", None)
+        if builds is None or builds.root.parent != hub.home:
+            builds = self._play_builds = PlayBuilds(hub.home, hub.app_path("godot"))
+        builds.godot = hub.app_path("godot") or builds.godot
+        return builds
+
+    def _play_game(self, game: str = "") -> Path:
+        from jarvis_books.openclaw.takeover import find_game
+        return find_game(self._ip_hub().projects_folder(), game or "")
+
+    def _play_saved(self, game: Path, commit: str = "") -> None:
+        """Zubzero saved a tested commit: a game Justin plays gets it as a new play build."""
+        if self.insaneprime is not None:
+            self._play_copies().saved(game, commit)
+
+    def _t_insaneprime_play_icon(self, game: str = "") -> dict:
+        from jarvis_books.openclaw.play import PlayError, tested_commit
+        from jarvis_books.openclaw.takeover import TakeoverError, godot_dir
+        try:
+            folder = self._play_game(game)
+            builds = self._play_copies()
+            if not builds.godot:
+                return {"error": "Godot 4.8 isn't installed, so the game can't be played yet"}
+            found = tested_commit(godot_dir(folder) or folder)
+            if found is None:
+                return {"error": f"{folder.name} has no saved, tested version in git yet"}
+            icon = builds.shortcut(folder)
+        except (PlayError, TakeoverError, OSError) as exc:
+            return {"error": str(exc)}
+        builds.saved(folder, found["commit"])
+        return {**icon, "version": found["title"], "commit": found["commit"][:8],
+                "say": f"The {icon['name']} icon is on the desktop. It plays the newest tested version "
+                       f"({found['title']}); the first start can take a few minutes while Godot gets it ready. Each "
+                       "time a newer tested version is saved, the game shows a banner: press F5 or click the right "
+                       "stick to switch to it."}
+
+    def _t_insaneprime_play_status(self, game: str = "") -> dict:
+        from jarvis_books.openclaw.play import tested_commit
+        from jarvis_books.openclaw.takeover import TakeoverError, godot_dir
+        try:
+            folder = self._play_game(game)
+        except TakeoverError as exc:
+            return {"error": str(exc)}
+        builds = self._play_copies()
+        latest, newest = builds.latest(folder), tested_commit(godot_dir(folder) or folder)
+        return {"game": str(folder), "icon": builds.enabled(folder), "playing": latest and
+                {k: latest.get(k) for k in ("commit", "title", "time", "build")},
+                "newest_tested": newest, "waiting": bool(newest and (not latest or latest["commit"] != newest["commit"]))}
 
     def _t_insaneprime_run(self, game: str = "") -> dict:
         return self._ip_hub().run_game(self._ip_game(game))

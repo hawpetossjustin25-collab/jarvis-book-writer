@@ -129,6 +129,7 @@ TOOL_LEVELS = MappingProxyType({
     "insaneprime_run": OUTSIDE, "insaneprime_open_art": OUTSIDE,
     "insaneprime_tell": SAFE, "insaneprime_queue": READ, "insaneprime_work": SAFE, "insaneprime_checkpoint": SAFE,
     "insaneprime_work_plan": SAFE, "insaneprime_work_review": SAFE, "insaneprime_check_updates": READ,
+    "insaneprime_play_icon": CHANGE, "insaneprime_play_status": READ,
     # Jarvis's own work queue and plan gate (books, upgrades, research, computer jobs)
     "jarvis_tell": SAFE, "jarvis_queue": READ, "jarvis_work": SAFE, "jarvis_checkpoint": SAFE,
     "jarvis_work_plan": SAFE, "jarvis_work_review": SAFE,
