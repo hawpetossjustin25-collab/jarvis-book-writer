@@ -45,6 +45,7 @@ AGENT = "openclaw/default"
 PROVIDER = "ergo"
 INSTALL_TIMEOUT_S = 3600
 PROCESS_SCAN_TIMEOUT_S = 20
+PORT_FREE_WAIT_S = 30.0
 START_WAIT_S = 240.0  # measured 8 s on a fast machine; the 2-core laptop is far slower
 ASK_TIMEOUT_S = 1800.0
 KEY_ENV = "ERGO_API_KEY"
@@ -410,7 +411,7 @@ class OpenClawManager:
             adopted = self._proc is None
             if self.running:
                 return {"running": True, "adopted": adopted}
-            if self.client.healthy():
+            if self.client.healthy() and not self._end_stale_own_gateway():
                 raise OpenClawError(f"another program is using OpenClaw's port {self.port}; close it and try again")
             env = gateway_env(dict(os.environ), self.home, key, self.api_key(), self.bridge.token())
             logf = open(self.home / "jarvis-gateway.log", "a", encoding="utf-8", errors="replace")
@@ -556,6 +557,23 @@ class OpenClawManager:
             self._write_state(candidate)
             log.info("openclaw: adopted Jarvis's own gateway (pid %s)", candidate)
             return True
+        return False
+
+    def _end_stale_own_gateway(self) -> bool:
+        """Ends Jarvis's own old gateway when it holds the port but no longer takes Jarvis's token (it was started
+        with an older one). Only a process whose command line is exactly Jarvis's gateway command is ended."""
+        own = [pid for pid in self.listener_pids(self.port) if self._matches_own_gateway(pid)]
+        if not own:
+            return False
+        for pid in own:
+            log.info("openclaw: ending Jarvis's old gateway (pid %s) that holds port %s", pid, self.port)
+            _end(pid, self.run)
+        deadline = self.clock() + PORT_FREE_WAIT_S
+        while self.clock() < deadline:
+            if not self.client.healthy():
+                self._state_path.unlink(missing_ok=True)
+                return True
+            self.sleep(1.0)
         return False
 
     def autostart(self) -> None:

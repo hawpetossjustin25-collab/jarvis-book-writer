@@ -471,12 +471,10 @@ def test_a_dead_saved_pid_is_never_reused_without_the_token_proof(tmp_path, monk
     monkeypatch.setattr(m, "process_cmdline", lambda pid: own_gateway_cmdline(m))
     m.pid_alive = lambda pid: pid == 5804
     assert not m.running
-    with pytest.raises(OpenClawError, match="another program"):
+    with pytest.raises(OpenClawError, match="another program"):  # it never let go of the port
         m.start()
-    assert started == [] and ended == []
+    assert started == [] and ended == [5804]  # Jarvis's own old gateway is ended, never adopted
     assert json.loads((m.home / "jarvis-gateway.json").read_text())["pid"] == 99
-    m.stop()
-    assert ended == []
 
 
 def test_jarvis_key_never_goes_to_a_process_jarvis_did_not_start(tmp_path, monkeypatch):
@@ -1233,3 +1231,38 @@ def test_a_long_git_command_is_judged_quickly():
     assert not github_upload("run_command", {"command": "git " + "-c " * 5000 + "x"})
     assert github_upload("run_command", {"command": "git " + "--no-pager " * 5000 + "push"})
     assert time.monotonic() - started < 1
+
+
+def test_jarvis_old_gateway_that_refuses_the_token_is_ended_and_a_fresh_one_started(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=False)  # Jarvis's own gateway from before, started with an older token
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client, alive=False)
+    m.home.mkdir(parents=True)
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [34684] if client.healthy_ else [])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: own_gateway_cmdline(m))
+    killed = []
+
+    def run(cmd, **kw):
+        if cmd[0] == "taskkill":
+            killed.append(cmd[2])
+            client.healthy_ = False  # the port is free once it's gone
+        return subprocess.CompletedProcess(cmd, 0, "OpenClaw 2026.12.11 (15f856a)\n", "")
+
+    m.run = run
+    client.healthy_ = True
+    monkeypatch.setattr(client, "healthy", lambda: client.healthy_)
+    monkeypatch.setattr(mgr, "_end", lambda pid, run: run(["taskkill", "/PID", str(pid), "/T", "/F"]))
+    with pytest.raises(OpenClawError):  # the fake gateway never says it's ready; what matters is what came first
+        m.start()
+    assert killed[0] == "34684" and len(started) == 1  # ended before the fresh one started
+
+
+def test_a_foreign_program_on_the_port_is_never_ended(tmp_path, monkeypatch):
+    client = FakeClient(healthy=True, ours=False)
+    m, _, started, ended = manager(tmp_path, monkeypatch, client=client, alive=False)
+    monkeypatch.setattr(m, "listener_pids", lambda port=None: [666])
+    monkeypatch.setattr(m, "process_cmdline", lambda pid: ["C:\\Program Files\\other\\server.exe", "--port", "18799"])
+    killed = []
+    monkeypatch.setattr(mgr, "_end", lambda pid, run: killed.append(pid))
+    with pytest.raises(OpenClawError, match="another program"):
+        m.start()
+    assert killed == [] and started == []
