@@ -906,3 +906,10 @@ openclaw_setup | install openclaw [agent|] | {"action": "install"}
 openclaw_setup | [start|turn on|launch] openclaw [agent|] | {"action": "start"}
 openclaw_setup | [stop|shut down] openclaw [agent|] | {"action": "stop"}
 openclaw_setup | restart openclaw [agent|] | {"action": "restart"}
+terminal_watchdog_status | [what|which] terminals keep [popping up|flashing]
+terminal_watchdog_status | what is the terminal watchdog [doing|catching]
+terminal_watchdog_status | show [the|my] terminal [flashes|flash report]
+terminal_watchdog_scan | scan [the computer|] for [terminal|console] [flashes|popups]
+terminal_watchdog_scan | check [what|which] terminals keep [popping up|closing]
+terminal_watchdog_hide | hide [the|that] terminal flasher {signature:text}
+terminal_watchdog_hide | stop showing [the|that] [terminal|console] popup {signature:text}
