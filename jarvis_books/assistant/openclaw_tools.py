@@ -167,7 +167,8 @@ class OpenClawTools:
         if busy:  # each build holds a job worker for hours, and its Godot and Blender jobs need the other one
             return {"error": f"{STUDIO} is still making another game ({busy[0].title[len(GAME_JOB):]}); "
                              "one game at a time"}
-        build = GameBuild(openclaw, hub, self.openclaw_notify or None, assets=self._studio().assets())
+        studio = self._studio()
+        build = GameBuild(openclaw, hub, self.openclaw_notify or None, assets=studio.assets(), studio=studio)
         job = self.jobs.submit("openclaw", f"{GAME_JOB}{name}",
                                lambda progress, cancel: build.run(idea, name, progress, cancel))
         return {"started": True, "job_id": job.id, "game": name, "folder": str(folder / name),

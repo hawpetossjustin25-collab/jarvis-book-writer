@@ -60,8 +60,13 @@ DINO_CONFIG = Pin("dino-vitb16.json",
                   "https://huggingface.co/facebook/dino-vitb16/resolve/f205d5d8e640a89a2b8ef0369670dfc37cc07fc2/"
                   "config.json", "b87c0270b97db085fd82cf114a761fd0f62ae7914fbd407c752a2260646b689c", 454, "Apache-2.0")
 
+# Real-ESRGAN general x4 v3 (SRVGGNetCompact, 4.9 MB): makes textures and skies 4 times bigger without blur.
+UPSCALER = Pin("realesr-general-x4v3.pth",
+               "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+               "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292", 4885111, "BSD-3-Clause")
+
 TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 TORCH = "torch==2.14.1"
 VENV_PACKAGES = ("transformers==4.46.3", "einops==0.7.0", "omegaconf==2.3.0", "huggingface_hub==0.36.2",
                  "diffusers==0.33.1", "trimesh==4.5.3", "scikit-image==0.25.2", "imageio==2.38.0", "Pillow>=10.1",
-                 "numpy>=1.26")
+                 "numpy>=1.26", "xatlas==0.0.9", "fast-simplification==0.2.0")

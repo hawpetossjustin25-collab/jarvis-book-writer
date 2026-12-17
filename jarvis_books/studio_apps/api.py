@@ -234,43 +234,64 @@ class StudioApps:
         except ValueError:
             return str(p)
 
-    def _log(self, made: str, prompt: str, files: list[Path], tool: str) -> None:
-        record(self.project(), made, prompt, [self._made(f) for f in files], tool)
+    def _log(self, made: str, prompt: str, files: list[Path], tool: str, how: Optional[dict] = None) -> None:
+        record(self.project(), made, prompt, [self._made(f) for f in files], tool, how)
 
-    def image_make(self, prompt: str, path: str = "", kind: str = "picture", seed: int = -1) -> dict:
+    def image_make(self, prompt: str, path: str = "", kind: str = "picture", seed: int = -1, details: str = "",
+                   style: str = "", detail: str = "") -> dict:
         out = self.path(path or f"art/ai/{slug(prompt)}_{kind}.png")
-        result = self.assets().image(prompt, out, kind, int(seed))
-        self._log(kind, result["prompt"], [out], "SDXS-512 (diffusers)")
+        result = self.assets().image(prompt, out, kind, int(seed), details, style, detail)
+        maps = [Path(p) for p in result.get("maps", {}).values()]
+        how = {k: result[k] for k in ("detail", "seed", "tries", "size", "dropped") if k in result}
+        tool = "SDXS-512 (diffusers)" + (" + Real-ESRGAN x4" if result.get("upscaled") else "")
+        self._log(kind, result["prompt"], [out, *maps], tool, how)
+        if maps:
+            result["maps"] = {k: self._made(Path(v)) for k, v in result["maps"].items()}
         return {**result, "picture": self._made(out)}
 
-    def model_from_image(self, image: str, out: str = "", height: float = 2.0) -> dict:
+    def model_from_image(self, image: str, out: str = "", height: float = 2.0, detail: str = "") -> dict:
         src = self.path(image)
         dest = self.path(out or f"models/{slug(src.stem)}.glb")
-        result = self.assets().model(src, dest, float(height))
-        self._log("3d model", f"from {self._made(src)}", [dest], "TripoSR")
+        result = self.assets().model(src, dest, float(height), detail=detail)
+        how = {k: result[k] for k in ("detail", "faces", "texture", "note") if k in result}
+        self._log("3d model", f"from {self._made(src)}", [dest], "TripoSR", how)
         return {**result, "out": self._made(dest)}
 
-    def asset_make(self, prompt: str, name: str = "", height: float = 2.0) -> dict:
-        """A 3D model from words: an object picture, then TripoSR, standing `height` metres tall."""
+    def asset_make(self, prompt: str, name: str = "", height: float = 2.0, details: str = "", style: str = "",
+                   detail: str = "") -> dict:
+        """A 3D model from an asset brief: an object picture (the best of the detail level's tries), then TripoSR,
+        standing `height` metres tall."""
         stem = slug(name or prompt)
-        picture = self.image_make(prompt, f"art/ai/{stem}.png", "object")
-        model = self.model_from_image(f"art/ai/{stem}.png", f"models/{stem}.glb", height)
-        return {"ok": True, "model": model["out"], "picture": picture["picture"], "faces": model.get("faces"),
-                "size_m": model.get("size_m")}
+        picture = self.image_make(prompt, f"art/ai/{stem}.png", "object", -1, details, style, detail)
+        model = self.model_from_image(f"art/ai/{stem}.png", f"models/{stem}.glb", height, detail)
+        out = {"ok": True, "model": model["out"], "picture": picture["picture"], "faces": model.get("faces"),
+               "size_m": model.get("size_m"), "prompt": picture["prompt"]}
+        for key in ("texture", "note", "detail"):
+            if key in model:
+                out[key] = model[key]
+        return out
 
     def terrain_make(self, prompt: str = "", out: str = "", size: float = 200.0, height: float = 20.0,
-                     heightmap: str = "", texture: str = "") -> dict:
-        """Land as one textured mesh: a heightmap and a seamless ground texture (made from `prompt` when not given)."""
-        if not (heightmap and texture) and not (prompt or "").strip():
-            raise StudioError("say what the land looks like (prompt), or give a heightmap and a texture")
+                     heightmap: str = "", texture: str = "", ground: str = "", style: str = "",
+                     detail: str = "") -> dict:
+        """Land as one textured mesh: a heightmap of the land's shape (`prompt`) and a seamless ground texture of
+        what covers it (`ground`, else the prompt), each made unless given."""
+        prompt, ground = (prompt or "").strip(), (ground or "").strip()
+        if not heightmap and not prompt:
+            raise StudioError("say what shape the land is (prompt), or give a heightmap")
+        if not texture and not (ground or prompt):
+            raise StudioError("say what covers the ground (ground or prompt), or give a texture")
         dest = self.path(out or "models/terrain.glb")
         stem = slug(Path(dest).stem)
         if not heightmap:
-            heightmap = self.image_make(prompt, f"art/ai/{stem}_height.png", "heightmap")["picture"]
+            heightmap = self.image_make(prompt, f"art/ai/{stem}_height.png", "heightmap", detail=detail)["picture"]
         if not texture:
-            texture = self.image_make(prompt, f"art/ai/{stem}_ground.png", "texture")["picture"]
-        result = self.assets().terrain(self.path(heightmap), self.path(texture), dest, float(size), float(height))
-        self._log("terrain", prompt or f"{heightmap} + {texture}", [dest], "Jarvis terrain builder")
+            texture = self.image_make(ground or prompt, f"art/ai/{stem}_ground.png", "texture", style=style,
+                                      detail=detail)["picture"]
+        result = self.assets().terrain(self.path(heightmap), self.path(texture), dest, float(size), float(height),
+                                       detail=detail)
+        self._log("terrain", prompt or f"{heightmap} + {texture}", [dest], "Jarvis terrain builder",
+                  {k: result[k] for k in ("detail", "faces", "normal_map") if k in result})
         return {**result, "out": self._made(dest), "heightmap": self._made(self.path(heightmap)),
                 "texture": self._made(self.path(texture))}
 
@@ -436,15 +457,18 @@ CALLS: dict[str, tuple[Callable, tuple[str, ...]]] = {
     "horde3d_install": (lambda s, zip, sha256: install_kit(zip, sha256), ("zip", "sha256")),
     "assets_status": (lambda s: s.assets().status(), ()),
     "assets_install": (lambda s: s.assets().install(), ()),
-    "image_make": (lambda s, prompt, path="", kind="picture", seed=-1: s.image_make(prompt, path, kind, seed),
-                   ("prompt", "path", "kind", "seed")),
-    "model_from_image": (lambda s, image, out="", height=2.0: s.model_from_image(image, out, height),
-                         ("image", "out", "height")),
-    "asset_make": (lambda s, prompt, name="", height=2.0: s.asset_make(prompt, name, height),
-                   ("prompt", "name", "height")),
-    "terrain_make": (lambda s, prompt="", out="", size=200.0, height=20.0, heightmap="", texture="":
-                     s.terrain_make(prompt, out, size, height, heightmap, texture),
-                     ("prompt", "out", "size", "height", "heightmap", "texture")),
+    "image_make": (lambda s, prompt, path="", kind="picture", seed=-1, details="", style="", detail="":
+                   s.image_make(prompt, path, kind, seed, details, style, detail),
+                   ("prompt", "path", "kind", "seed", "details", "style", "detail")),
+    "model_from_image": (lambda s, image, out="", height=2.0, detail="": s.model_from_image(image, out, height, detail),
+                         ("image", "out", "height", "detail")),
+    "asset_make": (lambda s, prompt, name="", height=2.0, details="", style="", detail="":
+                   s.asset_make(prompt, name, height, details, style, detail),
+                   ("prompt", "name", "height", "details", "style", "detail")),
+    "terrain_make": (lambda s, prompt="", out="", size=200.0, height=20.0, heightmap="", texture="", ground="",
+                     style="", detail="": s.terrain_make(prompt, out, size, height, heightmap, texture, ground, style,
+                                                         detail),
+                     ("prompt", "out", "size", "height", "heightmap", "texture", "ground", "style", "detail")),
     "game_data_refresh": (lambda s: s.gamedata().refresh(), ()),
     "game_report": (lambda s, kind="summary", event="death", level="", cell=10.0: s.game_report(kind, event, level,
                                                                                                cell),

@@ -353,7 +353,11 @@ job: a new InsanePrime workspace named from the idea (`game_name`), then one Ope
 design, assets, models, art, scenes; every game is 3D) in the session `game-<id>`, a Telegram message after each, then `StudioHub.check_game`
 (headless Godot) and fix turns until it opens: no round limit (Justin's rule), a "same problem" turn asks for
 the real cause and a different fix, every `STILL_FIXING_EVERY` rounds Justin is told, and cancelling the job stops it.
-Justin's coding rules are in the workspace AGENTS.md (`openclaw/guide.py` `WORKSPACE_GUIDE`), rewritten by `configure()`. A change to a game ("make the snails faster") stays one normal
+Justin's coding rules are in the workspace AGENTS.md (`openclaw/guide.py` `WORKSPACE_GUIDE`), rewritten by `configure()`.
+In the assets stage Zubzero only answers with the asset plan (`plan_from`; Jarvis saves it as `design/assets.json`) (style, terrain,
+sky, textures, objects; `asset_jobs` reads it, at most `MAX_TEXTURES`/`MAX_OBJECTS`); Jarvis then makes each asset
+with one StudioApps call outside OpenClaw's turns (a model takes minutes on the laptop, more than a turn's 30 minutes
+allows for a whole game), and the models stage is told what was made and what wasn't, for Blender. A change to a game ("make the snails faster") stays one normal
 turn. Tests: tests/test_openclaw_games.py (one real Godot check).
 
 Taking over a started game (`openclaw/takeover.py`): "pick up the work" / "take over the game" (`wants_takeover`) in
@@ -470,6 +474,18 @@ itself. `JARVIS_ASSETS_PYTHON` points at another Python with the packages. No do
 Application Control policy (WinError 4551) blocked stable-diffusion.cpp's unsigned sd-cli.exe, so the first kit's
 `sd\` and `models\` folders are removed by the next install. Tests: tests/test_assets3d.py (real tests run with
 `JARVIS_TEST_SDXS` (the SDXS folder), `JARVIS_TEST_TRIPOSR` (src/ + weights/), `JARVIS_ASSETS_PYTHON`).
+
+More detail (deep doc `docs/openclaw/detailed-assets-deep-doc.md`): setting `asset_detail` (`kit.DETAIL`: normal,
+high (default), max; Zubzero Studio tab, `change_setting`, or `detail=` per call). The studio calls take an asset brief
+(`prompt` subject, `details`, `style`; `terrain_make` also `ground`); `prompts.build` puts the kind's framing first and
+drops quality words, framing repeats and (heightmaps) colours, and the worker's `fit_prompt` cuts whole details from
+the end to CLIP's 77 word pieces. At high the worker draws 3 seeds and keeps the best (`texture_score`, `object_score`,
+...), Real-ESRGAN x4 (`pins.UPSCALER`, wrapped by 34 px so tiling survives) makes textures 2048 with
+`_normal.png`/`_rough.png` maps, models are welded, cut to 20,000 faces (fast-simplification) and get a baked 1024
+texture (xatlas + the worker's own rasterizer, no OpenGL; on failure per-corner colours and a `note`), land is
+192 squares a side with the ground's normal map. `tsr_marching_cubes()` keeps TripoSR's faces pointing out;
+per-corner colours are converted to linear. An older kit shows `detail_tools: not installed` until the next install
+(a game build does it). Tests: tests/test_asset_detail.py (real ones need `JARVIS_TEST_UPSCALER` too).
 
 ## Steam
 

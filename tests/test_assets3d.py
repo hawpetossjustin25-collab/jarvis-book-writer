@@ -60,17 +60,19 @@ def downloads(monkeypatch):
         "unet": b"weights" * 10, "index": b'{"_class_name": "StableDiffusionPipeline"}',
         "tsr": _zip({top + "tsr/system.py": "class TSR: pass\n", top + "LICENSE": "MIT", top + "run.py": "x",
                      top + "examples/big.png": "x"}),
-        "ckpt": b"ckpt" * 5, "yaml": b"cond_image_size: 512\n", "dino": b"{}",
+        "ckpt": b"ckpt" * 5, "yaml": b"cond_image_size: 512\n", "dino": b"{}", "esr": b"esrgan" * 3,
     }
     monkeypatch.setattr(pins, "SDXS_FILES", (_pin("unet/diffusion_pytorch_model.safetensors", files["unet"]),
                                              _pin("model_index.json", files["index"])))
     monkeypatch.setattr(pins, "TRIPOSR_CODE", _pin("triposr.zip", files["tsr"]))
     monkeypatch.setattr(pins, "TRIPOSR_WEIGHTS", (_pin("model.ckpt", files["ckpt"]), _pin("config.yaml", files["yaml"])))
     monkeypatch.setattr(pins, "DINO_CONFIG", _pin("dino-vitb16.json", files["dino"]))
+    monkeypatch.setattr(pins, "UPSCALER", _pin("realesr-general-x4v3.pth", files["esr"]))
     monkeypatch.delenv("JARVIS_ASSETS_PYTHON", raising=False)
     by_url = {p.url: data for p, data in [(pins.SDXS_FILES[0], files["unet"]), (pins.SDXS_FILES[1], files["index"]),
                                           (pins.TRIPOSR_CODE, files["tsr"]), (pins.TRIPOSR_WEIGHTS[0], files["ckpt"]),
-                                          (pins.TRIPOSR_WEIGHTS[1], files["yaml"]), (pins.DINO_CONFIG, files["dino"])]}
+                                          (pins.TRIPOSR_WEIGHTS[1], files["yaml"]), (pins.DINO_CONFIG, files["dino"]),
+                                          (pins.UPSCALER, files["esr"])]}
     fetched = []
 
     def fetch(url, dest, tick):
@@ -116,7 +118,8 @@ def test_install_downloads_checks_unpacks_and_builds_triposrs_python(tmp_path, d
     assert pip[0][-3:] == ["--index-url", pins.TORCH_INDEX, pins.TORCH]
     assert pip[1][-len(pins.VENV_PACKAGES):] == list(pins.VENV_PACKAGES)
     assert all(isinstance(c, list) for c in calls) and "Pictures and 3D models are ready" in said[-1]
-    assert len(fetched) == 6
+    assert len(fetched) == 7 and kit.detail_ready() and kit.ready() and kit.upscaler.read_bytes() == b"esrgan" * 3
+    assert marker["upscaler"] == pins.UPSCALER.sha256 and marker["packages"] == list(pins.VENV_PACKAGES)
     kit.install()  # files already there with the right SHA-256 are kept, only the unpacked archives come again
     assert fetched.count(pins.SDXS_FILES[0].url) == 1 and fetched.count(pins.TRIPOSR_WEIGHTS[0].url) == 1
 
@@ -207,7 +210,7 @@ def test_a_game_build_waits_for_justins_install_and_doesnt_install_twice(tmp_pat
     go.set()
     manual.join(10), game.join(10)
     assert out["installed"] and second.models_ready()
-    assert len(fetched) == len(pins.SDXS_FILES) + len(pins.TRIPOSR_WEIGHTS) + 2  # one install's downloads only
+    assert len(fetched) == len(pins.SDXS_FILES) + len(pins.TRIPOSR_WEIGHTS) + 3  # one install's downloads only
 
 
 def test_a_venv_left_without_pip_by_a_stopped_install_is_repaired_by_the_next(tmp_path, downloads):
@@ -241,7 +244,7 @@ def test_a_failed_download_says_so_without_a_half_file(tmp_path, downloads):
 
 
 # ---- making things with a fake worker
-def ready_kit(tmp_path, calls, worker_out=None, fail=None):
+def ready_kit(tmp_path, calls, worker_out=None, fail=None, detail="high"):
     def run(cmd, **kw):
         calls.append(cmd)
         if fail:
@@ -249,19 +252,30 @@ def ready_kit(tmp_path, calls, worker_out=None, fail=None):
         out = cmd[cmd.index("--out") + 1]
         if cmd[2] == "image":
             Path(out).write_bytes(b"\x89PNG")
-            result = {"ok": True, "out": out, "seed": 7}
+            arg = lambda flag: int(cmd[cmd.index(flag) + 1])
+            x = 4 if "--upscale" in cmd else 1
+            tries = arg("--tries")
+            result = {"ok": True, "out": out, "seed": 7, "size": [arg("--width") * x, arg("--height") * x],
+                      "seeds": list(range(7, 7 + tries)), "scores": [0.1 * i for i in range(tries)],
+                      "upscaled": x == 4, "prompt": next(a[9:] for a in cmd if a.startswith("--prompt="))}
+            if "--maps" in cmd:
+                stem = out[:-4]
+                result["maps"] = {"normal": stem + "_normal.png", "roughness": stem + "_rough.png"}
+                for m in result["maps"].values():
+                    Path(m).write_bytes(b"\x89PNG")
         else:
             Path(out).write_bytes(b"glTF")
             result = worker_out if worker_out is not None else {"ok": True, "out": out, "faces": 1200}
         return subprocess.CompletedProcess(cmd, 0 if result.get("ok") else 1, "loading\n" + json.dumps(result), "")
     assert "JARVIS_ASSETS_PYTHON" not in os.environ, "a fake kit would overwrite the real Python"
-    kit = AssetKit(tmp_path / "home", runner=run, threads=2)
+    kit = AssetKit(tmp_path / "home", runner=run, threads=2, detail=lambda: detail)
     for p in (kit.venv_python, kit.triposr_src / "tsr" / "system.py", *(kit.sdxs / p.name for p in pins.SDXS_FILES),
-              *(kit.weights / p.name for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG))):
+              *(kit.weights / p.name for p in (*pins.TRIPOSR_WEIGHTS, pins.DINO_CONFIG)), kit.upscaler):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("")
     (kit.root / "installed.json").write_text(json.dumps({"sdxs": pins.SDXS_REVISION, "triposr": pins.TRIPOSR_COMMIT,
-                                                         "torch": pins.TORCH}))
+                                                         "torch": pins.TORCH, "upscaler": pins.UPSCALER.sha256,
+                                                         "packages": list(pins.VENV_PACKAGES)}))
     return kit
 
 
@@ -294,7 +308,11 @@ def test_each_kind_of_picture_gets_its_size_tiling_and_prompt(tmp_path):
     assert (arg(s, "--width"), arg(s, "--height"), arg(s, "--tile")) == ("1024", "512", "x")
     assert "plain white background" in prompt(o) and arg(o, "--tile") == "none"
     assert arg(t, "--seed") == "7" and arg(t, "--threads") == "2" and arg(s, "--seed") == "-1"
-    assert tex["prompt"].startswith("seamless tileable cobblestone road") and sky["size"] == "1024x512"
+    assert tex["prompt"] == "seamless tileable texture, top-down, flat even lighting, cobblestone road"
+    assert prompt(o).startswith("3d game asset, single object, plain white background") and prompt(o).endswith("a red barn")
+    assert (tex["size"], sky["size"]) == ("2048x2048", "2048x2048".replace("2048x", "4096x"))  # high: Real-ESRGAN x4
+    assert arg(t, "--upscale") == str(kit.upscaler) and "--maps" in t and "--maps" not in s and "--upscale" not in o
+    assert arg(t, "--tries") == "3" and arg(t, "--keep") == "3" and arg(o, "--keep") == "6"
     assert tex["seed"] == 7 and all(isinstance(c, list) and all(isinstance(a, str) for a in c) for c in calls)
     assert set(KINDS) == {"texture", "sky", "heightmap", "object", "picture"}
 
@@ -316,7 +334,7 @@ def test_pictures_explain_what_is_wrong(tmp_path):
 
     def slow(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, kw["timeout"])
-    stuck = ready_kit(tmp_path / "c", [])
+    stuck = ready_kit(tmp_path / "c", [], detail="normal")  # one try: 15 minutes (high's 3 tries get 45)
     stuck.runner = slow
     with pytest.raises(AssetError, match="didn't finish within 15 minutes"):
         stuck.image("grass", tmp_path / "a.png")
@@ -356,7 +374,9 @@ def test_asset_make_makes_a_picture_then_a_model_and_logs_both_for_valve(tmp_pat
     studio = StudioApps(kit=ready_kit(tmp_path, calls))
     out = studio.call("asset_make", {"game": str(game), "prompt": "Old stone house!", "height": 6})
     assert out == {"ok": True, "model": "res://models/old_stone_house.glb", "picture":
-                   "res://art/ai/old_stone_house.png", "faces": 1200, "size_m": None}
+                   "res://art/ai/old_stone_house.png", "faces": 1200, "size_m": None, "detail": "high",
+                   "prompt": "3d game asset, single object, plain white background, full view, three-quarter view, "
+                             "centred, Old stone house!"}
     assert (game / "models" / "old_stone_house.glb").is_file() and (game / "art/ai/old_stone_house.png").is_file()
     log = ai_made(game)
     assert [e["made"] for e in log] == ["object", "3d model"] and (game / AI_LOG).is_file()
@@ -373,7 +393,7 @@ def test_terrain_make_makes_its_own_heightmap_and_ground_texture(tmp_path, game)
     assert "grayscale heightmap" in next(a for a in sd[0] if a.startswith("--prompt=")) and sd[1][sd[1].index("--tile") + 1] == "xy"
     assert [e["made"] for e in ai_made(game)] == ["heightmap", "texture", "terrain"]
     assert studio.call("terrain_make", {"game": str(game)}) == {
-        "ok": False, "error": "say what the land looks like (prompt), or give a heightmap and a texture"}
+        "ok": False, "error": "say what shape the land is (prompt), or give a heightmap"}
     calls.clear()
     studio.call("terrain_make", {"game": str(game), "heightmap": "art/ai/terrain_height.png",
                                  "texture": "art/ai/terrain_ground.png", "out": "models/island.glb"})
@@ -407,8 +427,8 @@ def test_asset_calls_are_declared_gated_and_take_a_game():
 def test_every_game_is_3d_and_zubzero_makes_land_city_and_assets_by_itself():
     assert "Every game is a 3D game" in STAGES[0].prompt
     assets = next(s for s in STAGES if s.key == "assets")
-    for call in ("terrain_make", "asset_make", "image_make", "assets_status", "kind=sky", "kind=texture", "city"):
-        assert call in assets.prompt
+    for words in ("design/assets.json", '"terrain"', '"sky"', '"textures"', '"objects"', "city"):
+        assert words in assets.prompt  # the plan Jarvis makes with terrain_make, image_make and asset_make
     assert [s.key for s in STAGES].index("assets") < [s.key for s in STAGES].index("models")
     assert "PanoramaSkyMaterial" in STAGES[-1].prompt and "Camera3D" in STAGES[-1].prompt
 
@@ -446,15 +466,36 @@ def test_worker_cuts_the_object_out_of_its_plain_background():
         worker.cut_out(np.full((10, 10, 3), 250, np.uint8))
 
 
-def _real_kit(tmp_path, monkeypatch) -> AssetKit:
+def link(target, link_path) -> None:
+    """Points link_path at the real tool. Windows accounts without symlink rights get a junction for a folder and a
+    hard link (or a copy, across drives) for a file, none of which need admin."""
+    target, link_path = Path(target), Path(link_path)
+    try:
+        os.symlink(target, link_path, target_is_directory=target.is_dir())
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        if target.is_dir():
+            import _winapi
+            _winapi.CreateJunction(str(target.resolve()), str(link_path))
+        else:
+            try:
+                os.link(target, link_path)
+            except OSError:
+                import shutil
+                shutil.copy2(target, link_path)
+
+
+def _real_kit(tmp_path, monkeypatch, detail: str = "normal") -> AssetKit:
+    """The real tools; detail normal is the first kit's path (tests/test_asset_detail.py runs high)."""
     monkeypatch.setenv("JARVIS_ASSETS_PYTHON", REAL_PY)
-    kit = AssetKit(tmp_path / "home")
+    kit = AssetKit(tmp_path / "home", detail=lambda: detail)
     kit.root.mkdir(parents=True)
-    os.symlink(REAL_SDXS, kit.sdxs, target_is_directory=True) if REAL_SDXS else None
+    link(REAL_SDXS, kit.sdxs) if REAL_SDXS else None
     if REAL_TSR:
         (kit.root / "triposr").mkdir()
-        os.symlink(Path(REAL_TSR) / "src", kit.triposr_src)
-        os.symlink(Path(REAL_TSR) / "weights", kit.weights)
+        link(Path(REAL_TSR) / "src", kit.triposr_src)
+        link(Path(REAL_TSR) / "weights", kit.weights)
     return kit
 
 
@@ -548,3 +589,18 @@ def test_a_prompt_that_looks_like_an_option_is_still_the_prompt(tmp_path):
     kit.image("-style", tmp_path / "p.png")
     args = worker.parser().parse_args([str(a) for a in calls[0][2:]])
     assert args.prompt == "-style" and args.job == "image"
+
+
+def test_link_falls_back_to_a_hard_link_for_a_file_without_symlink_rights(tmp_path, monkeypatch):
+    target = tmp_path / "model.pth"
+    target.write_bytes(b"weights")
+
+    def refused(*a, **k):
+        raise OSError(1314, "A required privilege is not held by the client")
+    monkeypatch.setattr(os, "symlink", refused)
+    monkeypatch.setattr(sys, "platform", "win32")
+    link(target, tmp_path / "kit.pth")
+    assert (tmp_path / "kit.pth").read_bytes() == b"weights" and not (tmp_path / "kit.pth").is_symlink()
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(OSError):
+        link(target, tmp_path / "other.pth")
