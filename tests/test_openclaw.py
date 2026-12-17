@@ -686,13 +686,19 @@ def test_client_errors_are_plain(answer, said):
         c.chat("hi", "s")
 
 
-def test_a_401_says_whose_key_was_refused():
+def test_a_401_says_whose_key_was_refused(monkeypatch):
     """The gateway answers 401 both for a wrong Jarvis token and when Amazon refuses the Ergo key behind it."""
+    for var in ("JARVIS_ERGO_KEY", "AWS_BEARER_TOKEN_BEDROCK"):
+        monkeypatch.delenv(var, raising=False)
     gateway = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(401)))
     with pytest.raises(OpenClawError, match="refused Jarvis's key"):
         gateway.chat("hi", "s")
     ergo = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(200)))
-    with pytest.raises(OpenClawError, match="Amazon refused the Ergo 1.0 key"):
+    with pytest.raises(OpenClawError, match="Amazon refused the Ergo 1.0 key.*Settings under Ergo key"):
+        ergo.chat("hi", "s")
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "k" * 40)  # this key wins over Settings, so name it
+    ergo = OpenClawClient(lambda: "k" * 40, session=Session(Resp(401, {}), Resp(200)))
+    with pytest.raises(OpenClawError, match="AWS_BEARER_TOKEN_BEDROCK environment variable"):
         ergo.chat("hi", "s")
 
 

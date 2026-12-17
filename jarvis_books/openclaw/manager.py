@@ -32,7 +32,7 @@ import requests
 
 from jarvis_books.openclaw.guide import WORKSPACE_GUIDE
 from jarvis_books.keystore import unseal, write_sealed
-from jarvis_books.llm.ergo import CONTEXT_TOKENS, ERGO_URL, LABEL, MODEL, OUTPUT_TOKENS
+from jarvis_books.llm.ergo import CONTEXT_TOKENS, ENV_VARS, ERGO_URL, LABEL, MODEL, OUTPUT_TOKENS
 
 log = logging.getLogger(__name__)
 
@@ -47,8 +47,6 @@ INSTALL_TIMEOUT_S = 3600
 START_WAIT_S = 240.0  # measured 8 s on a fast machine; the 2-core laptop is far slower
 ASK_TIMEOUT_S = 1800.0
 KEY_ENV = "ERGO_API_KEY"
-ERGO_REFUSED = ("Amazon refused the Ergo 1.0 key (it has probably expired); save a new key in Jarvis's "
-                "Settings under Ergo key, then restart OpenClaw from the OpenClaw tab")
 TOKEN_ENV = "JARVIS_BRIDGE_TOKEN"
 GATEWAY_TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"
 CREATE_NO_WINDOW = 0x08000000
@@ -159,6 +157,14 @@ def ergo_only(config: dict, bridge_url: str, workspace: Path, port: int = PORT) 
     return cfg
 
 
+def ergo_refused() -> str:
+    """What to do when Amazon refuses the Ergo key, naming where that key really comes from."""
+    var = next((v for v in ENV_VARS if os.environ.get(v)), None)  # load_ergo_key prefers these over Settings
+    where = f"the {var} environment variable on this computer" if var else "Jarvis's Settings under Ergo key"
+    return (f"Amazon refused the Ergo 1.0 key (it has probably expired); save a new key in {where}, "
+            "then restart OpenClaw from the OpenClaw tab")
+
+
 class OpenClawClient:
     """The gateway's OpenAI-style endpoint."""
 
@@ -194,7 +200,7 @@ class OpenClawClient:
             raise OpenClawError("Jarvis couldn't reach OpenClaw on this computer") from None
         if resp.status_code == 401:
             if self.ours():  # the gateway still takes Jarvis's token, so the refusal came from Amazon
-                raise OpenClawError(ERGO_REFUSED)
+                raise OpenClawError(ergo_refused())
             raise OpenClawError("OpenClaw refused Jarvis's key; restart OpenClaw from the OpenClaw tab")
         try:
             body = resp.json()
