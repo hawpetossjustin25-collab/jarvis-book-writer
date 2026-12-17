@@ -438,6 +438,34 @@ def test_start_problems_are_plain_and_nothing_is_left_running(tmp_path, monkeypa
     assert ended == [4242] and m._proc is None
 
 
+class SlowProc(FakeProc):
+    """A gateway on a busy laptop: it writes a start-up step to its log every poll and answers after `up_after`."""
+
+    def __init__(self, client, log, up_after):
+        super().__init__(client, comes_up=False)
+        self.log, self.polls, self.up_after = log, 0, up_after
+
+    def poll(self):
+        self.polls += 1
+        with open(self.log, "a") as f:
+            f.write(f"[gateway] startup phase {self.polls}\n")
+        if self.polls >= self.up_after:
+            self.client._healthy = self.client._ours = True
+        return None
+
+
+def test_a_slow_start_that_keeps_logging_is_waited_for_not_cut_off(tmp_path, monkeypatch):
+    """Laptop: the gateway took 225 s at 100% CPU, so a fixed limit stopped good starts and began them again."""
+    m, _, started, ended = manager(tmp_path, monkeypatch, proc=lambda c: SlowProc(c, m.gateway_log, up_after=90))
+    assert m.start() == {"running": True, "adopted": False}
+    assert len(started) == 1 and ended == [] and m.clock() > 1000 + m.start_wait_s
+    m, _, _, ended = manager(tmp_path / "b", monkeypatch, proc=lambda c: SlowProc(c, m.gateway_log, up_after=10 ** 9))
+    m.start_most_s = 100
+    with pytest.raises(OpenClawError, match="in time"):
+        m.start()
+    assert ended == [4242] and 1000 + m.start_most_s <= m.clock() <= 1000 + m.start_most_s + 2
+
+
 def test_autostart_only_when_installed_turned_on_and_keyed(tmp_path, monkeypatch):
     for kw in ({"installed": False}, {"enabled": False}, {"key": None}):
         m, _, started, _ = manager(tmp_path, monkeypatch, **kw)
