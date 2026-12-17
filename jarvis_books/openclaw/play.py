@@ -290,8 +290,11 @@ class PlayBuilds:
                 raise PlayError(f"the saved version {commit[:8]} has no project.godot")
             cache = project / ".godot"
             if cache.is_dir():  # Godot's import cache: only files changed since get imported again
-                shutil.copytree(cache, tmp / ".godot", ignore=shutil.ignore_patterns("editor", "shader_cache"),
-                                dirs_exist_ok=True)
+                try:
+                    shutil.copytree(cache, tmp / ".godot", ignore=shutil.ignore_patterns("editor", "shader_cache"),
+                                    dirs_exist_ok=True)
+                except (shutil.Error, OSError) as exc:  # a file a test run holds open: Godot imports it again
+                    log.info("part of the import cache wasn't copied: %s", str(exc)[:300])
             (tmp / AUTOLOAD_FILE).write_text(LIVE_SCRIPT, encoding="utf-8")
             add_autoload(tmp / "project.godot")
             imp = self.run([self.godot, "--headless", "--import", "--path", str(tmp)], capture_output=True, text=True,
