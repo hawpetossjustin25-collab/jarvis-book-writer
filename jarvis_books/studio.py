@@ -80,6 +80,7 @@ from jarvis_books.storage.db import Database
 from jarvis_books.storage.library import Library
 from jarvis_books.storage.mirror import BackupManager, BookMirror
 from jarvis_books.upgrade import UPGRADE_ANSWER_CAP_S, UPGRADE_LOCAL_CTX, Upgrader, app_root, run_tests
+from jarvis_books.terminal_watchdog import TerminalWatchdog, TerminalWatchdogClock
 from jarvis_books.warroom import WAR_ROOM_GUIDE, WarRoom
 from jarvis_books.writer import BookWriter
 
@@ -95,12 +96,14 @@ PHONE_AUTOSTART = True  # the phone app's server and secure link start with Jarv
 OPENCLAW_AUTOSTART = True  # OpenClaw's gateway starts with Jarvis when it's installed and turned on
 NEXUS_API_AUTOSTART = True  # the NEXUS API listens on 127.0.0.1 only, behind bearer tokens
 COLLECTIVE_AUTOSTART = True  # this computer joins its own NEXUS Collective as a worker, within the owner's limits
+TERMINAL_WATCHDOG_AUTOSTART = True  # hide terminal windows that keep flashing open and closed
 IDLE_S = 180  # the Brain Lab waits this long after the author's last message
 
 
 class Studio:
     def __init__(self, home: Optional[Path] = None, mirror: Optional[Path] = None, client=None,
-                 api_key: Optional[str] = None, engine_kwargs: Optional[dict] = None, local_client=None):
+                 api_key: Optional[str] = None, engine_kwargs: Optional[dict] = None, local_client=None,
+                 terminal_watchdog: Optional[TerminalWatchdog] = None):
         self.home = Path(home) if home else data_dir()
         self.home.mkdir(parents=True, exist_ok=True)
         self.mirror_root = Path(mirror) if mirror else mirror_dir()
@@ -333,6 +336,9 @@ class Studio:
                                           self.telegram.notify)
         self.tools.matter = self.war_tools.matter = self.matter
         self.tools.quality = self.war_tools.quality = self.quality
+        self.terminal_watchdog = terminal_watchdog or TerminalWatchdog(self.home)
+        self.terminal_watchdog_clock = TerminalWatchdogClock(self.terminal_watchdog)
+        self.tools.terminal_watchdog = self.war_tools.terminal_watchdog = self.terminal_watchdog
         self.ready = threading.Event()
         self._closing = threading.Event()
         self.start_error: Optional[str] = None
@@ -344,7 +350,7 @@ class Studio:
                 "auto_mute": "1", "dialogue_tags": "3", "memory": "1", "brain": "gemini", "brain_auto": "1",
                 "full_control": "0", "self_fix": "1", "scout": "1", "betting_learner": "1", "researcher": "1", "research_pace": "10", "research_brain": "local", "million": "1", "million_pace": "15", "tool_brain": "1",
                 "rsi": "1", "game_tests": "1", "telegram": "1", "phone": "1", "nexus_api": "1", "collective": "1",
-                "openclaw": "1", "openclaw_full_control": "1"}
+                "openclaw": "1", "openclaw_full_control": "1", "terminal_watchdog": "1"}
 
     def _look(self, system: str, parts: list[dict]) -> str:
         """Gemini looks at an image (LFM3 can't see, so this never falls back to it)."""
@@ -376,6 +382,11 @@ class Studio:
         elif key == "openclaw":
             work = self.openclaw.autostart if str(value) != "0" else self._stop_openclaw
             threading.Thread(target=work, name="jarvis-openclaw", daemon=True).start()
+        elif key == "terminal_watchdog":
+            if str(value) != "0":
+                self.terminal_watchdog_clock.start()
+            else:
+                self.terminal_watchdog_clock.stop()
 
     # ---- lifecycle -------------------------------------------------------------------
     @staticmethod
@@ -413,6 +424,8 @@ class Studio:
         if TOOL_BRAIN_AUTOBUILD:
             threading.Thread(target=self._build_tool_brain, name="jarvis-tool-brain", daemon=True).start()
         self.research_clock.start()
+        if TERMINAL_WATCHDOG_AUTOSTART and self.settings()["terminal_watchdog"] != "0":
+            self.terminal_watchdog_clock.start()
         if SCOUT_AUTOSTART:
             self.scout_clock.start()
         if BETTING_AUTOSTART:
@@ -741,6 +754,7 @@ class Studio:
         self.lab_clock.stop()
         self.trading_clock.stop()
         self.reminder_clock.stop()
+        self.terminal_watchdog_clock.stop()
         self.memory.shutdown()
         self.jobs.shutdown(wait=False)
         self.parts.close()

@@ -1944,6 +1944,16 @@ class MainWindow(QMainWindow):
         self.full_control.setChecked(s["full_control"] == "1")
         self.full_control.toggled.connect(lambda on: self.studio.set_setting("full_control", "1" if on else "0"))
         lay.addWidget(self.full_control)
+        self.terminal_watchdog = QCheckBox("Hide terminal windows that keep popping up and closing")
+        self.terminal_watchdog.setToolTip("Jarvis watches for short-lived background consoles (for example git or "
+                                          "PowerShell probes) and hides only those windows. It never stops the "
+                                          "program and never hides a terminal you opened or Windows Terminal.")
+        self.terminal_watchdog.setChecked(s["terminal_watchdog"] == "1")
+        self.terminal_watchdog.toggled.connect(self._toggle_terminal_watchdog)
+        lay.addWidget(self.terminal_watchdog)
+        self.terminal_watchdog_state = QLabel("")
+        self.terminal_watchdog_state.setWordWrap(True)
+        lay.addWidget(self.terminal_watchdog_state)
         lay.addWidget(QLabel("<b>Adaptive Gemini engine</b>"))
         self.engine_view = QTextBrowser()
         lay.addWidget(self.engine_view, 1)
@@ -2323,8 +2333,28 @@ class MainWindow(QMainWindow):
             self.studio.memory.forget(mid)
             self._refresh_memories()
 
+    def _toggle_terminal_watchdog(self, on: bool) -> None:
+        self.studio.set_setting("terminal_watchdog", "1" if on else "0")
+        self._refresh_terminal_watchdog()
+
+    def _refresh_terminal_watchdog(self) -> None:
+        wd = getattr(self.studio, "terminal_watchdog", None)
+        if wd is None:
+            self.terminal_watchdog_state.setText("Terminal watchdog isn't available here.")
+            return
+        s = wd.status()
+        if s.get("error"):
+            self.terminal_watchdog_state.setText("Watchdog problem: " + s["error"])
+        elif not s.get("running"):
+            self.terminal_watchdog_state.setText("Terminal watchdog is off.")
+        else:
+            self.terminal_watchdog_state.setText(
+                f"Watching for pop-up terminals. Hidden so far: {s['hidden_total']} "
+                f"({s['watching']} kind(s) seen).")
+
     def _refresh_settings(self) -> None:
         self._refresh_brain()
+        self._refresh_terminal_watchdog()
         engine = self.studio.engine
         if engine is None or engine._config is None:
             self.engine_view.setHtml(f"<p>{html.escape(self.studio.start_error or 'Not connected yet.')}</p>")
