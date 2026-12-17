@@ -182,7 +182,7 @@ def play_godot(godot: Optional[str]) -> Optional[str]:
         plain = p.with_name(p.name[: -len("_console.exe")] + ".exe")
         if plain.is_file():
             return str(plain)
-    return str(p)
+    return godot
 
 
 def desktop_folder() -> Path:
