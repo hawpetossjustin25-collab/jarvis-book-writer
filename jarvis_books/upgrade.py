@@ -181,9 +181,19 @@ def _test_process_flags() -> int:
     return CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
 
 
+def console_python(python: str) -> str:
+    """python.exe beside a pythonw.exe. pythonw has no console, so each console program its tests start (git in
+    the scout's tests) opened a terminal window of its own; python.exe with CREATE_NO_WINDOW gets one hidden
+    console that they all share."""
+    path = Path(python)
+    if path.name.lower() == "pythonw.exe" and path.with_name("python.exe").is_file():
+        return str(path.with_name("python.exe"))
+    return python
+
+
 def _pytest(python: str, root: Path, env: dict, args: list[str], timeout_s: int) -> tuple[int, str]:
     try:
-        done = subprocess.run([python, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args], cwd=str(root),
+        done = subprocess.run([console_python(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", *args], cwd=str(root),
                               env=env, capture_output=True, text=True, timeout=timeout_s,
                               encoding="utf-8", errors="replace", creationflags=_test_process_flags())
     except subprocess.TimeoutExpired:
@@ -272,7 +282,7 @@ def routing_score(root: Path, cases: Path, python: str = sys.executable, timeout
         return None
     with tempfile.TemporaryDirectory(prefix="jb-routing-") as scratch:
         try:
-            done = subprocess.run([python, "-c", ROUTING_PROBE, str(cases)], cwd=str(root),
+            done = subprocess.run([console_python(python), "-c", ROUTING_PROBE, str(cases)], cwd=str(root),
                                   env=clean_env(Path(scratch)), capture_output=True, text=True, timeout=timeout_s,
                                   encoding="utf-8", errors="replace", creationflags=_test_process_flags())
         except subprocess.TimeoutExpired:
