@@ -681,7 +681,8 @@ class AssetRepoTools:
         factory = AssetFactory(self.asset_repo(), kit, self._delivery_folder, notify=notify,
                                components=self.components(), godot=self._godot_path)
         return SlotRunner(self.game_slots(), self._openclaw(), lambda game: run_game_tests(hub.app_path("godot"), game),
-                          notify, factory=factory, busy=self._slot_busy, films=self.film_slots())
+                          notify, factory=factory, busy=self._slot_busy, films=self.film_slots(),
+                          saved=self._play_saved)
 
     def start_game_slots(self) -> dict:
         """Starts the slot job unless it's already going (or there's no Zubzero to do the work)."""

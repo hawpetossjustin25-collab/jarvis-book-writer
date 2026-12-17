@@ -369,6 +369,15 @@ undone with git. Progress is saved after every turn in `JarvisBooks\openclaw_tak
 stays unfinished and `Studio._start_openclaw` starts it again (`resume_takeovers`); only cancelling ends it. Commits
 go in the game's own repository and are never pushed. Tests: tests/test_openclaw_takeover.py (real Godot runs).
 
+Playing a game while it's built (`openclaw/play.py` `PlayBuilds`, tools `insaneprime_play_icon` (Change) and
+`insaneprime_play_status`): the icon goes on OneDrive\Desktop and runs `pythonw -m jarvis_books.openclaw.play launch
+"<game>"`. A play copy is the game's newest tested commit (Zubzero's commits after a passing suite, or anyone else's;
+"work saved"/"work before" saves are skipped), exported with `git archive` into `JarvisBooks\play\<game>\builds\<sha12>`
+with the game's `.godot` import cache, imported headless, and given one autoload (`zubzero_live.gd`, play copy only).
+`latest.json` names the newest build; the running game polls it, shows a banner, and F5 or a right-stick click starts
+the new build and quits. Takeovers and slots call `saved(game, commit)` after each tested commit; only games with a
+play folder (an icon was made) get new builds. The last 3 builds are kept. Tests: tests/test_play_builds.py (real Godot).
+
 ## Asset repository and the five game slots
 
 `jarvis_books/assetrepo/`: one asset repository for every game (`JarvisBooks\asset_repository`): SQLite catalog

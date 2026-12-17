@@ -613,6 +613,10 @@ insaneprime_open_godot | open my [insaneprime|3d|] game {game:title} in godot
 insaneprime_open_godot | open my game in the godot editor
 insaneprime_run | [run|play|start] my [insaneprime|3d|] game {game:title}
 insaneprime_run | [run|play] my game
+insaneprime_play_icon | [make|put|add] a [desktop|play|] icon for {game:title} [on my desktop|]
+insaneprime_play_icon | i want to play {game:title} [now|while it's being built|]
+insaneprime_play_status | [which|what] version of {game:title} does the [desktop|play|] icon play
+insaneprime_play_status | is there a newer [build|version] of {game:title} [to play|]
 insaneprime_output | what did my game [print|say] [when it ran|]
 insaneprime_output | show my game's output
 insaneprime_check | check my game [for errors|]

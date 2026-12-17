@@ -337,7 +337,10 @@ RULES = ("Justin's rules: real, finished, production-quality code with real test
          "game for sale. Assets: you (thinking with Ergo) write a detailed "
          "description of each asset (what it is, shape, materials, colours, wear, scale in metres), then make it with Jarvis's free tools image_make, "
          "asset_make, model_from_image and terrain_make with game set to {game}, put it in the game, and check every "
-         "model with horde3d_check and the game's tests.")
+         "model with horde3d_check and the game's tests. Justin plays the game while it's being built: "
+         "insaneprime_play_icon (game {game}) puts a desktop icon on his desktop for the newest version whose tests passed, and "
+         "every tested version Jarvis saves after your turns reaches his running game as a live update, so keep "
+         "the game playable (main menu into gameplay) at the end of every step.")
 WORK = ("You are taking over the game {name} in {game} (Godot 4.8, GDScript). Read {plan} first: it says what already "
         "works, how to run the tests and the steps in order, and points to the design documents. Read those too.\n\n"
         "Do step {n} of {total} now:\n{step}\n\n" + RULES + "\n\nThis step can take many turns: do as much as you can "
@@ -366,8 +369,9 @@ class GameTakeover:
     def __init__(self, openclaw, store: TakeoverStore, tests: Callable[[Path], dict],
                  notify: Optional[Callable[[str], object]] = None, git: Callable[[Path], GameGit] = GameGit,
                  refine_fixes: int = REFINE_FIXES, retry_first_s: float = RETRY_FIRST_S,
-                 retry_most_s: float = RETRY_MOST_S):
+                 retry_most_s: float = RETRY_MOST_S, saved: Optional[Callable[[Path, str], object]] = None):
         self.openclaw = openclaw
+        self.saved = saved  # told about every tested commit (the play copy Justin plays picks it up)
         self.store = store
         self.tests = tests
         self.notify = notify
@@ -448,6 +452,7 @@ class GameTakeover:
                 step["done"] = True
                 commit = self.git(game).commit(f"{STUDIO}: step {n} of {total} done - {step['title']}")
                 self.store.save(state)
+                self._saved(game, commit)
                 self._say(f"{STUDIO} finished step {n} of {total} of '{state['name']}': {step['title']} "
                           f"({tests_summary(result)}{', saved as ' + commit[:8] if commit else ''}).\n\n"
                           f"{answer[:SAY_CHARS]}")
@@ -500,6 +505,7 @@ class GameTakeover:
                 answer = self._ask(self._fix_prompt(state, fmt, f"refinement round {r}"), state, cancel)
                 result = self._test(state, game, cancel)
             commit = git.commit(f"{STUDIO}: refinement round {r} of {total}") if kept else ""
+            self._saved(game, commit)
             state["refined"] += 1
             state.update(round_started=False, round_base="", round_fixes=0)
             self.store.save(state)
@@ -571,6 +577,13 @@ class GameTakeover:
         state["last_tests"] = {k: result.get(k) for k in ("ok", "passed", "failed", "skipped", "exit", "failures",
                                                           "errors", "error", "output") if k in result}
         return result
+
+    def _saved(self, game: Path, commit: str) -> None:
+        if commit and self.saved is not None:
+            try:
+                self.saved(game, commit)
+            except Exception:  # noqa: BLE001 - a play copy never stops the work on the game
+                pass
 
     def _say(self, text: str) -> None:
         if self.notify is not None:

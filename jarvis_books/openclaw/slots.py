@@ -338,8 +338,10 @@ class SlotRunner:
                  notify: Optional[Callable[[str], object]] = None, git: Callable[[Path], GameGit] = GameGit,
                  factory=None, busy: Callable[[Path], str] = lambda game: "", fixes: int = SLOT_FIXES,
                  idle_s: float = IDLE_S, retry_first_s: float = RETRY_FIRST_S, retry_most_s: float = RETRY_MOST_S,
-                 clock: Callable[[], float] = time.time, films: Optional[GameSlots] = None):
+                 clock: Callable[[], float] = time.time, films: Optional[GameSlots] = None,
+                 saved: Optional[Callable[[Path, str], object]] = None):
         self.slots, self.openclaw, self.tests, self.notify = slots, openclaw, tests, notify
+        self.saved = saved  # told about every tested commit (the play copy Justin plays picks it up)
         self.groups = [slots] + ([films] if films is not None else [])  # the game slots, then the film slots
         self.git, self.factory, self.busy, self.fixes = git, factory, busy, fixes
         self.idle_s, self.retry_first_s, self.retry_most_s, self.clock = idle_s, retry_first_s, retry_most_s, clock
@@ -431,6 +433,11 @@ class SlotRunner:
                 if k in result}
         if result["ok"]:
             commit = git.commit(f"{STUDIO} {g.label.lower()} {n}: {title}")
+            if commit and self.saved is not None:
+                try:
+                    self.saved(game, commit)
+                except Exception:  # noqa: BLE001 - a play copy never stops the slot's work
+                    pass
             return self._kept(g, n, key, slot, title, queued, commit, last, answer)
         undone = git.undo_to(base) if base else False
         broken_before = False

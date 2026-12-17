@@ -54,6 +54,10 @@ These are the rules Justin gave Devin, his coding agent; follow them in every ga
   add or suggest a backup AI model. If Ergo can't answer, say so.
 - **Smart App Control stays on.** Never turn off Windows security to make something run; find a way that works
   with it (Jarvis runs blocked tools through Python).
+- **Justin plays games while they're built.** When he wants to play one, call `insaneprime_play_icon` with the game:
+  it puts an icon on his desktop that plays the newest version whose whole test suite passed, and each tested
+  version saved after that reaches his running game as an update (a banner; F5 or a right-stick click switches).
+  Keep the game playable from its main menu at the end of every step.
 - **Desktop icons go on his OneDrive Desktop** (`OneDrive\\Desktop`), not `C:\\Users\\hawpe\\Desktop`.
 - **Games are 3D** (Godot 4.8 `Node3D`, lights, a camera, models with collision) unless Justin asks otherwise.
 - **AI inside a game or app** adjusts to the model it's running on: check the model and its limits instead of

@@ -81,7 +81,7 @@ class OpenClawTools:
             raise NotFound("InsanePrime isn't part of this Jarvis")
         store = TakeoverStore(hub.home / "openclaw_takeovers")
         return GameTakeover(self._openclaw(), store, lambda game: run_game_tests(hub.app_path("godot"), game),
-                            self.openclaw_notify or None)
+                            self.openclaw_notify or None, saved=self._play_saved)
 
     def _t_openclaw_take_over_game(self, game: str = "", refine_rounds: Optional[int] = None) -> dict:
         from jarvis_books.openclaw.takeover import REFINE_ROUNDS, TakeoverError, find_game
