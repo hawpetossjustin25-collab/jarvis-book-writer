@@ -279,6 +279,19 @@ def test_voice_bridge_drops_the_rest_of_an_answer_after_barge_in(qapp):
     assert bytes(bridge._out) == b"\x02\x00" * 10
 
 
+def test_background_work_on_the_processor_waits_while_jarvis_voice_is_open(window):
+    """The local model's background rounds starve the microphone on a 2-core laptop, so they wait for voice."""
+    window, studio, _ = window
+    assert not studio.talking() and not studio.research_clock.hold()
+    for voice in (window.voice, window.war_voice):
+        voice.session = object()
+        try:
+            assert studio.talking() and studio.research_clock.hold() and studio._lab_busy()
+        finally:
+            voice.session = None
+    assert not studio.talking()
+
+
 def test_both_jarvis_voices_follow_the_auto_mute_setting(window):
     win, studio, _ = window
     assert win.voice.auto_mute and win.war_voice.auto_mute

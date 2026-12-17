@@ -34,6 +34,21 @@ def restart_stuck_app() -> None:
     exit_now(3)
 
 
+QUIT_GRACE_S = 10.0  # a fresh Jarvis is taking over: this long to close normally before leaving anyway
+
+
+def on_message(window, message: str) -> None:
+    """What a later Jarvis asked this running one to do."""
+    if message == "show":
+        window.show_from_background()
+    elif message == "quit":
+        logging.getLogger("jarvis_books").info("a fresh Jarvis is taking over; closing this one")
+        leave = threading.Timer(QUIT_GRACE_S, exit_now, (0,))  # a background job can't keep two copies alive
+        leave.daemon = True
+        leave.start()
+        window.quit_app()
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     setup_logging()
@@ -83,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             window.autostart_sync = autostart.sync
             app.setQuitOnLastWindowClosed(False)
         autostart.sync(tray is not None and studio.settings()["voice_helper"] == "1")
-        instance.message.connect(lambda m: window.show_from_background() if m == "show" else None)
+        instance.message.connect(lambda m: on_message(window, m))
         app.aboutToQuit.connect(instance.close)
     if tray is None or not background:
         window.show()
