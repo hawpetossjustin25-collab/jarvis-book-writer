@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ from jarvis_books.openclaw.games import is_new_game
 from jarvis_books.openclaw.manager import OpenClawError
 from jarvis_books.openclaw.takeover import (GameGit, GameTakeover, TakeoverError, TakeoverStore, find_game,
                                             plan_steps, run_game_tests, said_done, step_title, wants_takeover)
+from jarvis_books.studio_apps import godot as godot_mod, proc
 from jarvis_books.studio_apps.locate import find_app
 from jarvis_books.telegram_relay import TelegramRelay
 from jarvis_books.writer.pipeline import Cancelled
@@ -379,6 +381,52 @@ def test_real_godot_suite_without_a_result_line_fails(tmp_path):
     assert not r["ok"] and r["error"] == "the test runner printed no RESULT line"
 
 
+@needs_godot
+def test_real_godot_crash_comes_back_with_the_test_it_was_on(tmp_path):
+    body = 'print("FAIL test_b.gd::test_two (2 ms) - expected 3")\n\tprint("RUN test_c.gd::test_bed")\n\tOS.crash("boom")'
+    r = run_game_tests(GODOT, godot_game(tmp_path / "crash", body, 0), 300)
+    assert not r["ok"] and r["error"] == "Godot crashed during test_c.gd::test_bed", r
+    assert r["failures"] == ["FAIL test_b.gd::test_two (2 ms) - expected 3"]
+    problems = tk.tests_problems(r)
+    assert problems.startswith("Godot crashed during test_c.gd::test_bed") and "expected 3" in problems
+
+
+def test_hung_crash_and_silent_runs_are_stopped_early(tmp_path, monkeypatch):
+    """A crashed Godot that hangs (as on Windows) is stopped seconds after its crash report, not at the timeout."""
+    monkeypatch.setattr(proc, "STOP_GRACE_S", 0.5)
+    game = tmp_path / "g"
+    (game / "tests").mkdir(parents=True)
+    (game / "project.godot").write_text("")
+    (game / "tests" / "test_runner.tscn").write_text("")
+    hang = "import sys,time\nif '--import' in sys.argv: sys.exit(0)\n%s\ntime.sleep(120)\n"
+    crash = "print('RUN a.gd::test_x', flush=True)\nprint('CrashHandlerException: Program crashed', flush=True)"
+    fake = tmp_path / "fake.py"
+    real_run = proc.run
+    monkeypatch.setattr(godot_mod, "run_app", lambda cmd, **kw: real_run([sys.executable, str(fake), *cmd[1:]], **kw))
+    fake.write_text(hang % crash)
+    start = time.monotonic()
+    r = run_game_tests("godot", game, 300)
+    assert r["error"] == "Godot crashed during a.gd::test_x" and time.monotonic() - start < 30, r
+    monkeypatch.setattr(tk, "TEST_QUIET_S", 1)
+    fake.write_text(hang % "print('RUN a.gd::test_y', flush=True)")
+    r = run_game_tests("godot", game, 300)
+    assert r["error"].endswith("printed nothing for 1 seconds during a.gd::test_y"), r
+
+
+def test_a_crash_report_shows_the_crash_backtrace_first():
+    earlier = "SCRIPT ERROR: x\nGDScript backtrace (most recent call first):\n    [0] early (res://a.gd:1)\n"
+    crash = "RUN c.gd::test_bed\nProgram crashed with signal 11\nGDScript backtrace (most recent call first):\n    [0] bed (res://bed.gd:9)\n"
+    r = tk._halted(proc.Halted(["godot"], "Godot crashed", earlier + crash, ""))
+    assert "res://bed.gd:9" in r["output"] and "res://a.gd:1" not in r["output"]
+
+
+def test_many_failures_dont_crowd_out_the_crash_backtrace():
+    fails = "".join(f"FAIL t.gd::test_{i} (1 ms) - expected {'x' * 120}\n" for i in range(30))
+    crash = "RUN c.gd::test_bed\nProgram crashed with signal 11\nGDScript backtrace (most recent call first):\n    [0] bed (res://bed.gd:9)\n"
+    problems = tk.tests_problems(tk._halted(proc.Halted(["godot"], "Godot crashed", fails + crash, "")))
+    assert problems.startswith("Godot crashed during c.gd::test_bed") and "res://bed.gd:9" in problems
+
+
 def test_no_suite_or_no_godot(tmp_path):
     (tmp_path / "project.godot").write_text("")
     assert run_game_tests(None, tmp_path)["setup"]
@@ -497,6 +545,87 @@ def test_git_in_a_shared_checkout_only_commits_and_undoes_the_games_files(tmp_pa
 
 
 @needs_git
+def test_a_repository_in_the_home_folder_isnt_used_for_a_game(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    game = tmp_path / "Games" / "G"
+    game.mkdir(parents=True)
+    (game / "main.gd").write_text("# start\n")
+    git = GameGit(game)
+    assert not git.available and git.init() and git.root == game and git.commit("first")
+    assert subprocess.run(["git", "-C", str(tmp_path), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
+    assert GameGit(tmp_path).root == tmp_path
+
+
+@needs_git
+def test_a_takeover_in_the_home_folder_gets_its_own_repository_for_its_checkpoints(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    game = tmp_path / "Games" / "G"
+    game.mkdir(parents=True)
+    (game / "project.godot").write_text("config_version=5\n")
+    (game / "HANDOFF.md").write_text(HANDOFF)
+    t, _ = make(tmp_path, Turns(game=game), Results())
+    t.store.save(refining(game, 1))
+    out, _ = run(t, game)
+    assert out["ok"] and (game / ".git").is_dir() and GameGit(game).head()
+    assert subprocess.run(["git", "-C", str(tmp_path), "rev-list", "--all"], capture_output=True, text=True).stdout == ""
+
+
+@needs_git
+def test_a_new_repository_includes_the_hand_off_plan_beside_the_godot_folder(tmp_path):
+    godot = tmp_path / "Starship Outbreak" / "godot"
+    godot.mkdir(parents=True)
+    (godot / "project.godot").write_text("config_version=5\n")
+    plan = godot.parent / "HANDOFF.md"
+    plan.write_text(HANDOFF)
+    git = GameGit(godot)
+    assert git.init() and git.root == godot.parent
+    base = git.commit("first")
+    plan.write_text(HANDOFF + "\n## Refinement 1\n")
+    (godot / "new.gd").write_text("# new\n")
+    assert GameGit(godot).undo_to(base)
+    assert plan.read_text() == HANDOFF and not (godot / "new.gd").exists()
+
+
+@needs_git
+def test_a_plan_shared_by_several_games_doesnt_put_them_in_one_repository(tmp_path):
+    for name in ("A", "B"):
+        (tmp_path / "Games" / name).mkdir(parents=True)
+        (tmp_path / "Games" / name / "project.godot").write_text("config_version=5\n")
+    (tmp_path / "Games" / "HANDOFF.md").write_text(HANDOFF)
+    git = GameGit(tmp_path / "Games" / "A")
+    assert git.init() and git.root == tmp_path / "Games" / "A"
+    assert not (tmp_path / "Games" / ".git").exists()
+
+
+@needs_git
+def test_undoing_to_a_commit_the_repository_doesnt_have_deletes_nothing(tmp_path):
+    folder = tmp_path / "G"
+    folder.mkdir()
+    (folder / "project.godot").write_text("config_version=5\n")
+    git = GameGit(folder)
+    assert git.init()
+    assert not git.undo_to("0123456789abcdef0123456789abcdef01234567")
+    assert (folder / "project.godot").exists()
+
+
+@needs_git
+def test_a_resumed_round_from_a_home_folder_repository_never_rolls_back_into_the_new_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    game = tmp_path / "Games" / "G"
+    game.mkdir(parents=True)
+    (game / "project.godot").write_text("config_version=5\n")
+    (game / "HANDOFF.md").write_text(HANDOFF)
+    state = refining(game, 1)
+    state.update(round_started=True, round_base="0123456789abcdef0123456789abcdef01234567", round_fixes=5)
+    t, _ = make(tmp_path, Turns(), Results(failing("r1"), failing("r1"), PASS), refine_fixes=1)
+    t.store.save(state)
+    out, _ = run(t, game)
+    assert out["ok"] and out["undone"] == 0 and (game / "project.godot").exists() and (game / "HANDOFF.md").exists()
+
+
 def test_a_refinement_never_undoes_past_edits_git_couldnt_save(tmp_path, game):
     class NoCommits(GameGit):
         def commit(self, message):

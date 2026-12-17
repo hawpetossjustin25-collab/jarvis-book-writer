@@ -21,7 +21,7 @@ from typing import Callable, Optional
 
 from jarvis_books.openclaw import NAME as STUDIO
 from jarvis_books.openclaw.manager import OpenClawError
-from jarvis_books.studio_apps.proc import cancelling
+from jarvis_books.studio_apps.proc import Halted, cancelling
 from jarvis_books.writer.pipeline import Cancelled
 
 PLAN_FILE = "HANDOFF.md"
@@ -32,6 +32,7 @@ STILL_WORKING_EVERY = 5
 RETRY_FIRST_S = 60.0
 RETRY_MOST_S = 900.0
 TEST_TIMEOUT_S = 3600
+TEST_QUIET_S = 900  # a test run that prints nothing this long is stuck
 SAY_CHARS = 700
 GIT_NAME = "Zubzero Studio"
 GIT_EMAIL = "zubzero-studio@localhost"
@@ -159,14 +160,17 @@ def _run_game_tests(godot: Optional[str], game: Path, timeout: int) -> dict:
         return {"ok": False, "error": f"the game has no test suite yet ({TEST_RUNNER} is missing); add one"}
     ctl = GodotControl(godot, game, timeout_s=timeout)
     try:
-        ctl._run(["--import"], timeout)
+        ctl._run(["--import"], timeout, stop=GodotControl.crashed)
         proc = ctl._run(["--fixed-fps", "60", f"res://{TEST_RUNNER}", "--", "--test", "--gsf-test",
-                         "--report=res://reports/test_report.json"], timeout)
+                         "--report=res://reports/test_report.json"], timeout,
+                        stop=GodotControl.crashed, quiet_s=min(TEST_QUIET_S, timeout))
     except GodotError as exc:
         return {"ok": False, "error": str(exc)}
+    except Halted as exc:
+        return _halted(exc)
     out = (proc.stdout or "") + (proc.stderr or "")
     errors = GodotControl._errors(out)
-    failures = [ln.strip() for ln in out.splitlines() if ln.startswith("FAIL ")][:30]
+    failures = _failures(out)
     m = _RESULT.search(out)
     if not m:
         return {"ok": False, "exit": proc.returncode, "errors": errors,
@@ -174,6 +178,23 @@ def _run_game_tests(godot: Optional[str], game: Path, timeout: int) -> dict:
     passed, failed, skipped = map(int, m.groups())
     return {"ok": passed > 0 and failed == 0 and proc.returncode == 0 and not errors, "passed": passed,
             "failed": failed, "skipped": skipped, "exit": proc.returncode, "failures": failures, "errors": errors}
+
+
+def _failures(out: str) -> list[str]:
+    return [ln.strip() for ln in out.splitlines() if ln.startswith("FAIL ")][:30]
+
+
+def _halted(exc: Halted) -> dict:
+    """Godot crashed or went quiet: the failures so far, the test it was on and the end of its output."""
+    from jarvis_books.studio_apps.godot import GodotControl
+
+    out = (exc.stdout or "") + (exc.stderr or "")
+    started = [ln.strip()[4:] for ln in out.splitlines() if ln.startswith("RUN ")]
+    error = exc.reason + (f" during {started[-1]}" if started else " during the tests")
+    script = out.rfind("GDScript backtrace")  # the crash's own, not an earlier script error's
+    tail = out[script:script + 1500] if script >= 0 else out[-1500:]
+    return {"ok": False, "error": error, "failures": _failures(out), "errors": GodotControl._errors(out),
+            "output": tail}
 
 
 def tests_summary(r: dict) -> str:
@@ -189,14 +210,28 @@ def tests_summary(r: dict) -> str:
 
 def tests_problems(r: dict) -> str:
     lines = list(r.get("failures") or []) + list(r.get("errors") or [])
-    if not lines:
-        lines = [r.get("error") or tests_summary(r)]
-        if r.get("output"):
-            lines.append(r["output"][-1500:])
+    if not lines or "passed" not in r and r.get("error"):  # the error and its output first, before the 3000 cut
+        lines = [r.get("error") or tests_summary(r)] + ([r["output"][-1500:]] if r.get("output") else []) + lines
     return "\n".join(str(x) for x in lines)[:3000]
 
 
 # ---- git on this computer only -------------------------------------------------------------------------------------
+def _too_wide(root: Path, folder: Path) -> bool:
+    """A repository at the home folder or above it isn't the game's (a home-folder repository would otherwise collect
+    every game's commits): the game gets its own instead."""
+    try:
+        home = Path.home().resolve()
+        return root.resolve() != folder.resolve() and root.resolve() in (home, *home.parents)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _neighbours(parent: Path, folder: Path) -> bool:
+    """Other Godot projects beside `folder` in `parent`: a repository there would roll them back with this game."""
+    mine = folder.resolve()
+    return any(d.resolve() != mine and (d / "project.godot").is_file() for d in parent.iterdir() if d.is_dir())
+
+
 class GameGit:
     """Commits in the game's own repository; never pushes, fetches or touches remotes."""
 
@@ -206,7 +241,7 @@ class GameGit:
         root = self.folder
         while not (root / ".git").exists() and root.parent != root:
             root = root.parent
-        self.root = root if (root / ".git").exists() else None
+        self.root = root if (root / ".git").exists() and not _too_wide(root, self.folder) else None
         plan = plan_path(self.folder)  # a hand-off plan beside the Godot folder rolls back with the game
         own = plan.parent if plan and self.root and plan.parent.resolve().is_relative_to(root.resolve()) else self.folder
         rel = own.resolve().relative_to(root.resolve()).as_posix() if self.root else "."
@@ -251,9 +286,12 @@ class GameGit:
             return True
         if shutil.which("git") is None:
             return False
-        if self._run(["git", "init", "-q", str(self.folder)], capture_output=True, text=True, timeout=120).returncode:
+        plan = plan_path(self.folder)  # the hand-off plan beside the Godot folder rolls back with the game
+        shared = plan is None or _too_wide(plan.parent, self.folder) or _neighbours(plan.parent, self.folder)
+        own = self.folder if shared else plan.parent
+        if self._run(["git", "init", "-q", str(own)], capture_output=True, text=True, timeout=120).returncode:
             return False
-        self.root, self.scope = self.folder, "."
+        self.root, self.scope = own, "."
         return True
 
     def tag(self, name: str, commit: str) -> bool:
@@ -266,8 +304,9 @@ class GameGit:
         """Throws away everything changed since `commit` (only ever a commit this job made or started from)."""
         if not self.available or not commit:
             return False
-        ok = self._git("restore", f"--source={commit}", "--staged", "--worktree", "--", self.scope).returncode == 0
-        return self._git("clean", "-q", "-fd", "--", self.scope).returncode == 0 and ok
+        if self._git("restore", f"--source={commit}", "--staged", "--worktree", "--", self.scope).returncode:
+            return False  # e.g. a commit from another repository: cleaning would delete the game's untracked files
+        return self._git("clean", "-q", "-fd", "--", self.scope).returncode == 0
 
 
 # ---- saved progress ------------------------------------------------------------------------------------------------
@@ -397,6 +436,10 @@ class GameTakeover:
         state = self.prepare(game)
         game = Path(state["game"])
         plan = plan_path(game)
+        git = self.git(game)
+        if not git.available and git.init():  # a new repository of the game's own: older checkpoints aren't in it
+            state["round_base"] = ""
+            self.store.save(state)
         try:
             with cancelling(cancel):
                 while state["phase"] in ("steps", "refine"):
